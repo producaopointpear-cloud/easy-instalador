@@ -34,7 +34,7 @@ Public RestoVinil As Boolean     ' usar o mesmo vinil e laminacao nos que faltam
 Public BleedCanto As Boolean     ' bleed so para a esquerda e para baixo (o canto de cima a direita fica)
 Private WithEvents optCanto As MSForms.OptionButton
 Private WithEvents txtCanto As MSForms.TextBox
-Private lblCantoMm As MSForms.Label, mFixoCanto As Boolean
+Private lblCantoMm As MSForms.Label, mFixoCanto As Boolean, mCantoProg As Boolean
 Public placa As String        ' "" = sem placa; senão ex.: "PVC 3 mm", "DBOND", "Alveolar"
 Public Descricao As String
 Public Quantidade As Long
@@ -306,7 +306,7 @@ Private Sub UserForm_Initialize()
     Set txtCanto = Me.Controls.Add("Forms.TextBox.1", "txtCanto", True)
     With txtCanto
         .Left = 274: .Top = 89: .Width = 50: .Height = 22
-        .Text = ""
+        mCantoProg = True: .Text = "10": mCantoProg = False     ' sugestao: 10 mm (pedido do Pedro, 29/11); nao escolhe a opcao sozinho
     End With
     Set lblCantoMm = Me.Controls.Add("Forms.Label.1", "lblCantoMm", True)
     With lblCantoMm
@@ -1943,7 +1943,7 @@ Private Sub CriarContornoPrint()
     chkContPrint.ForeColor = &H1A1A1A
     chkContPrint.ControlTipText = "PRINT: desenha um contorno a volta do objeto (ou de todas as copias, se a quantidade for maior que 1) " & "a distancia indicada"
     EtiqExtra "lblContD", "Dist.", xl + 132, y + 3, 42, False
-    Set txtContD = CaixaTxt("txtContD", xl + 176, y, 52, "5")
+    Set txtContD = CaixaTxt("txtContD", xl + 176, y, 52, "10")   ' sugestao: 10 mm (pedido do Pedro, 29/11)
     EtiqExtra "lblContMm", "mm", xl + 234, y + 3, 36, False
     txtContD.ControlTipText = "Distancia (mm) do contorno ao limite do objeto ou do conjunto das copias"
     If mPreContOk Then
@@ -1987,13 +1987,14 @@ Private Sub optPers_Click()
 End Sub
 
 Private Sub txtCanto_Change()
+    If mCantoProg Then Exit Sub
     If mFixo = 0 And Len(txtCanto.Text) > 0 Then optCanto.Value = True
     PreverAgora
 End Sub
 
 Private Sub optCanto_Click()
     If mFixo = 0 Then
-        If Len(Trim$(txtCanto.Text)) = 0 Then txtCanto.Text = CStr(mNormal)
+        If Len(Trim$(txtCanto.Text)) = 0 Then mCantoProg = True: txtCanto.Text = "10": mCantoProg = False
         txtCanto.SetFocus
     End If
     PreverAgora

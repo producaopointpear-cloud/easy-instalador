@@ -2462,7 +2462,7 @@ Public Function ExportarPDFEscala() As String
     und = ActiveDocument.Unit
     ActiveDocument.Unit = cdrMillimeter
     For i = 2 To n
-        If ActiveDocument.Pages(i).SizeHeight > maxH Then maxH = ActiveDocument.Pages(i).SizeHeight
+        If MaiorLado(ActiveDocument.Pages(i)) > maxH Then maxH = MaiorLado(ActiveDocument.Pages(i))
     Next i
     fator = 1
     If maxH > 5000 Then fator = Int(maxH / 5000) + 1
@@ -2506,6 +2506,52 @@ Private Function ConteudoPagina(ByVal pg As Page) As ShapeRange
         Next s
     Next lyr
     Set ConteudoPagina = r
+End Function
+
+' ---------- PDFs com mais de 5 m ----------
+' O PDF nao aceita paginas com mais de ~5 m. Conta o lado MAIOR da pagina (altura OU largura): antes so se via a altura e
+' um plano deitado (largura de 8 m) saia a 1:1 com 8 m (29/11). Os ficheiros de corte (CUT / CNC / LASER) tambem.
+Private Function MaiorLado(ByVal pg As Page) As Double
+    Dim und As cdrUnit
+    On Error Resume Next
+    und = ActiveDocument.Unit: ActiveDocument.Unit = cdrMillimeter
+    MaiorLado = pg.SizeHeight
+    If pg.SizeWidth > MaiorLado Then MaiorLado = pg.SizeWidth
+    ActiveDocument.Unit = und
+End Function
+
+' fator de escala para a pagina caber num PDF (1 = escala real; 2 = 1:2 ...)
+Private Function FatorPdf(ByVal pg As Page) As Long
+    FatorPdf = -Int(-MaiorLado(pg) / 5000)
+    If FatorPdf < 1 Then FatorPdf = 1
+    If Not PDF_LONGO_ESCALA Then FatorPdf = 1
+End Function
+
+Private Function TxtEscala(ByVal esc As Long) As String
+    If esc > 1 Then TxtEscala = "ESCALA 1:" & esc & " - imprimir/cortar a " & (esc * 100) & " %, o PDF n" & ChrW(227) & "o aceita mais de 5 m" Else TxtEscala = "escala real 1:1"
+End Function
+
+' Grava as paginas pIni..pFim num PDF; se alguma passar dos 5 m grava-as a escala 1:N (o nome do ficheiro diz a escala)
+' e volta a por as paginas ao tamanho real. Devolve N (1 = escala real).
+Private Function PubPDFLimite(ByVal doc As Document, ByVal pIni As Long, ByVal pFim As Long, ByRef ficheiro As String) As Long
+    Dim i As Long, esc As Long, f As Long
+    esc = 1
+    For i = pIni To pFim
+        f = FatorPdf(doc.Pages(i))
+        If f > esc Then esc = f
+    Next i
+    If esc > 1 Then
+        ficheiro = Left$(ficheiro, Len(ficheiro) - 4) & "_ESCALA_1-" & esc & "_imprimir_a_" & (esc * 100) & "pc.pdf"
+        doc.BeginCommandGroup "Easy Print escala PDF"
+        For i = pIni To pFim
+            EscalarPagina doc.Pages(i), esc
+        Next i
+        doc.EndCommandGroup
+        LogServico "PDF com mais de 5 m: gravado a escala 1:" & esc & " (" & ficheiro & ")"
+    End If
+    PubPDF doc, ficheiro
+    If esc > 1 Then doc.Undo
+    PubPDFLimite = esc
 End Function
 
 Private Sub EscalarPagina(ByVal pg As Page, ByVal f As Long)
@@ -2585,7 +2631,7 @@ Public Function ExportarPDFPartes() As String
                 nP = nP + 1
                 If Len(rng) > 0 Then rng = rng & ","
                 rng = rng & CStr(i)
-                If ActiveDocument.Pages(i).SizeHeight > 5000 Then grande = True
+                If FatorPdf(ActiveDocument.Pages(i)) > 1 Then grande = True   ' lado MAIOR (altura ou largura) acima de 5 m
             End If
         Next i
         If nP > 0 Then
@@ -2606,7 +2652,7 @@ Public Function ExportarPDFPartes() As String
                   If MatDaPagina(i) = g Then
                     seq = seq + 1
                     ph = ActiveDocument.Pages(i).SizeHeight
-                    k = -Int(-ph / 5000)
+                    k = FatorPdf(ActiveDocument.Pages(i))
                     If k < 1 Then k = 1
                     esc = 1
                     If PDF_LONGO_ESCALA And k > 1 Then esc = k: k = 1
@@ -3146,7 +3192,7 @@ Private Function CalcEscala() As Long
     und = ActiveDocument.Unit
     ActiveDocument.Unit = cdrMillimeter
     For k = 2 To ActiveDocument.Pages.Count
-        kk = -Int(-ActiveDocument.Pages(k).SizeHeight / 5000)
+        kk = FatorPdf(ActiveDocument.Pages(k))
         If PDF_LONGO_ESCALA And kk > CalcEscala Then CalcEscala = kk
     Next k
     ActiveDocument.Unit = und
@@ -3427,7 +3473,7 @@ Private Function FolhaDeObra(ByVal resumo As String) As String
     escF = 1
     For k = 2 To orig.Pages.Count
         compTot = compTot + orig.Pages(k).SizeHeight / 1000
-        kkF = -Int(-orig.Pages(k).SizeHeight / 5000)
+        kkF = FatorPdf(orig.Pages(k))
         If kkF > escF Then escF = kkF
     Next k
     If PDF_LONGO_ESCALA And escF > mEscala Then mEscala = escF
@@ -5297,12 +5343,13 @@ Private Function ExportarPDFPlacas(Optional ByVal dest As String = "CNC") As Str
         .PageRange = CStr(nPag)
     End With
     QualidadeMaxima
-    PubPDF orig, ficheiro
+    Dim escP As Long
+    escP = PubPDFLimite(orig, nPag, nPag, ficheiro)      ' acima de 5 m: a escala 1:N, como o print
     On Error Resume Next
     pg.Name = "Corte " & IIf(dest = "PLOT", "CUT", dest)
     On Error GoTo Erro
     orig.Unit = und
-    ExportarPDFPlacas = vbCrLf & vbCrLf & IIf(dest = "CNC", "CNC (placas, escala real 1:1): ", IIf(dest = "PLOT", "CUT", dest) & " (corte por contorno, escala real 1:1): ") & ficheiro
+    ExportarPDFPlacas = vbCrLf & vbCrLf & IIf(dest = "CNC", "CNC (placas, " & TxtEscala(escP) & "): ", IIf(dest = "PLOT", "CUT", dest) & " (corte por contorno, " & TxtEscala(escP) & "): ") & ficheiro
     Exit Function
 Erro:
     msg = Err.Description
@@ -5403,7 +5450,8 @@ Fim:
         .PageRange = IIf(nNovas > 1, CStr(nPag - nNovas + 1) & "-" & CStr(nPag), CStr(nPag))
     End With
     QualidadeMaxima
-    PubPDF orig, ficheiro
+    Dim escC As Long
+    escC = PubPDFLimite(orig, nPag - nNovas + 1, nPag, ficheiro)      ' acima de 5 m: a escala 1:N, como o print
     ' as paginas de corte ficam no documento, a seguir ao(s) rolo(s) do print
     For k = 1 To mPlNPag
         If Not pgs(k) Is Nothing Then
@@ -5413,7 +5461,7 @@ Fim:
         End If
     Next k
     orig.Unit = und
-    ExportarPDFPlacasPlan = vbCrLf & vbCrLf & IIf(dest = "CNC", "CNC (placas, escala real 1:1, mesma planificação do print): ", IIf(dest = "PLOT", "CUT", dest) & " (corte por contorno, escala real 1:1, mesma planificação do print): ") & ficheiro
+    ExportarPDFPlacasPlan = vbCrLf & vbCrLf & IIf(dest = "CNC", "CNC (placas, " & TxtEscala(escC) & ", mesma planificação do print): ", IIf(dest = "PLOT", "CUT", dest) & " (corte por contorno, " & TxtEscala(escC) & ", mesma planificação do print): ") & ficheiro
     Exit Function
 Erro:
     msg = Err.Description
