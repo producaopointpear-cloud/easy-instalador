@@ -490,7 +490,7 @@ Private Sub Iniciar(ByVal frm As Object)
     Set mEd = New Collection
     For i = 1 To n
         Set c = d(nm(i))
-        If Left$(nm(i), 3) <> "fx_" And Left$(nm(i), 4) <> "tit_" And c.Visible Then
+        If Left$(nm(i), 3) <> "fx_" And Left$(nm(i), 4) <> "tit_" And Left$(nm(i), 5) <> "cxBox" And Left$(nm(i), 5) <> "cxCat" And c.Visible Then
             Set e = New CEdit
             If TypeName(c) = "Frame" Then
                 e.Ligar c, Nothing

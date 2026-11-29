@@ -202,6 +202,8 @@ Private lblLeadMm As MSForms.Label
 Private WithEvents txtAlvMm As MSForms.TextBox
 Private WithEvents txtAcrMm As MSForms.TextBox
 Private WithEvents txtMadMm As MSForms.TextBox
+Private WithEvents optOutro As MSForms.CheckBox, WithEvents txtOutroMm As MSForms.TextBox, WithEvents txtOutroNome As MSForms.TextBox
+Private lblOutroN As MSForms.Label
 Private txtDesc As MSForms.TextBox
 Private WithEvents pbOk As MSForms.Label
 Private WithEvents pbVoltar As MSForms.Label
@@ -329,6 +331,18 @@ Private Sub UserForm_Initialize()
     Set txtAlvMm = CaixaMm("txtAlvMm", "lblAlvMm", 170)
     Set txtAcrMm = CaixaMm("txtAcrMm", "lblAcrMm", 202)
     Set txtMadMm = CaixaMm("txtMadMm", "lblMadMm", 234)
+    ' placa "Outro" (pedido do Pedro, 29/11): ao lado do DBOND; por baixo, o nome do material e os mm
+    Set optOutro = Opt("optOutro", "OUTRO", 262, 266, 116)
+    Set txtOutroMm = CaixaMm("txtOutroMm", "lblOutroMm", 284)
+    Set lblOutroN = Me.Controls.Add("Forms.Label.1", "lblOutroN", True)
+    With lblOutroN
+        .Left = 150: .Top = 286: .Width = 70: .Height = 18: .Caption = "Material:"
+    End With
+    Set txtOutroNome = Me.Controls.Add("Forms.TextBox.1", "txtOutroNome", True)
+    With txtOutroNome
+        .Left = 222: .Top = 283: .Width = 130: .Height = 22: .Text = ""
+        .ControlTipText = "Nome do material da placa (ex.: K-LINE, CART" & ChrW(195) & "O PLUMA)"
+    End With
 
     Dim lblCor As MSForms.Label
     Set lblCor = Me.Controls.Add("Forms.Label.1", "lblCor", True)
@@ -544,11 +558,13 @@ Public Sub Preparar(ByVal caminho As String, ByVal info As String, _
         If pPlaca Like "Alveolar*" Then optAlv.Value = True: txtAlvMm.Text = MmDe(pPlaca)
         If pPlaca Like "ACR*LICO*" Then optAcr.Value = True: txtAcrMm.Text = MmDe(pPlaca)
         If pPlaca Like "MADEIRA*" Then optMad.Value = True: txtMadMm.Text = MmDe(pPlaca)
+        If EhOutra(pPlaca) Then PorOutraPlaca pPlaca
         txtDesc.Text = pDesc
         chkPlaca.Enabled = False
         optPvc3.Enabled = False: optPvc5.Enabled = False: optPvc8.Enabled = False
         optDbond.Enabled = False: optAlv.Enabled = False: optAcr.Enabled = False: optMad.Enabled = False
         txtAlvMm.Enabled = False: txtAcrMm.Enabled = False: txtMadMm.Enabled = False
+        optOutro.Enabled = False: txtOutroMm.Enabled = False: txtOutroNome.Enabled = False
         txtDesc.Enabled = False
         lblPl.Caption = "Placas: " & IIf(Len(pPlaca) > 0, pPlaca, "sem placa") & " (igual)"
     End If
@@ -596,6 +612,7 @@ Public Sub Restaurar(ByVal sang As Double, ByVal pl As String, ByVal desc As Str
         If pl Like "Alveolar*" Then optAlv.Value = True: txtAlvMm.Text = MmDe(pl)
         If pl Like "ACR*LICO*" Then optAcr.Value = True: txtAcrMm.Text = MmDe(pl)
         If pl Like "MADEIRA*" Then optMad.Value = True: txtMadMm.Text = MmDe(pl)
+        If EhOutra(pl) Then PorOutraPlaca pl
         txtDesc.Text = desc
     End If
     If q >= 1 Then txtQtd.Text = CStr(q)
@@ -1288,7 +1305,7 @@ End Sub
 Private Sub AtualizarPlaca()
     If mBusy Then Exit Sub
     mBusy = True
-    chkPlaca.Value = (optPvc3.Value Or optPvc5.Value Or optPvc8.Value Or optDbond.Value Or optAlv.Value Or optAcr.Value Or optMad.Value)
+    chkPlaca.Value = (optPvc3.Value Or optPvc5.Value Or optPvc8.Value Or optDbond.Value Or optAlv.Value Or optAcr.Value Or optMad.Value Or optOutro.Value)
     mBusy = False
     AtualizarCorte
 End Sub
@@ -1304,6 +1321,7 @@ Private Sub ExclPlaca(ByVal quem As String)
     If quem <> "optAlv" Then optAlv.Value = False
     If quem <> "optAcr" Then optAcr.Value = False
     If quem <> "optMad" Then optMad.Value = False
+    If quem <> "optOutro" Then optOutro.Value = False
     mBusy = False
     AtualizarPlaca
 End Sub
@@ -1331,6 +1349,34 @@ End Sub
 Private Sub txtMadMm_Change(): If Len(Trim$(txtMadMm.Text)) > 0 And Not optMad.Value Then optMad.Value = True
 End Sub
 Private Sub optMad_Click(): ExclPlaca "optMad": End Sub
+Private Sub optOutro_Click(): ExclPlaca "optOutro": End Sub
+Private Sub txtOutroMm_Change(): If Len(Trim$(txtOutroMm.Text)) > 0 And Not optOutro.Value Then optOutro.Value = True
+End Sub
+Private Sub txtOutroNome_Change(): If Len(Trim$(txtOutroNome.Text)) > 0 And Not optOutro.Value Then optOutro.Value = True
+End Sub
+' placa que nao e nenhuma das de lista = "Outro" (guardada como "NOME 5 mm")
+Private Function EhOutra(ByVal pl As String) As Boolean
+    pl = Trim$(pl)
+    If Len(pl) = 0 Then Exit Function
+    If pl = "PVC 3 mm" Or pl = "PVC 5 mm" Or pl = "PVC 8 mm" Or pl = "DBOND" Then Exit Function
+    If pl Like "Alveolar*" Or pl Like "ACR*LICO*" Or pl Like "MADEIRA*" Then Exit Function
+    EhOutra = True
+End Function
+Private Sub PorOutraPlaca(ByVal pl As String)
+    Dim mm As String, nome As String
+    On Error Resume Next
+    pl = Trim$(pl)
+    mm = MmDe(pl): nome = pl
+    If Len(mm) > 0 Then nome = Trim$(Left$(pl, Len(pl) - Len(mm) - 4))
+    If UCase$(nome) = "OUTRO" Then nome = ""
+    optOutro.Value = True: txtOutroNome.Text = nome: txtOutroMm.Text = mm
+End Sub
+Private Function PlacaOutra() As String
+    Dim nome As String
+    nome = UCase$(Trim$(txtOutroNome.Text))
+    If Len(nome) = 0 Then nome = "OUTRO"
+    PlacaOutra = nome & ComMm(txtOutroMm.Text)
+End Function
 
 Private Sub UserForm_Activate()
     Dim k As Double
@@ -1370,8 +1416,11 @@ Private Sub UserForm_Activate()
     EditorLayout.Aplicar Me       ' por ultimo: o que o editor gravou e a posicao final (depois de todos os ajustes acima)
     ColunaBleed                   ' cartao do Bleed: titulo ao meio, Rotulos em destaque e as opcoes numa so coluna
     DistribuirCartao "card_corte", "lblCorte"   ' corte: as linhas espalhadas ate ao fundo do cartao
+    PorOutroLinha                 ' placas: linha do "Outro" (material + mm) por baixo do DBOND / OUTRO
+    DistribuirCartao "card_placas", "lblPl", "chkRestoPlaca"   ' placas: linhas espalhadas ate a Cor
     PorIgualTodos                 ' impressao: "Igual para todos" no fundo do cartao
     AlinharCor                    ' placas: a caixa redonda da cor por tras da lista (estava desviada para cima)
+    LetraFinal                    ' a mesma letra em todos os cartoes; Rotulos, Sem miras e Igual para todos a negrito
     AtualizarCaixas               ' os quadrados grandes acompanham a posicao final dos controlos
     CentrarJanela Me.Caption
 End Sub
@@ -1998,6 +2047,8 @@ Public Sub Recolher()
             placa = "ACR" & ChrW(205) & "LICO" & ComMm(txtAcrMm.Text)
         ElseIf optMad.Value Then
             placa = "MADEIRA" & ComMm(txtMadMm.Text)
+        ElseIf optOutro.Value Then
+            placa = PlacaOutra()
         End If
     End If
     Rotulos = False
@@ -2084,8 +2135,15 @@ Private Sub btnOk_Click()
             placa = "ACR" & ChrW(205) & "LICO" & ComMm(txtAcrMm.Text)
         ElseIf optMad.Value Then
             placa = "MADEIRA" & ComMm(txtMadMm.Text)
+        ElseIf optOutro.Value Then
+            If Len(Trim$(txtOutroNome.Text)) = 0 Then
+                MsgBox "Escreva o nome do material da placa (Outro).", vbExclamation, "Bleed e miras"
+                txtOutroNome.SetFocus
+                Exit Sub
+            End If
+            placa = PlacaOutra()
         Else
-            MsgBox "Escolha o tipo de placa (PVC 3, 5, 8 mm, DBOND, ALVEOLAR, ACR" & ChrW(205) & "LICO ou MADEIRA).", vbExclamation, "Bleed e miras"
+            MsgBox "Escolha o tipo de placa (PVC 3, 5, 8 mm, DBOND, ALVEOLAR, ACR" & ChrW(205) & "LICO, MADEIRA ou OUTRO).", vbExclamation, "Bleed e miras"
             Exit Sub
         End If
     End If
@@ -2523,7 +2581,7 @@ Private Sub ColunaBleed()
 End Sub
 
 ' espalha as linhas de um cartao ate ao fundo dele: o titulo fica, as outras linhas ficam em fatias iguais
-Private Sub DistribuirCartao(ByVal cartao As String, ByVal titulo As String)
+Private Sub DistribuirCartao(ByVal cartao As String, ByVal titulo As String, Optional ByVal fora As String = "")
     Dim cd As Object, c As Object, n As String, tt As Object, tb As Object
     Dim nm() As String, cy() As Single, k As Long, i As Long, j As Long, ts As String, tf As Single
     Dim a As Single, b As Single, nR As Long, r0 As Long, rT As Single, rB As Single, alvo As Single
@@ -2535,7 +2593,9 @@ Private Sub DistribuirCartao(ByVal cartao As String, ByVal titulo As String)
     For Each c In Me.Controls
         n = c.Name
         If TypeName(c.Parent) <> "Frame" And n <> titulo And Not ForaDosBlocos(n) And Left$(n, 3) <> "bx_" And Left$(n, 3) <> "fx_" And Left$(n, 3) <> "ed_" Then
-            If c.Left >= cd.Left - 2 And c.Left < cd.Left + cd.Width And c.Top > tt.Top + 4 And c.Top < cd.Top + cd.Height Then
+            If InStr(";" & fora & ";", ";" & n & ";") > 0 Then
+                ' fica de fora (ex.: escondido de proposito)
+            ElseIf c.Left >= cd.Left - 2 And c.Left < cd.Left + cd.Width And c.Top > tt.Top + 4 And c.Top < cd.Top + cd.Height Then
                 k = k + 1: nm(k) = n: cy(k) = c.Top + c.Height / 2
             End If
         End If
@@ -2582,12 +2642,64 @@ Private Sub PorIgualTodos()
     Set cd = CtlN("card_imp")
     If cd Is Nothing Then Exit Sub
     impResto.Height = 23: impResto.Width = cd.Width - 4 - 24
-    impResto.Font.Size = 10: impResto.Font.Bold = True      ' "Igual para todos" em destaque (pedido do Pedro, 29/11)
+    impResto.Font.Bold = True      ' "Igual para todos" em destaque (tamanho: LetraFinal)
     t = cd.Top + cd.Height - 4 - 12 - impResto.Height
     lim = impBri.Top + impBri.Height + 6
     If impMat.Top + impMat.Height + 6 > lim Then lim = impMat.Top + impMat.Height + 6
     If t < lim Then t = lim
     impResto.Left = cd.Left + 12: impResto.Top = t
+End Sub
+
+' placa "Outro": a opcao fica ao lado do DBOND (coluna do Alveolar/Acrilico/Madeira) e por baixo, numa linha so,
+' "Material: [nome] [mm] mm" (a caixa dos mm na mesma coluna das outras)
+Private Sub PorOutroLinha()
+    Dim y As Single, dyR As Single
+    On Error Resume Next
+    PorC "optOutro", optMad.Left, optDbond.Top
+    optOutro.Width = optMad.Width
+    dyR = optDbond.Top - optPvc8.Top: If dyR < 24 Then dyR = 34
+    y = optDbond.Top + dyR
+    PorC "lblOutroN", optDbond.Left, y + 3
+    PorC "txtOutroMm", txtMadMm.Left, y
+    txtOutroMm.Width = txtMadMm.Width
+    PorC "lblOutroMm", lblMadMm.Left, y + 3
+    PorC "txtOutroNome", lblOutroN.Left + lblOutroN.Width + 4, y
+    txtOutroNome.Width = txtMadMm.Left - 8 - txtOutroNome.Left
+    Dim im As Object
+    Set im = CtlN("fx_txtOutroNome")
+    If Not im Is Nothing Then
+        im.Width = txtOutroNome.Width + 9
+        Dim f As String
+        f = ImagemRedonda(im.Width, im.Height, 1, 1, 3, 3, 5, &HE4E4E4, &HFFFFFF, &HFFFFFF)
+        If Len(f) > 0 Then im.Picture = LoadPicture(f)
+    End If
+End Sub
+
+' a mesma letra em todas as opcoes, textos e campos dos cartoes (o corte tinha outro tamanho);
+' "Rotulos", "Sem miras" e "Igual para todos" a negrito. O que o editor mudou na letra fica como o editor pos.
+Private Sub LetraFinal()
+    Dim c As Object, n As String, ok As Boolean
+    On Error Resume Next
+    For Each c In Me.Controls
+        n = c.Name: ok = False
+        Select Case TypeName(c)
+        Case "CheckBox", "OptionButton"
+            ok = True
+        Case "TextBox", "ComboBox"
+            ok = (n <> "txtQtd" And n <> "txtDesc")
+        Case "Label"
+            ok = (Left$(n, 2) <> "cx" And Left$(n, 4) <> "tit_" And Left$(n, 3) <> "pil" And Left$(n, 3) <> "pit" And Left$(n, 3) <> "bx_" _
+                  And Left$(n, 3) <> "ed_" And CtlN("bx_" & n) Is Nothing And Left$(n, 5) <> "card_" And Left$(n, 6) <> "painel" _
+                  And n <> "lblInfo" And n <> "lblDim" And n <> "lblCreditoh" And n <> "lblQ" And n <> "lblBanda" And n <> "lblD" _
+                  And c.Height > 3 And c.Height <= 26 And Len(c.Caption) > 0)
+        End Select
+        If ok And n <> "chkRestoQtd" Then
+            If Not EditorLayout.TemFonte(Me.Name, n) Then
+                c.Font.Name = "Segoe UI": c.Font.Size = TAM_LETRA + 0.5
+                c.Font.Bold = (n = "chkRot" Or n = "chkSemMiras" Or n = "impResto")
+            End If
+        End If
+    Next c
 End Sub
 
 ' a caixa redonda (fx_cboCor) a volta da lista da cor
