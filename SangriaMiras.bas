@@ -557,10 +557,16 @@ Private Sub Executar(ByVal modo As Long, ByVal planif As Boolean)
     If planif Then
         Dim base As String: base = resumo
         Dim cortesFeitos As Boolean: cortesFeitos = mPlOk And Not (mOrig Is Nothing)
+        LogServico "passo: cortes no rolo"
         CortesNoRolo      ' cortes e miras Roland ja no rolo, para aparecerem no preview
-        mNumero = ProximoNumero(False): mPrev = GerarPreviewConteudo()
+        mNumero = ProximoNumero(False)
+        LogServico "passo: preview do rolo"
+        mPrev = GerarPreviewConteudo()
+        LogServico "passo: previews dos planos"
         GerarPreviewsPlanos
+        LogServico "passo: materiais"
         CalcularMateriais      ' planos, comprimento, largura e preview de cada material
+        LogServico "passo: previews prontos"
         If cortesFeitos Then ActiveDocument.Undo      ' so serviu para o preview; refaz-se depois de confirmar
         mEscala = CalcEscala()
         InfoImpressao
@@ -1349,16 +1355,18 @@ Private Function AplicarSangriaEMiras(ByVal alvos As Collection, ByVal modo As L
         ' O corte e sempre o contorno do objeto VERDADEIRO (imagem original, ver refCnt / mOrig), mesmo que corte parte da imagem.
         If sa <> 0 And CantoDe(idx) Then
             ' bleed so para a esquerda e para baixo: o canto de cima a direita fica no sitio
+            Dim exC As Double
+            exC = SANGRIA_NORMAL: If BlApDe(idx) > 0 Then exC = 0
             If TraceContorno.SoImagem(s) Then
-                CrescerCanto s, sa, False
+                CrescerCanto s, sa, False, exC
             ElseIf modo = MODO_PROPORCIONAL Then
-                CrescerCanto s, sa, True
+                CrescerCanto s, sa, True, exC
             Else
-                CrescerCanto FundoMaior(s), sa, False
+                CrescerCanto FundoMaior(s), sa, False, exC
             End If
             feito = True
-            LogServico "bleed " & Format(mSangria, "0.#") & " mm so esquerda e baixo: " & Format(w, "0") & "x" & Format(h, "0") & _
-                       " -> " & Format(w + mSangria, "0") & "x" & Format(h + mSangria, "0")
+            LogServico "bleed " & Format(mSangria, "0.#") & " mm esquerda e baixo + " & SANGRIA_NORMAL & " mm direita e cima: " & Format(w, "0") & "x" & Format(h, "0") & _
+                       " -> " & Format(w + sa + exC, "0") & "x" & Format(h + sa + exC, "0")
         ElseIf sa <> 0 And TraceContorno.SoImagem(s) Then
             s.SetSizeEx cx, cy, w + 2 * sa, h + 2 * sa
             feito = True
@@ -1791,12 +1799,14 @@ Private Function PorBleedECorteReal(ByVal idx As Long, ByVal sang As Double, ByV
         s.GetBoundingBox x, y, w, h, False
         cx = x + w / 2: cy = y + h / 2
         If PrevCanto Then
+            Dim exE As Double
+            exE = SANGRIA_NORMAL: If BlApDe(idx) > 0 Then exE = 0      ' os 3 mm da direita e de cima so na 1.a vez
             If TraceContorno.SoImagem(s) Then
-                CrescerCanto s, d, False
+                CrescerCanto s, d, False, exE
             ElseIf mPrevModo = MODO_PROPORCIONAL Then
-                CrescerCanto s, d, True
+                CrescerCanto s, d, True, exE
             Else
-                CrescerCanto FundoMaior(s), d, False
+                CrescerCanto FundoMaior(s), d, False, exE
             End If
         ElseIf TraceContorno.SoImagem(s) Then
             s.SetSizeEx cx, cy, w + 2 * d, h + 2 * d
@@ -1813,22 +1823,24 @@ Private Function PorBleedECorteReal(ByVal idx As Long, ByVal sang As Double, ByV
     End If
 End Function
 
-' bleed "so esquerda e baixo": cresce d mm para a esquerda e d mm para baixo; o canto de cima a direita nao mexe
-' (proporcional = sem deformar: cresce o que for preciso para ter pelo menos d mm nos dois lados)
-Private Sub CrescerCanto(ByVal s As Shape, ByVal d As Double, ByVal proporcional As Boolean)
+' bleed "esquerda e baixo": cresce d mm para a esquerda e d mm para baixo, e o bleed normal (ex) para a direita e para
+' cima (pedido do Pedro 29/11: "continuar a fazer 3 mm na direita e em cima"). ex = 0 quando so se acrescenta a diferenca
+' de um bleed que ja foi aplicado (editar no Corel), para os 3 mm nao irem duas vezes.
+' (proporcional = sem deformar: cresce o que for preciso para ter pelo menos esses mm nos lados)
+Private Sub CrescerCanto(ByVal s As Shape, ByVal d As Double, ByVal proporcional As Boolean, Optional ByVal ex As Double = SANGRIA_NORMAL)
     Dim x As Double, y As Double, w As Double, h As Double, nw As Double, nh As Double, f As Double
     On Error Resume Next
     If s Is Nothing Then Exit Sub
     s.GetBoundingBox x, y, w, h, False
     If w <= 0 Or h <= 0 Then Exit Sub
     If proporcional Then
-        f = (w + d) / w
-        If (h + d) / h > f Then f = (h + d) / h
+        f = (w + d + ex) / w
+        If (h + d + ex) / h > f Then f = (h + d + ex) / h
         nw = w * f: nh = h * f
     Else
-        nw = w + d: nh = h + d
+        nw = w + d + ex: nh = h + d + ex
     End If
-    s.SetSizeEx x + w - nw / 2, y + h - nh / 2, nw, nh   ' centro novo: direita e topo ficam onde estavam
+    s.SetSizeEx x + w + ex - nw / 2, y + h + ex - nh / 2, nw, nh   ' direita e topo crescem ex; esquerda e baixo o resto
 End Sub
 
 Private Function CantoDe(ByVal i As Long) As Boolean
@@ -2946,6 +2958,33 @@ Private Sub GerarPreviewsPlanos()
     ActiveDocument.Unit = und
 End Sub
 
+' Preview da janela da ficha (onde se escreve o cliente): com varios planos, uma imagem com TODOS os planos, um por baixo
+' do outro (pedido do Pedro, 29/11). As imagens de cada plano (GerarPreviewsPlanos) juntam-se com o PowerShell
+' (System.Drawing), sem mexer no documento do Corel (o Undo dos cortes a seguir aos previews nao pode ser baralhado).
+Private Function PreviewJanela() As String
+    Dim k As Long, lista As String, outp As String, ps As String, n As Long
+    On Error GoTo Fim
+    PreviewJanela = mPrev
+    If mPrevPagN < 2 Then Exit Function
+    For k = 1 To mPrevPagN
+        If Len(mPrevPag(k)) > 0 Then
+            If Len(Dir(mPrevPag(k))) > 0 Then lista = lista & IIf(Len(lista) > 0, ",", "") & "'" & mPrevPag(k) & "'": n = n + 1
+        End If
+    Next k
+    If n < 2 Then Exit Function
+    outp = Environ("TEMP") & "\mutoh_rolo_todos_" & Format(Now, "hhnnss") & ".jpg"
+    ps = "Add-Type -AssemblyName System.Drawing; $f=@(" & lista & "); $im=@($f | ForEach-Object { [Drawing.Image]::FromFile($_) }); " & _
+         "$g=24; $w=($im | Measure-Object -Property Width -Maximum).Maximum; $h=($im | Measure-Object -Property Height -Sum).Sum + $g*($im.Count-1); " & _
+         "$b=New-Object Drawing.Bitmap ([int]$w),([int]$h); $gr=[Drawing.Graphics]::FromImage($b); $gr.Clear([Drawing.Color]::White); $y=0; " & _
+         "foreach($i in $im){ $gr.DrawImage($i,[int](($w-$i.Width)/2),[int]$y,$i.Width,$i.Height); $y+=$i.Height+$g }; " & _
+         "$b.Save('" & outp & "',[Drawing.Imaging.ImageFormat]::Jpeg); $gr.Dispose(); $b.Dispose(); $im | ForEach-Object { $_.Dispose() }"
+    CreateObject("WScript.Shell").Run "powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command """ & ps & """", 0, True
+    If Len(Dir(outp)) > 0 Then PreviewJanela = outp Else LogServico "preview com todos os planos: nao consegui juntar as imagens"
+    Exit Function
+Fim:
+    PreviewJanela = mPrev
+End Function
+
 ' Preview da ficha: um plano = a imagem do rolo; varios planos = todos empilhados na caixa (cada um com a sua altura)
 Private Sub PreviewFicha(ByVal lyr As Layer, ByVal L As Double, ByVal T As Double)
     Dim k As Long, n As Long, hh As Double
@@ -3120,7 +3159,8 @@ Private Sub PerguntarFolha()
     mFolhaOk = False: mCli = "": mDescT = "": mDEntrega = "": mMatSel = "": mObsSel = "": mResp = ""
     mDFicha = Now
     Set f = New frmMateriais
-    f.Preparar mPrev, "Servi" & ChrW(231) & "o n.º " & mNumero
+    LogServico "passo: janela da ficha"
+    f.Preparar PreviewJanela(), "Servi" & ChrW(231) & "o n.º " & mNumero
     If Len(mInfoImp) > 0 Then f.DefinirResumo mResRolo, mResLg, mResTot, mResTot, mResAreaP, mApr, CLng(mEscala): f.DefinirPlacasM2 ListaPlacasM2()
     If mTemCache Then f.Restaurar mcMat, mcCli, mcDesc, mcEnt, mcResp, mcObs
     f.ImpObjetos = ImpObjetosTxt()       ' a impressao (vinil/laminacao) ja foi escolhida objeto a objeto
@@ -3131,7 +3171,7 @@ Private Sub PerguntarFolha()
             EditarPreviewCorel True
             mPrev = GerarPreviewConteudo()       ' o desenho mudou: refaz a imagem do preview da ficha
             GerarPreviewsPlanos: CalcularMateriais      ' e os previews de cada plano/material
-            f.AtualizarPreview mPrev
+            f.AtualizarPreview PreviewJanela()
         End If
     Loop While f.PedirVer
     mVoltarFolha = f.Voltar
@@ -3475,12 +3515,13 @@ Private Function FolhaDeObra(ByVal resumo As String) As String
         End If
     Next hdS
     On Error GoTo Erro
-    ' retangulo laranja: N.o, numero e, por baixo, a previsao de entrega
-    Retang lyr, L, T, 164, 3, 36, 24, 242, 140, 0, 242, 140, 0
-    TxtMeio lyr, L, T, 164, 3.8, 36, 3.6, "N.º", 7, False, 255, 255, 255, True
-    TxtMeio lyr, L, T, 164, 7.4, 36, 9, mNumero, 17, True, 255, 255, 255, True
-    TxtMeio lyr, L, T, 164, 17, 36, 3.6, "PREVIS" & ChrW(195) & "O DE ENTREGA", 6, False, 255, 255, 255, True
-    TxtMeio lyr, L, T, 164, 20.8, 36, 5, IIf(Len(dEntrega) > 0, dEntrega, "-"), 10, True, 255, 255, 255, True
+    ' caixa do N.o (mais pequena e discreta, pedido do Pedro 29/11): fundo branco, contorno laranja fino, numero a laranja,
+    ' e por baixo a previsao de entrega
+    Retang lyr, L, T, 172, 4, 28, 18, 255, 255, 255, 242, 140, 0
+    TxtMeio lyr, L, T, 172, 4.6, 28, 3, "N.º", 6, False, 150, 150, 150, True
+    TxtMeio lyr, L, T, 172, 7.4, 28, 6, mNumero, 12, True, 210, 110, 0, True
+    TxtMeio lyr, L, T, 172, 13.8, 28, 3, "PREVIS" & ChrW(195) & "O DE ENTREGA", 5, False, 150, 150, 150, True
+    TxtMeio lyr, L, T, 172, 17, 28, 4, IIf(Len(dEntrega) > 0, dEntrega, "-"), 8, True, 60, 60, 60, True
 
 
     ' ---------- Folha de trabalho (caixa preta, rótulos a branco, valores em retângulos brancos) ----------
