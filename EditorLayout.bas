@@ -28,6 +28,7 @@ Private mGrade As Boolean, mGN As Long, mZ0 As Single   ' grelha ligada, n.o de 
 Private Const PASSO As Single = 5                        ' com a grelha ligada os itens encaixam de 5 em 5
 Private Const NBT As Long = 18
 Private mTbL(1 To 18) As Single
+Private mFe As Object                                         ' itens com letra guardada no editor (form|item)
 Private mGe As Object                                         ' itens com posicao guardada no editor (form|item)
 Private mDel As Collection, mOc As Object                      ' itens apagados nesta sessao / todos os apagados (form|item)
 Private mUndo As Collection, mZd As Boolean                          ' posicao original (Left) dos botoes da barra
@@ -173,6 +174,13 @@ Public Function TemPos(ByVal frm As String, ByVal nome As String) As Boolean
     TemPos = mGe.Exists(frm & "|" & nome)
 End Function
 
+' o editor guardou a letra (tamanho/negrito) deste item?
+Public Function TemFonte(ByVal frm As String, ByVal nome As String) As Boolean
+    On Error Resume Next
+    If mFe Is Nothing Then Exit Function
+    TemFonte = mFe.Exists(frm & "|" & nome)
+End Function
+
 Public Sub Aplicar(ByVal frm As Object)
     Dim d As Object, dp As Object, ln As Variant, p() As String, c As Object
     Dim fw As Double, fh As Double, nm As String
@@ -186,11 +194,13 @@ Public Sub Aplicar(ByVal frm As Object)
     nm = frm.Name
     Set mOc = CreateObject("Scripting.Dictionary")
     Set mGe = CreateObject("Scripting.Dictionary")
+    Set mFe = CreateObject("Scripting.Dictionary")
     For Each ln In Linhas()
         p = Split(CStr(ln), "|")
         If UBound(p) >= 2 Then
             If p(0) = "X" Then mOc(p(1) & "|" & p(2)) = 1
             If p(0) = "G" Then mGe(p(1) & "|" & p(2)) = 1
+            If p(0) = "F" Then mFe(p(1) & "|" & p(2)) = 1
         End If
     Next
     fw = 1: fh = 1

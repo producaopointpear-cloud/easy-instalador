@@ -211,18 +211,131 @@ Public Function InstalarDe(ByVal pasta As String) As String
     If Err.Number <> 0 Then avisos = avisos & "Botao: " & Err.Description & " (o botao e criado ao abrir o Corel)" & vbCrLf
     Err.Clear
     On Error GoTo Erro
+    ' 6) confere que o codigo ficou mesmo no Corel (se um modulo nao ficou, NAO se da como instalado: tenta outra vez no proximo arranque)
+    passo = "conferir o codigo instalado": RegistarPasso passo
+    Dim dif As String
+    dif = CodigoDiferente(pasta)
+    If Len(dif) > 0 Then
+        RegistarPasso "NAO FICOU: " & dif
+        InstalarDe = "Erro ao conferir: " & dif & " nao ficou atualizado no Corel" & vbCrLf & avisos
+        Exit Function
+    End If
     passo = "gravar": RegistarPasso passo
     On Error Resume Next
     SaveSetting "MUTOH", "Atualizar", "Versao", VersaoDe(pasta)
     SaveSetting "MUTOH", "Atualizar", "Quando", Format(Now, "dd/mm/yyyy HH:nn")   ' data a vista na janela do menu
     On Error GoTo Erro
     gravar
+    If Not GravouAgora(proj) Then
+        RegistarPasso "AVISO: o GlobalMacros nao gravou; tento outra vez"
+        gravar
+        If Not GravouAgora(proj) Then RegistarPasso "AVISO: o GlobalMacros continua sem gravar (o arranque seguinte confere e instala outra vez)"
+    End If
     RegistarPasso "fim (instalado)"
     InstalarDe = "EASY instalado." & vbCrLf & avisos & "Copia das macros antigas em: " & bk & vbCrLf & _
                  "Feche o CorelDRAW uma vez para o botao ficar gravado."
     Exit Function
 Erro:
     InstalarDe = "Erro ao " & passo & ": " & Err.Description & vbCrLf & avisos
+End Function
+
+' ---------- conferir o codigo que esta no Corel ----------
+' Assinatura de um modulo: numero de linhas com texto + nomes dos procedimentos (sem maiusculas: o editor do VBA acerta-as
+' sozinho; sem linhas "Attribute" e "Option Explicit"). Igual no ficheiro e no Corel = o modulo esta instalado.
+Private Function AssinaturaTexto(ByVal txt As String) As String
+    Dim ls() As String, i As Long, t As String, n As Long, procs As String, p As Long, w() As String, k As Long
+    txt = Replace(Replace(txt, vbCrLf, vbLf), vbCr, vbLf)
+    ls = Split(txt, vbLf)
+    For i = 0 To UBound(ls)
+        t = LCase$(Trim$(ls(i)))
+        If Len(t) > 0 And Left$(t, 10) <> "attribute " And t <> "option explicit" Then
+            n = n + 1
+            w = Split(t, " ")
+            k = 0
+            If UBound(w) >= 1 Then
+                If w(0) = "public" Or w(0) = "private" Or w(0) = "friend" Then k = 1
+            End If
+            If UBound(w) >= k + 1 Then
+                If w(k) = "static" Then k = k + 1
+            End If
+            If UBound(w) >= k + 1 Then
+                If w(k) = "sub" Or w(k) = "function" Then
+                    p = InStr(w(k + 1), "("): If p > 0 Then w(k + 1) = Left$(w(k + 1), p - 1)
+                    procs = procs & "," & w(k + 1)
+                End If
+            End If
+        End If
+    Next i
+    AssinaturaTexto = n & ":" & procs
+End Function
+
+' o texto do ficheiro tal como o CriarForm o cola no Corel (sem o cabecalho dos .frm)
+Private Function TextoDoFicheiro(ByVal ficheiro As String, ByVal tipo As Long) As String
+    Dim f As Integer, b() As Byte, s As String, p As Long, n As Long
+    On Error GoTo Fim
+    n = FileLen(ficheiro)
+    If n = 0 Then Exit Function
+    ReDim b(0 To n - 1)
+    f = FreeFile
+    Open ficheiro For Binary Access Read As #f
+    Get #f, , b
+    Close #f
+    s = StrConv(b, vbUnicode)
+    If tipo = 3 Then
+        p = InStr(1, s, "Attribute VB_Exposed", vbTextCompare)
+        If p > 0 Then s = Mid$(s, p)
+    End If
+    TextoDoFicheiro = s
+Fim:
+End Function
+
+' Devolve o nome do primeiro modulo cujo codigo no Corel nao e o dos ficheiros da pasta (vazio = esta tudo instalado)
+Private Function CodigoDiferente(ByVal pasta As String) As String
+    Dim proj As Object, comp As Object, it As Variant, q() As String, cod As String
+    On Error GoTo Fim
+    If Right$(pasta, 1) <> "\" Then pasta = pasta & "\"
+    Set proj = ProjetoGlobal()
+    If proj Is Nothing Then Exit Function
+    For Each it In Array("EditorLayout.bas|EditorLayout|1", "CEdit.cls|CEdit|2", "frmObra.frm|frmObra|3", "frmBoasVindas.frm|frmBoasVindas|3", _
+                         "TraceContorno.bas|TraceContorno|1", "frmTrace.frm|frmTrace|3", "SangriaMiras.bas|SangriaMiras|1", _
+                         "frmSangria.frm|frmSangria|3", "frmMateriais.frm|frmMateriais|3", "MirasRoland.bas|MirasRoland|1")
+        q = Split(CStr(it), "|")
+        If Len(Dir(pasta & q(0))) > 0 Then
+            Set comp = Componente(proj, q(1))
+            If comp Is Nothing Then CodigoDiferente = q(1) & " (falta)": Exit Function
+            cod = ""
+            If comp.CodeModule.CountOfLines > 0 Then cod = comp.CodeModule.Lines(1, comp.CodeModule.CountOfLines)
+            If AssinaturaTexto(cod) <> AssinaturaTexto(TextoDoFicheiro(pasta & q(0), CLng(q(2)))) Then CodigoDiferente = q(1): Exit Function
+        End If
+    Next
+    Exit Function
+Fim:
+    CodigoDiferente = ""        ' se nao conseguir conferir, nao forca nada
+End Function
+
+' no maximo 3 reinstalacoes por "codigo diferente" com a mesma versao (para nao instalar a cada arranque se algo nao bater)
+Private Function PodeReparar(ByVal v As String) As Boolean
+    Dim r As String, n As Long, p As Long
+    r = GetSetting("MUTOH", "Atualizar", "Reparo", "")
+    p = InStrRev(r, "#")
+    If p > 0 Then
+        If Left$(r, p - 1) = v Then n = Val(Mid$(r, p + 1))
+    End If
+    If n >= 3 Then Exit Function
+    SaveSetting "MUTOH", "Atualizar", "Reparo", v & "#" & (n + 1)
+    PodeReparar = True
+End Function
+
+' o ficheiro do GlobalMacros foi gravado agora mesmo?
+Private Function GravouAgora(ByVal proj As Object) As Boolean
+    Dim fic As String
+    On Error GoTo Fim
+    fic = proj.FileName
+    If Len(fic) = 0 Then GravouAgora = True: Exit Function      ' nao se sabe onde esta: nao se insiste
+    GravouAgora = (DateDiff("s", FileDateTime(fic), Now) < 60)
+    Exit Function
+Fim:
+    GravouAgora = True
 End Function
 
 ' Reaproveita (ou cria) o modulo/form, apaga o codigo antigo e cola o codigo do ficheiro.
@@ -423,7 +536,15 @@ Private Sub VerificarAtualizacaoInterna()
     SincronizarLayout orig
     v = VersaoDe(orig)
     If Len(v) = 0 Then RegistarLocal "nao consegui ler os ficheiros em " & orig & " (OneDrive ainda a descarregar?)": Exit Sub
-    If v = GetSetting("MUTOH", "Atualizar", "Versao", "") Then RegistarLocal "sem alteracoes (" & orig & ")": Exit Sub
+    If v = GetSetting("MUTOH", "Atualizar", "Versao", "") Then
+        ' a versao registada diz que esta instalado: confirma no proprio Corel (29/11: o registo dizia "instalado" mas o
+        ' Corel tinha ficado com o modulo antigo -> erro de compilacao). Se o codigo no Corel nao for o dos ficheiros, reinstala.
+        Dim dif As String
+        dif = CodigoDiferente(PASTA_PADRAO)
+        If Len(dif) = 0 Then RegistarLocal "sem alteracoes (" & orig & ")": Exit Sub
+        If Not PodeReparar(v) Then RegistarLocal "codigo no Corel diferente dos ficheiros (" & dif & "), mas ja tentei 3 vezes com esta versao": Exit Sub
+        RegistarLocal "codigo no Corel diferente dos ficheiros (" & dif & "): instalo outra vez"
+    End If
     On Error Resume Next
     MkDir Left$(PASTA_PADRAO, InStrRev(PASTA_PADRAO, "\", Len(PASTA_PADRAO) - 1) - 1)   ' PC sem OneDrive (so rede): cria tambem a pasta de cima
     Err.Clear

@@ -53,8 +53,8 @@ Private WithEvents bXerox As MSForms.Label
 Private WithEvents bEditar As MSForms.Label
 Private WithEvents bOkE As MSForms.Label           ' quadrado de editar: botoes redondos com sombra
 Private WithEvents bCancE As MSForms.Label
-Private WithEvents bOkC As MSForms.CommandButton   ' so na janela verde "Concluido"
-Private WithEvents bCancC As MSForms.CommandButton ' so na janela verde em modo rever
+Private WithEvents bOkC As MSForms.Label           ' so na janela "Concluido" / rever (botao OK)
+Private WithEvents bCancC As MSForms.Label         ' so na janela de rever (botao Cancelar)
 Public Confirmou As Boolean      ' modo rever: True = OK, False = cancelar
 Public CancelouE As Boolean      ' modo editar: True so quando se carrega mesmo em Cancelar
 ' --- modo "Escolher ficha" (EDITAR): tabela com as fichas do EasyPrint; Escolha = numero da ficha ---
@@ -212,88 +212,87 @@ Private Sub UserForm_Activate()
     CantosRedondos
 End Sub
 
-' Janela verde "Concluido" (fim do trabalho): so o texto e o botao OK
+' Janela "Concluido" / "Verifique no Corel" (fim do trabalho), no estilo das outras janelas do EASY (pedido do Pedro, 29/11):
+' fundo cinzento claro, cartao branco com sombra e cantos redondos com o texto e as miniaturas, faixa preta/amarela em cima
+' e botoes pretos com letras amarelas. Sem verde. Fica ao centro do monitor.
 Private Sub IniciarConcluido()
-    Dim l As MSForms.Label, w As Single, rev As Boolean, nl As Long, hh As Single
+    Dim l As MSForms.Label, w As Single, rev As Boolean, nl As Long, hh As Single, T0 As Single, hc As Single
+    Dim f As String, im As MSForms.Image, yy As Single, oi As Long, pth As String, bw As Single, yb As Single
+    On Error Resume Next
     Escolha = "": Confirmou = False
     rev = SangriaMiras.ConfirmarModo
-    Me.BackColor = &H43A02E
+    mFundo = EditorLayout.CorSalva("frmObra", "_janela", "back", FUNDO_JANELA)
+    Me.BackColor = mFundo
     If rev Then
         Me.Caption = "SERVI" & ChrW(199) & "O " & ChrW(183) & " rever no Corel"
         nl = SangriaMiras.NObjetos()
         If nl < 1 Then nl = 1
-        hh = nl * 23 + 4
-        Me.Width = 190
-        Me.Height = 142 + hh
+        hh = nl * 26
+        Me.Width = 230
     Else
         Me.Caption = "SERVI" & ChrW(199) & "O " & ChrW(183) & " conclu" & ChrW(237) & "do"
-        Me.Width = 150
-        Me.Height = 118
+        hh = 0
+        Me.Width = 170
     End If
     w = Me.InsideWidth
     If w < 100 Then w = Me.Width - 8
+    T0 = BarraHF(Me) + 8
+    hc = 56 + hh + IIf(rev, 4, 0)                  ' altura do cartao branco
+    ' altura util: faixa + cartao + botoes + margem
+    Me.Height = 200
+    yb = T0 + hc + 10
+    If Me.InsideHeight > 20 Then Me.Height = Me.Height - Me.InsideHeight + yb + 19 + 14 Else Me.Height = yb + 19 + 14 + 30
+    ' cartao branco com sombra
+    f = ImagemRedonda(w - 16 + 4, hc + 4, 0, 0, 4, 4, 9, mFundo, &HFFFFFF, &HFFFFFF)
+    If Len(f) > 0 Then Set im = NovaImagem("fx_cartaoC", 8, T0, w - 16 + 4, hc + 4, f)
+    If Not im Is Nothing Then im.ZOrder 1
     Set l = Me.Controls.Add("Forms.Label.1", "lblConc", True)
     With l
-        .Left = 0: .Top = IIf(rev, 8, 8): .Width = w: .Height = IIf(rev, 22, 24)
+        .Left = 8: .Top = T0 + 8: .Width = w - 16: .Height = 22
         .Caption = IIf(rev, "Verifique no Corel", "Conclu" & ChrW(237) & "do")
-        .Font.Name = "Segoe UI": .Font.Size = IIf(rev, 11, 14): .Font.Bold = True
-        .ForeColor = &HFFFFFF: .BackStyle = 0: .TextAlign = fmTextAlignCenter
+        .Font.Name = "Segoe UI": .Font.Size = IIf(rev, 11, 13): .Font.Bold = True
+        .ForeColor = &H1A1A1A: .BackStyle = 0: .TextAlign = fmTextAlignCenter
     End With
     Set l = Me.Controls.Add("Forms.Label.1", "lblPlanos", True)
     With l
-        .Left = 0: .Top = IIf(rev, 32, 36): .Width = w: .Height = 16
+        .Left = 8: .Top = T0 + 32: .Width = w - 16: .Height = 16
         .Caption = "Planos a imprimir: " & SangriaMiras.PlanosAImprimir()
         .Font.Name = "Segoe UI": .Font.Size = 9: .Font.Bold = True
-        .ForeColor = &HFFFFFF: .BackStyle = 0: .TextAlign = fmTextAlignCenter
+        .ForeColor = &H606060: .BackStyle = 0: .TextAlign = fmTextAlignCenter
     End With
     If rev Then
         ' uma linha por objeto, com a miniatura do objeto a esquerda
-        Dim oi As Long, yy As Single, pth As String
-        yy = 52
+        yy = T0 + 54
         For oi = 1 To SangriaMiras.NObjetos()
             pth = SangriaMiras.PreviewObj(oi)
-            If Len(pth) > 0 Then NovaImagem "imgOb" & oi, 8, yy, 20, 20, pth
+            If Len(pth) > 0 Then NovaImagem "imgOb" & oi, 18, yy, 22, 22, pth
             Set l = Me.Controls.Add("Forms.Label.1", "lblOb" & oi, True)
             With l
-                .Left = 32: .Top = yy + 4: .Width = w - 38: .Height = 13
+                .Left = 46: .Top = yy + 5: .Width = w - 16 - 44: .Height = 13
                 .Caption = SangriaMiras.LinhaObjeto(oi)
                 .Font.Name = "Segoe UI": .Font.Size = 8: .Font.Bold = False
-                .ForeColor = &HFFFFFF: .BackStyle = 0: .TextAlign = fmTextAlignLeft
+                .ForeColor = &H1A1A1A: .BackStyle = 0: .TextAlign = fmTextAlignLeft
             End With
-            yy = yy + 23
+            yy = yy + 26
         Next oi
     End If
-    Set bOkC = Me.Controls.Add("Forms.CommandButton.1", "bOkC", True)
-    With bOkC
-        .Top = IIf(rev, 60 + hh, 60): .Width = IIf(rev, 64, 64): .Height = 22
-        .Left = IIf(rev, w / 2 - 68, (w - 64) / 2)
-        .Caption = "OK"
-        .Font.Name = "Segoe UI": .Font.Size = 9: .Font.Bold = True
-        .BackColor = &HFFFFFF: .ForeColor = &H3C821E
-        .Default = True: .Cancel = Not rev
-    End With
+    ' botoes pretos com letras amarelas (como o menu)
+    bw = 70
     If rev Then
-        Set bCancC = Me.Controls.Add("Forms.CommandButton.1", "bCancC", True)
-        With bCancC
-            .Left = w / 2 + 4: .Top = 60 + hh: .Width = 64: .Height = 22
-            .Caption = "Cancelar"
-            .Font.Name = "Segoe UI": .Font.Size = 9: .Font.Bold = True
-            .BackColor = &HFFFFFF: .ForeColor = &H3C821E
-            .Cancel = True
-        End With
+        Set bOkC = BotaoPeq("bOkC", "OK", w / 2 - bw - 5, yb, bw, &H0&, F_AMARELO)
+        Set bCancC = BotaoPeq("bCancC", "Cancelar", w / 2 + 5, yb, bw, &H0&, F_AMARELO)
+    Else
+        Set bOkC = BotaoPeq("bOkC", "OK", (w - bw) / 2, yb, bw, &H0&, F_AMARELO)
     End If
 End Sub
 
 Private Sub AtivarConcluido()
-    Dim h As LongPtr, v As Long
     On Error Resume Next
-    h = FindWindowA(vbNullString, Me.Caption)
-    If h <> 0 Then
-        v = &H3C821E: DwmSetWindowAttribute h, 35, v, 4          ' barra de titulo verde
-        v = &HFFFFFF: DwmSetWindowAttribute h, 36, v, 4          ' texto branco
-        v = &HFFFFFFFE: DwmSetWindowAttribute h, 34, v, 4        ' sem moldura
-    End If
-    CentrarJanela Me.Caption, IIf(SangriaMiras.ConfirmarModo, 2, 1)
+    BarraAzul Me.Caption
+    BarraCriar Me, IIf(SangriaMiras.ConfirmarModo, "REVER", "CONCLU" & ChrW(205) & "DO"), False, 100
+    Set mTitF = Me.Controls("tit_fundo"): Set mTit = Me.Controls("tit_barra"): Set mTitX = Me.Controls("tit_x")
+    CentrarJanela Me.Caption, 6        ' ao centro do monitor
+    BarraCortar Me
     CantosRedondos
 End Sub
 
@@ -848,6 +847,13 @@ End Function
 
 ' --- editor de janela: botao direito no fundo (ver EditorLayout) ---
 Private Sub UserForm_KeyDown(ByVal KeyCode As MSForms.ReturnInteger, ByVal Shift As Integer)
+    If SangriaMiras.ConcluidoModo And Not bOkC Is Nothing Then
+        If KeyCode = 13 Then bOkC_Click: Exit Sub                               ' Enter = OK
+        If KeyCode = 27 Then                                                    ' Esc = Cancelar (rever) ou OK (concluido)
+            If Not bCancC Is Nothing Then bCancC_Click Else bOkC_Click
+            Exit Sub
+        End If
+    End If
     EditorLayout.FormTecla Me, KeyCode, Shift      ' Ctrl+E: editor de janelas
 End Sub
 

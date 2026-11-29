@@ -2641,7 +2641,7 @@ Private Sub PorIgualTodos()
     On Error Resume Next
     If impResto Is Nothing Then Exit Sub
     If Not impResto.Visible Then Exit Sub
-    If EditorLayout.TemPos(Me.Name, "impResto") Then Exit Sub    ' o editor ja o pos noutro sitio
+    If NoEditor("G", "impResto") Then Exit Sub    ' o editor ja o pos noutro sitio
     Set cd = CtlN("card_imp")
     If cd Is Nothing Then Exit Sub
     impResto.Height = 23: impResto.Width = cd.Width - 4 - 24
@@ -2697,13 +2697,35 @@ Private Sub LetraFinal()
                   And c.Height > 3 And c.Height <= 26 And Len(c.Caption) > 0)
         End Select
         If ok And n <> "chkRestoQtd" Then
-            If Not EditorLayout.TemFonte(Me.Name, n) Then
+            If Not NoEditor("F", n) Then
                 c.Font.Name = "Segoe UI": c.Font.Size = TAM_LETRA + 0.5
                 c.Font.Bold = (n = "chkRot" Or n = "chkSemMiras" Or n = "impResto")
             End If
         End If
     Next c
 End Sub
+
+' o editor guardou a posicao (tipo "G") ou a letra (tipo "F") deste item? (le o layout.ini aqui mesmo: nao depende de funcoes novas do EditorLayout,
+' que nem sempre e substituido ao mesmo tempo que esta janela)
+Private Function NoEditor(ByVal tipo As String, ByVal nome As String) As Boolean
+    Static lido As Boolean, txt As String
+    Dim f As Integer, ln As String, pasta As String
+    On Error Resume Next
+    If Not lido Then
+        lido = True
+        If Len(Dir("C:\EASY\Dados\", vbDirectory)) > 0 Then pasta = "C:\EASY\Dados" Else pasta = Environ("USERPROFILE") & "\OneDrive\Claude Point Pear"
+        If Len(Dir(pasta & "\layout.ini")) > 0 Then
+            f = FreeFile
+            Open pasta & "\layout.ini" For Input As #f
+            Do While Not EOF(f)
+                Line Input #f, ln
+                If Left$(ln, 2) = "F|" Or Left$(ln, 2) = "G|" Then txt = txt & "|" & ln & "|"
+            Loop
+            Close #f
+        End If
+    End If
+    NoEditor = (InStr(1, txt, "|" & tipo & "|" & Me.Name & "|" & nome & "|", vbTextCompare) > 0)
+End Function
 
 ' a caixa redonda (fx_cboCor) a volta da lista da cor
 Private Sub AlinharCor()
