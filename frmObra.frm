@@ -291,7 +291,7 @@ Private Sub AtivarConcluido()
     BarraAzul Me.Caption
     BarraCriar Me, IIf(SangriaMiras.ConfirmarModo, "REVER", "CONCLU" & ChrW(205) & "DO"), False, 100
     Set mTitF = Me.Controls("tit_fundo"): Set mTit = Me.Controls("tit_barra"): Set mTitX = Me.Controls("tit_x")
-    CentrarJanela Me.Caption, 6        ' ao centro do monitor
+    CentrarJanela Me.Caption, IIf(SangriaMiras.ConfirmarModo, 7, 6)   ' rever: no sitio do menu das areas (a direita, em cima); concluido: ao centro do monitor
     BarraCortar Me
     CantosRedondos
 End Sub

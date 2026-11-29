@@ -971,7 +971,8 @@ Public Sub CentrarJanela(ByVal titulo As String, Optional ByVal modo As Long = 0
         If modo = 2 Then x = rc.Right - (larg * 21) \ 100 - w - 6: y = rc.Top + ((rc.Bottom - rc.Top) * 18) \ 100   ' canto direito, antes do painel Objetos
         If modo = 4 Then x = rc.Right - w - 18: y = rc.Bottom - ht - 18                              ' canto inferior direito do Corel (quadrado de editar)
         If modo = 5 Then x = rc.Left + (larg * 74) \ 100 - w \ 2                                     ' menu das AREAS: mais encostado a direita (antes do painel Objetos)
-        If modo = 6 Then                                                                              ' ao centro do MONITOR (janela de rever / concluido)
+        If modo = 7 Then x = rc.Left + (larg * 74) \ 100 - w \ 2: y = rc.Top + ((rc.Bottom - rc.Top) * 12) \ 100   ' janela de REVER: no sitio do menu das areas, em cima
+        If modo = 6 Then                                                                              ' ao centro do MONITOR (janela de concluido)
             x = mi.rcWork.Left + ((mi.rcWork.Right - mi.rcWork.Left) - w) \ 2
             y = mi.rcWork.Top + ((mi.rcWork.Bottom - mi.rcWork.Top) - ht) \ 2
         End If
