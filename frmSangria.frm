@@ -1343,6 +1343,9 @@ Private Sub UserForm_Activate()
     LayoutNovo                    ' janela "Objeto": preview ao alto + 5 cartoes (descricao, impressao, bleed, placas, corte)
     EditorLayout.Aplicar Me       ' por ultimo: o que o editor gravou e a posicao final (depois de todos os ajustes acima)
     ColunaBleed                   ' cartao do Bleed: titulo ao meio, Rotulos em destaque e as opcoes numa so coluna
+    DistribuirCartao "card_corte", "lblCorte"   ' corte: as linhas espalhadas ate ao fundo do cartao
+    PorIgualTodos                 ' impressao: "Igual para todos" no fundo do cartao
+    AlinharCor                    ' placas: a caixa redonda da cor por tras da lista (estava desviada para cima)
     AtualizarCaixas               ' os quadrados grandes acompanham a posicao final dos controlos
     CentrarJanela Me.Caption
 End Sub
@@ -2194,7 +2197,7 @@ Private Sub CriarImpressao()
     Set impTec = ChkImp("impTec", "Tecido")
     Set impVulc = ChkImp("impVulc", "Vulcanizada")
     Set impIlhos = ChkImp("impIlhos", "Com ilh" & ChrW(243) & "s")
-    Set impResto = ChkImp("impResto", "Igual nos restantes")
+    Set impResto = ChkImp("impResto", "Igual para todos")
     impResto.ControlTipText = "Usar este vinil e esta lamina" & ChrW(231) & ChrW(227) & "o em todos os objetos que faltam"
     impResto.Visible = (mRestantes > 0 And Not mVinFixo)
     Set optZero = Me.Controls.Add("Forms.OptionButton.1", "optZero", True)
@@ -2393,7 +2396,10 @@ Private Sub ColunaBleed()
     Set cd = CtlN("card_bleed")
     If cd Is Nothing Then Exit Sub
     L = cd.Left: T = cd.Top: W = cd.Width - 4: H = cd.Height - 4
-    passo = 34
+    ' linhas espalhadas ate ao fundo do cartao (6 linhas + Rotulos [+ Bleed igual nos restantes])
+    If chkRestoBleed.Visible Then passo = (H - 14 - 30 - 6 - 48) / 7 Else passo = (H - 14 - 30 - 6 - 48) / 6
+    If passo < 34 Then passo = 34
+    If passo > 64 Then passo = 64
     ' titulo ao meio
     Set c = CtlN("lblT")
     If Not c Is Nothing Then PorC "lblT", L + (W - c.Width) / 2, T + 12
@@ -2434,6 +2440,89 @@ Private Sub ColunaBleed()
         im.Left = chkRot.Left - 6: im.Top = chkRot.Top - 3
     End If
     If Not im Is Nothing Then im.ZOrder 0: chkRot.ZOrder 0
+    ' "Bleed igual nos restantes" na ultima linha do cartao
+    If chkRestoBleed.Visible Then
+        chkRestoBleed.WordWrap = False: chkRestoBleed.Height = 23
+        chkRestoBleed.Width = L + W - 8 - x
+        PorC "chkRestoBleed", x, y + passo
+    End If
+End Sub
+
+' espalha as linhas de um cartao ate ao fundo dele: o titulo fica, as outras linhas ficam em fatias iguais
+Private Sub DistribuirCartao(ByVal cartao As String, ByVal titulo As String)
+    Dim cd As Object, c As Object, n As String, tt As Object, tb As Object
+    Dim nm() As String, cy() As Single, k As Long, i As Long, j As Long, ts As String, tf As Single
+    Dim a As Single, b As Single, nR As Long, r0 As Long, rT As Single, rB As Single, alvo As Single
+    Dim ini() As Long, fim() As Long
+    On Error Resume Next
+    Set cd = CtlN(cartao): Set tt = CtlN(titulo)
+    If cd Is Nothing Or tt Is Nothing Then Exit Sub
+    ReDim nm(1 To Me.Controls.Count): ReDim cy(1 To Me.Controls.Count)
+    For Each c In Me.Controls
+        n = c.Name
+        If TypeName(c.Parent) <> "Frame" And n <> titulo And Not ForaDosBlocos(n) And Left$(n, 3) <> "bx_" And Left$(n, 3) <> "fx_" And Left$(n, 3) <> "ed_" Then
+            If c.Left >= cd.Left - 2 And c.Left < cd.Left + cd.Width And c.Top > tt.Top + 4 And c.Top < cd.Top + cd.Height Then
+                k = k + 1: nm(k) = n: cy(k) = c.Top + c.Height / 2
+            End If
+        End If
+    Next c
+    If k = 0 Then Exit Sub
+    For i = 1 To k - 1
+        For j = i + 1 To k
+            If cy(j) < cy(i) Then tf = cy(i): cy(i) = cy(j): cy(j) = tf: ts = nm(i): nm(i) = nm(j): nm(j) = ts
+        Next j
+    Next i
+    ' linhas: itens com o meio a menos de 14 uns dos outros
+    ReDim ini(1 To k): ReDim fim(1 To k)
+    nR = 1: ini(1) = 1: fim(1) = 1
+    For i = 2 To k
+        If cy(i) - cy(ini(nR)) > 14 Then nR = nR + 1: ini(nR) = i
+        fim(nR) = i
+    Next i
+    Set tb = CtlN("bx_" & titulo)
+    a = tt.Top + tt.Height: If Not tb Is Nothing Then If tb.Top + tb.Height > a Then a = tb.Top + tb.Height
+    a = a + 6
+    b = cd.Top + cd.Height - 4 - 10
+    If b - a < nR * 30 Then Exit Sub                   ' cartao pequeno demais: fica como esta
+    For r0 = 1 To nR
+        rT = 99999: rB = -99999
+        For i = ini(r0) To fim(r0)
+            Set c = CtlN(nm(i))
+            If c.Top < rT Then rT = c.Top
+            If c.Top + c.Height > rB Then rB = c.Top + c.Height
+        Next i
+        alvo = a + (r0 - 0.5) * (b - a) / nR
+        For i = ini(r0) To fim(r0)
+            MoverC nm(i), 0, alvo - (rT + rB) / 2
+        Next i
+    Next r0
+End Sub
+
+' "Igual para todos" (vinil e laminacao iguais nos objetos que faltam) no fundo do cartao da Impressao
+Private Sub PorIgualTodos()
+    Dim cd As Object, t As Single, lim As Single
+    On Error Resume Next
+    If impResto Is Nothing Then Exit Sub
+    If Not impResto.Visible Then Exit Sub
+    If EditorLayout.TemPos(Me.Name, "impResto") Then Exit Sub    ' o editor ja o pos noutro sitio
+    Set cd = CtlN("card_imp")
+    If cd Is Nothing Then Exit Sub
+    impResto.Height = 23: impResto.Width = cd.Width - 4 - 24
+    t = cd.Top + cd.Height - 4 - 12 - impResto.Height
+    lim = impBri.Top + impBri.Height + 6
+    If impMat.Top + impMat.Height + 6 > lim Then lim = impMat.Top + impMat.Height + 6
+    If t < lim Then t = lim
+    impResto.Left = cd.Left + 12: impResto.Top = t
+End Sub
+
+' a caixa redonda (fx_cboCor) a volta da lista da cor
+Private Sub AlinharCor()
+    Dim im As Object
+    On Error Resume Next
+    Set im = CtlN("fx_cboCor")
+    If im Is Nothing Then Exit Sub
+    im.Left = cboCor.Left - (im.Width - cboCor.Width) / 2
+    im.Top = cboCor.Top - (im.Height - cboCor.Height) / 2
 End Sub
 
 ' cartao: retangulo de cantos redondos com sombra (mesmo desenho dos paineis antigos)
@@ -2670,9 +2759,7 @@ Private Function PorImpressao(ByVal L As Single, ByVal T As Single, ByVal w As S
     PorC "impMono", L, y: PorC "impPoli", c2, y: y = y + 28
     PorC "impCast", L, y: PorC "impFosco", c2, y: y = y + 28
     PorC "impTransp", L, y: PorC "impEsp", c2, y: y = y + 28
-    PorC "impMicro", L, y
-    If Not impResto Is Nothing Then If impResto.Visible Then PorC "impResto", c2, y: impResto.Width = w / 2 - 6
-    y = y + 34
+    PorC "impMicro", L, y: y = y + 34
     PorC "impOut", L, y: y = y + 24
     PorC "impLona", L, y: PorC "impRoll", c2, y: y = y + 28
     PorC "impVulc", L + 16, y: PorC "impIlhos", c2, y: y = y + 28
