@@ -163,6 +163,23 @@ Private Sub PorDataAtualizacao(ByVal T As Single)
     End With
 End Sub
 
+' o logotipo e a data "Atualizado" nunca ficam cortados no fundo da janela: se passarem do fundo, sobem os dois
+Private Sub LogoDentro()
+    Dim lg As Object, dt As Object, fundo As Single, d As Single
+    On Error Resume Next
+    Set lg = Me.Controls("imgLogoMenu"): Set dt = Me.Controls("lblAtualizado")
+    If dt Is Nothing Then Exit Sub
+    fundo = 525 + BP - 18                         ' altura util da janela menos a margem (cantos redondos)
+    d = dt.Top + dt.Height - fundo
+    If d > 0 Then
+        dt.Top = dt.Top - d
+        If Not lg Is Nothing Then lg.Top = lg.Top - d
+    End If
+    If Not lg Is Nothing Then                     ' e a data fica sempre por baixo do logotipo, sem o tapar
+        If dt.Top < lg.Top + lg.Height Then lg.Top = dt.Top - lg.Height
+    End If
+End Sub
+
 ' Logotipo Easy Print (imagem ja com sombra, logo_easy_menu.bmp); se faltar, nao aparece
 Private Sub PorLogoMenu(ByVal T As Single)
     Const LW As Single = 112
@@ -189,6 +206,7 @@ Private Sub UserForm_Activate()
     BarraCriar Me, ChrW(193) & "REA", False, 100
     Set mTitF = Me.Controls("tit_fundo"): Set mTit = Me.Controls("tit_barra"): Set mTitX = Me.Controls("tit_x")
     EditorLayout.Aplicar Me
+    LogoDentro
     CentrarJanela Me.Caption, 5       ' menu das areas: mais a direita
     BarraCortar Me
     CantosRedondos

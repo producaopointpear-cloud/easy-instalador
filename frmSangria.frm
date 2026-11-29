@@ -499,7 +499,7 @@ Public Sub Preparar(ByVal caminho As String, ByVal info As String, _
         chkRestoPlaca.Caption = "Sem placa nos restantes"
         chkRestoQtd.Caption = "Mesma quantidade nos restantes"
         chkRestoBleed.Visible = (fixo = 0)
-        chkRestoPlaca.Visible = Not placaFixa
+        chkRestoPlaca.Visible = False         ' "Sem placa nos restantes" tirado (pedido do Pedro, 29/11)
         chkRestoQtd.Visible = Not qtdFixa
     End If
     If fixo <> 0 Then
@@ -2508,6 +2508,7 @@ Private Sub PorIgualTodos()
     Set cd = CtlN("card_imp")
     If cd Is Nothing Then Exit Sub
     impResto.Height = 23: impResto.Width = cd.Width - 4 - 24
+    impResto.Font.Size = 10: impResto.Font.Bold = True      ' "Igual para todos" em destaque (pedido do Pedro, 29/11)
     t = cd.Top + cd.Height - 4 - 12 - impResto.Height
     lim = impBri.Top + impBri.Height + 6
     If impMat.Top + impMat.Height + 6 > lim Then lim = impMat.Top + impMat.Height + 6
