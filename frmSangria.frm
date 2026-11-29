@@ -31,6 +31,9 @@ Public RestoBleed As Boolean     ' usar o mesmo bleed nos que faltam
 Public RestoPlaca As Boolean     ' usar a mesma placa/descricao nos que faltam
 Public RestoQtd As Boolean       ' usar a mesma quantidade nos que faltam
 Public RestoVinil As Boolean     ' usar o mesmo vinil e laminacao nos que faltam
+Public BleedCanto As Boolean     ' bleed so para a esquerda e para baixo (o canto de cima a direita fica)
+Private WithEvents optCanto As MSForms.OptionButton, WithEvents txtCanto As MSForms.TextBox
+Private lblCantoMm As MSForms.Label, mFixoCanto As Boolean
 Public placa As String        ' "" = sem placa; senão ex.: "PVC 3 mm", "DBOND", "Alveolar"
 Public Descricao As String
 Public Quantidade As Long
@@ -288,6 +291,24 @@ Private Sub UserForm_Initialize()
         .Caption = "mm"
     End With
 
+    ' bleed so para a esquerda e para baixo (pedido do Pedro, 29/11): o canto de cima a direita fica no sitio
+    Set optCanto = Me.Controls.Add("Forms.OptionButton.1", "optCanto", True)
+    With optCanto
+        .Left = 140: .Top = 90: .Width = 130: .Height = 20
+        .Caption = "Esq. + baixo"
+        .ControlTipText = "O bleed cresce s" & ChrW(243) & " para a esquerda e para baixo; o canto de cima " & ChrW(224) & " direita fica no s" & ChrW(237) & "tio"
+    End With
+    Set txtCanto = Me.Controls.Add("Forms.TextBox.1", "txtCanto", True)
+    With txtCanto
+        .Left = 274: .Top = 89: .Width = 50: .Height = 22
+        .Text = ""
+    End With
+    Set lblCantoMm = Me.Controls.Add("Forms.Label.1", "lblCantoMm", True)
+    With lblCantoMm
+        .Left = 334: .Top = 92: .Width = 30: .Height = 16
+        .Caption = "mm"
+    End With
+
     Set chkPlaca = Me.Controls.Add("Forms.CheckBox.1", "chkPlaca", True)
     With chkPlaca
         .Left = 140: .Top = 146: .Width = 205: .Height = 20
@@ -504,6 +525,7 @@ Public Sub Preparar(ByVal caminho As String, ByVal info As String, _
     End If
     If fixo <> 0 Then
         optNormal.Enabled = False: optDobrar.Enabled = False: optPers.Enabled = False: txtMm.Enabled = False
+        optCanto.Enabled = False: txtCanto.Enabled = False
         optNormal.Value = False: optDobrar.Value = False: optPers.Value = True
         txtMm.Text = CStr(IIf(Abs(fixo) < 0.0001, 0, fixo))
         lblT.Caption = "Bleed: " & IIf(Abs(fixo) < 0.0001, 0, fixo) & " mm (igual)"
@@ -542,7 +564,7 @@ End Sub
 
 Public Sub Restaurar(ByVal sang As Double, ByVal pl As String, ByVal desc As String, ByVal q As Long, _
                      ByVal corte As String, ByVal ld As Double, ByVal dest As String, Optional ByVal pCor As String = "", _
-                     Optional ByVal pRot As Boolean = False)
+                     Optional ByVal pRot As Boolean = False, Optional ByVal pCanto As Boolean = False)
     On Error Resume Next
     Dim ic As Long
     chkRot.Value = pRot
@@ -552,7 +574,10 @@ Public Sub Restaurar(ByVal sang As Double, ByVal pl As String, ByVal desc As Str
         Next ic
     End If
     If mFixo = 0 And sang <> 0 Then
-        If Abs(sang) < 0.0001 Then
+        If pCanto Then
+            txtCanto.Text = CStr(sang)
+            optCanto.Value = True
+        ElseIf Abs(sang) < 0.0001 Then
             mPreZero = True                ' "Sem bleed" (o botao so existe quando a janela abre)
         ElseIf sang = mNormal Then
             optNormal.Value = True
@@ -1122,7 +1147,8 @@ Private Sub PreverAgora()
     tc = (Corte = "C" Or Len(Destino) > 0 Or Len(placa) > 0)
     ' so o bleed, as miras e o corte mudam o desenho do preview: o resto (vinil, laminacao, placa...) nao o recalcula
     Dim k As String
-    k = CStr(Sangria) & "|" & Corte & "|" & CStr(Lead) & "|" & CStr(SemMiras) & "|" & CStr(tc)
+    SangriaMiras.PrevCanto = BleedCanto
+    k = CStr(Sangria) & "|" & CStr(BleedCanto) & "|" & Corte & "|" & CStr(Lead) & "|" & CStr(SemMiras) & "|" & CStr(tc)
     If k = mUltPrev Then mPrevOcup = False: Exit Sub
     p = SangriaMiras.PreviewObjeto(Sangria, Corte, Lead, SemMiras, tc)
     If Len(p) > 0 Then mUltPrev = k
@@ -1908,14 +1934,44 @@ Private Sub optPers_Click()
     If mFixo = 0 Then txtMm.SetFocus
 End Sub
 
+Private Sub txtCanto_Change()
+    If mFixo = 0 And Len(txtCanto.Text) > 0 Then optCanto.Value = True
+    PreverAgora
+End Sub
+
+Private Sub optCanto_Click()
+    If mFixo = 0 Then
+        If Len(Trim$(txtCanto.Text)) = 0 Then txtCanto.Text = CStr(mNormal)
+        txtCanto.SetFocus
+    End If
+    PreverAgora
+End Sub
+
+' "Bleed igual nos restantes" com o bleed "so esquerda e baixo": fica escolhido e cinzento
+Public Sub FixoCanto()
+    On Error Resume Next
+    mFixoCanto = True
+    optPers.Value = False: optCanto.Value = True
+    txtCanto.Text = txtMm.Text
+    optCanto.Enabled = False: txtCanto.Enabled = False
+End Sub
+
 ' Recolhe o que esta escrito sem validar nada (usado no Anterior, para nao perder dados)
 Public Sub Recolher()
     Dim v As String
     On Error Resume Next
     LerExtras
     LerImpressao
+    BleedCanto = False: SangriaMiras.PrevCanto = mFixoCanto
     If mFixo <> 0 Then
         If Abs(mFixo) < 0.0001 Then Sangria = 0 Else Sangria = mFixo   ' ~0 = bleed 0 fixo
+        BleedCanto = mFixoCanto
+    ElseIf optCanto.Value Then
+        v = Replace(Trim(txtCanto.Text), ",", ".")
+        If Len(v) > 0 Then Sangria = Val(v) Else Sangria = mNormal
+        If Sangria = 0 Then Sangria = 0.000001
+        BleedCanto = True
+        SangriaMiras.PrevCanto = True
     ElseIf optNormal.Value Then
         Sangria = mNormal
     ElseIf optDobrar.Value Then
@@ -1983,8 +2039,20 @@ Private Sub btnOk_Click()
     LerExtras
     LerImpressao
     If ZoomAberto() Then FecharZoom: Exit Sub   ' Enter na vista grande so a fecha
+    BleedCanto = False: SangriaMiras.PrevCanto = mFixoCanto
     If mFixo <> 0 Then
         If Abs(mFixo) < 0.0001 Then Sangria = 0 Else Sangria = mFixo   ' ~0 = bleed 0 fixo
+        BleedCanto = mFixoCanto
+    ElseIf optCanto.Value Then
+        v = Replace(Trim(txtCanto.Text), ",", ".")
+        If Len(v) = 0 Or Val(v) <= 0 Then
+            MsgBox "Escreva os mm do bleed para a esquerda e para baixo (ex.: 5).", vbExclamation, "Bleed e miras"
+            txtCanto.SetFocus
+            Exit Sub
+        End If
+        Sangria = Val(v)
+        BleedCanto = True
+        SangriaMiras.PrevCanto = True
     ElseIf optNormal.Value Then
         Sangria = mNormal
     ElseIf optDobrar.Value Then
@@ -2397,7 +2465,7 @@ Private Sub ColunaBleed()
     If cd Is Nothing Then Exit Sub
     L = cd.Left: T = cd.Top: W = cd.Width - 4: H = cd.Height - 4
     ' linhas espalhadas ate ao fundo do cartao (6 linhas + Rotulos [+ Bleed igual nos restantes])
-    If chkRestoBleed.Visible Then passo = (H - 14 - 30 - 6 - 48) / 7 Else passo = (H - 14 - 30 - 6 - 48) / 6
+    If chkRestoBleed.Visible Then passo = (H - 14 - 30 - 6 - 48) / 8 Else passo = (H - 14 - 30 - 6 - 48) / 7
     If passo < 34 Then passo = 34
     If passo > 64 Then passo = 64
     ' titulo ao meio
@@ -2416,6 +2484,12 @@ Private Sub ColunaBleed()
     Next k
     PorC "txtMm", optPers.Left + optPers.Width + 4, optPers.Top + (optPers.Height - txtMm.Height) / 2
     PorC "lblMm", txtMm.Left + txtMm.Width + 4, txtMm.Top + 3
+    ' "Esq. + baixo" com o campo dos mm, por baixo do "Outro"
+    optCanto.Caption = "    Esq. + baixo": optCanto.Width = 130: optCanto.WordWrap = False
+    PorC "optCanto", x, y
+    PorC "txtCanto", optCanto.Left + optCanto.Width + 4, optCanto.Top + (optCanto.Height - txtCanto.Height) / 2
+    PorC "lblCantoMm", txtCanto.Left + txtCanto.Width + 4, txtCanto.Top + 3
+    y = y + passo
     If Not chkSemMiras Is Nothing Then PorC "chkSemMiras", x, y: y = y + passo
     ' afastamento: a linha toda (Afast. X [ ] Y [ ] mm) desloca-se junta
     Set c = CtlN("lblAfast")

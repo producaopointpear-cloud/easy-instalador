@@ -154,6 +154,7 @@ Private mQPl() As Long, mRepet As Long   ' copias de cada objeto no plano unico 
 Private mSemM() As Boolean       ' True = esta peca nao leva miras
 Private mAfX As Double, mAfY As Double, mAfSet As Boolean   ' afastamento entre pecas na planificacao (mm)
 Private mLista() As Double      ' sangria escolhida para cada objeto (mesma ordem de alvos)
+Private mCanto() As Boolean     ' bleed so para a esquerda e para baixo (canto de cima a direita fica)
 Private mBlAp() As Double       ' bleed JA aplicado de verdade ao desenho (ao editar no Corel)
 Private mFsx() As Double, mFsy() As Double   ' fator com que a imagem (so imagem) cresce com o bleed: o contorno tem de crescer igual
 Private mOrig As Collection
@@ -208,6 +209,7 @@ Private Const GUID_CUT As String = "{9d4c2b7e-1a3f-4c6d-8e2b-5f7a9c1d3e5b}"
 Private Const MAX_PLANO As Double = 600         ' rotulos: comprimento maximo do plano (mm); vao sempre no rolo de 1,00 m
 Private Const MAX_PLANO_LONGO As Double = 100000 ' tudo o resto: um so plano, tao comprido quanto preciso (acima de 5 m entra o fator de escala)
 Private mBlkTop() As Double, mBlkBot() As Double, mBlkN As Long   ' limites de cada plano na pagina do rolo (mm, a contar do topo da pagina)
+Public PrevCanto As Boolean      ' a janela do objeto diz se o bleed escolhido e o "so esquerda e baixo" (para o preview)
 Public ConfirmarModo As Boolean   ' True: a janela verde serve para rever no Corel antes de criar os ficheiros
 Public ConfirmarTexto As String
 Public ConcluidoModo As Boolean   ' True: o frmObra mostra a janela verde "Concluido" em vez do menu inicial
@@ -713,13 +715,13 @@ Reiniciar:
         nAnt = UBound(mLista)
         On Error GoTo 0
         If Not (mManterSang And nAnt = n) Then
-            ReDim mLista(1 To n): ReDim mPlacas(1 To n): ReDim mDescs(1 To n): ReDim mQtd(1 To n): ReDim mCortes(1 To n): ReDim mLeads(1 To n): ReDim mDests(1 To n): ReDim mCores(1 To n): ReDim mSemM(1 To n): ReDim mContP(1 To n): ReDim mContD(1 To n): ReDim mTraceT(1 To n): ReDim mManShp(1 To n): ReDim mManDx(1 To n): ReDim mManDy(1 To n): ReDim mRots(1 To n): ReDim mCapO(1 To n): ReDim mPrevObj(1 To n): ReDim mVin(1 To n): ReDim mLam(1 To n): ReDim mBlAp(1 To n)
+            ReDim mLista(1 To n): ReDim mPlacas(1 To n): ReDim mDescs(1 To n): ReDim mQtd(1 To n): ReDim mCortes(1 To n): ReDim mLeads(1 To n): ReDim mDests(1 To n): ReDim mCores(1 To n): ReDim mSemM(1 To n): ReDim mContP(1 To n): ReDim mContD(1 To n): ReDim mTraceT(1 To n): ReDim mManShp(1 To n): ReDim mManDx(1 To n): ReDim mManDy(1 To n): ReDim mRots(1 To n): ReDim mCapO(1 To n): ReDim mPrevObj(1 To n): ReDim mVin(1 To n): ReDim mLam(1 To n): ReDim mBlAp(1 To n): ReDim mCanto(1 To n)
         End If
     End If
     mManterSang = False
     If Not mAfSet Then mAfX = ESPACO_PECAS: mAfY = ESPACO_PECAS: mAfSet = True
     Dim ultSem As Boolean
-    Dim ultPlaca As String, ultDesc As String, ultQtd As Long, ultVin As String, ultLam As String
+    Dim ultPlaca As String, ultDesc As String, ultQtd As Long, ultVin As String, ultLam As String, ultCanto As Boolean
     unidadeAntiga = ActiveDocument.Unit
     ActiveDocument.Unit = cdrMillimeter
 
@@ -736,15 +738,16 @@ Reiniciar:
 
         If fixarBleed And fixarPlaca And fixarQtd Then
             ' as duas opcoes "usar nos restantes" ligadas: nao pergunta mais, passa ao final
-            mContP(i) = False: mContD(i) = 0: GuardarTrace i, 0: mSemM(i) = ultSem: mLista(i) = ultima: mPlacas(i) = "": mDescs(i) = "": mQtd(i) = IIf(fixarQtd, ultQtd, 1)
+            mContP(i) = False: mContD(i) = 0: GuardarTrace i, 0: mSemM(i) = ultSem: mLista(i) = ultima: mCanto(i) = ultCanto: mPlacas(i) = "": mDescs(i) = "": mQtd(i) = IIf(fixarQtd, ultQtd, 1)
             PorImp i, ultVin, ultLam
         Else
             Set f = New frmSangria
             f.Preparar caminho, info, SANGRIA_NORMAL, SANGRIA_DOBRAR, n - i, _
                        IIf(fixarBleed, IIf(ultima = 0, 0.000001, ultima), 0), fixarPlaca, "", ultQtd, "", fixarQtd
             If i = 1 Then f.SemAnterior
+            If fixarBleed And ultCanto Then f.FixoCanto      ' bleed igual nos restantes: o "so esquerda e baixo" tambem
             If mLista(i) <> 0 Then
-                f.Restaurar mLista(i), mPlacas(i), mDescs(i), mQtd(i), mCortes(i), mLeads(i), mDests(i), mCores(i), mRots(i)
+                f.Restaurar mLista(i), mPlacas(i), mDescs(i), mQtd(i), mCortes(i), mLeads(i), mDests(i), mCores(i), mRots(i), CantoDe(i)
                 f.Extras mSemM(i), mAfX, mAfY
                 f.ExtrasContorno mContP(i), mContD(i): f.ExtrasTrace TraceTolDe(i)
             Else
@@ -799,7 +802,7 @@ Reiniciar:
                 PorImp i, f.Vinil, f.Laminacao
                 mRots(i) = f.Rotulos
                 mSemM(i) = f.SemMiras Or mRots(i): mAfX = f.AfastX: mAfY = f.AfastY   ' rotulos: plano sem miras
-                If f.Sangria <> 0 Then mLista(i) = f.Sangria: mPlacas(i) = f.placa: mDescs(i) = f.Descricao: mQtd(i) = f.Quantidade: mCortes(i) = f.Corte: mLeads(i) = f.Lead: mDests(i) = f.Destino: mCores(i) = f.Cor: mContP(i) = f.ContPrint: mContD(i) = f.ContDist: GuardarTrace i, f.TraceTol
+                If f.Sangria <> 0 Then mLista(i) = f.Sangria: mCanto(i) = f.BleedCanto: mPlacas(i) = f.placa: mDescs(i) = f.Descricao: mQtd(i) = f.Quantidade: mCortes(i) = f.Corte: mLeads(i) = f.Lead: mDests(i) = f.Destino: mCores(i) = f.Cor: mContP(i) = f.ContPrint: mContD(i) = f.ContDist: GuardarTrace i, f.TraceTol
                 Unload f
                 If i = 1 Then
                     mManterSang = True
@@ -819,8 +822,8 @@ Reiniciar:
             mRots(i) = f.Rotulos
             PorImp i, f.Vinil, f.Laminacao: ultVin = f.Vinil: ultLam = f.Laminacao
             mSemM(i) = f.SemMiras Or mRots(i): ultSem = f.SemMiras: mAfX = f.AfastX: mAfY = f.AfastY
-            mLista(i) = f.Sangria: mPlacas(i) = f.placa: mDescs(i) = f.Descricao: mQtd(i) = f.Quantidade: mCortes(i) = f.Corte: mLeads(i) = f.Lead: mDests(i) = f.Destino: mCores(i) = f.Cor: mContP(i) = f.ContPrint: mContD(i) = f.ContDist: GuardarTrace i, f.TraceTol
-            ultima = f.Sangria: ultPlaca = f.placa: ultDesc = f.Descricao: If Not fixarQtd Then ultQtd = f.Quantidade: If Not f.RestoQtd Then ultQtd = 1   ' ja fixa: mantem a quantidade (antes voltava a 1 no objeto seguinte)
+            mLista(i) = f.Sangria: mCanto(i) = f.BleedCanto: mPlacas(i) = f.placa: mDescs(i) = f.Descricao: mQtd(i) = f.Quantidade: mCortes(i) = f.Corte: mLeads(i) = f.Lead: mDests(i) = f.Destino: mCores(i) = f.Cor: mContP(i) = f.ContPrint: mContD(i) = f.ContDist: GuardarTrace i, f.TraceTol
+            ultima = f.Sangria: ultCanto = f.BleedCanto: ultPlaca = f.placa: ultDesc = f.Descricao: If Not fixarQtd Then ultQtd = f.Quantidade: If Not f.RestoQtd Then ultQtd = 1   ' ja fixa: mantem a quantidade (antes voltava a 1 no objeto seguinte)
             If f.RestoBleed Then fixarBleed = True
             If f.RestoPlaca Then fixarPlaca = True
             If f.RestoQtd Then fixarQtd = True
@@ -968,6 +971,10 @@ Public Sub CentrarJanela(ByVal titulo As String, Optional ByVal modo As Long = 0
         If modo = 2 Then x = rc.Right - (larg * 21) \ 100 - w - 6: y = rc.Top + ((rc.Bottom - rc.Top) * 18) \ 100   ' canto direito, antes do painel Objetos
         If modo = 4 Then x = rc.Right - w - 18: y = rc.Bottom - ht - 18                              ' canto inferior direito do Corel (quadrado de editar)
         If modo = 5 Then x = rc.Left + (larg * 74) \ 100 - w \ 2                                     ' menu das AREAS: mais encostado a direita (antes do painel Objetos)
+        If modo = 6 Then                                                                              ' ao centro do MONITOR (janela de rever / concluido)
+            x = mi.rcWork.Left + ((mi.rcWork.Right - mi.rcWork.Left) - w) \ 2
+            y = mi.rcWork.Top + ((mi.rcWork.Bottom - mi.rcWork.Top) - ht) \ 2
+        End If
         mJanCentradas = mJanCentradas & ";" & CStr(h) & ";"
         If Len(mJanCentradas) > 400 Then mJanCentradas = Right$(mJanCentradas, 200)
     Else
@@ -1330,7 +1337,7 @@ Private Function AplicarSangriaEMiras(ByVal alvos As Collection, ByVal modo As L
         sa = mSangria - BlApDe(idx)       ' o que falta aplicar (ao editar no Corel ja pode ter ido parte)
         ' Medida real = caixa do objeto ANTES da sangria (sem contar contornos)
         s.GetBoundingBox x, y, w, h, False
-        mPecasTxt = mPecasTxt & Format(w, "0") & " x " & Format(h, "0") & " mm (bleed " & mSangria & " mm)" & IIf(Len(mPlacas(idx)) > 0, " - " & mPlacas(idx), "") & IIf(Len(mDescs(idx)) > 0, " - " & mDescs(idx), "") & IIf(QtdDe(idx) > 1, "  x" & QtdDe(idx), "") & vbLf: cx = x + w / 2
+        mPecasTxt = mPecasTxt & Format(w, "0") & " x " & Format(h, "0") & " mm (bleed " & mSangria & " mm" & IIf(CantoDe(idx), " esq./baixo", "") & ")" & IIf(Len(mPlacas(idx)) > 0, " - " & mPlacas(idx), "") & IIf(Len(mDescs(idx)) > 0, " - " & mDescs(idx), "") & IIf(QtdDe(idx) > 1, "  x" & QtdDe(idx), "") & vbLf: cx = x + w / 2
         cy = y + h / 2
 
         ' imagem (so imagens): o bleed e a propria imagem a crescer 'bleed' mm para cada lado, sem manter a proporcao,
@@ -1339,7 +1346,19 @@ Private Function AplicarSangriaEMiras(ByVal alvos As Collection, ByVal modo As L
         Set sw = s
         ' Bleed de imagem: a PROPRIA imagem cresce o bleed para cada lado (sem manter a proporcao, sem efeito de cores).
         ' O corte e sempre o contorno do objeto VERDADEIRO (imagem original, ver refCnt / mOrig), mesmo que corte parte da imagem.
-        If sa <> 0 And TraceContorno.SoImagem(s) Then
+        If sa <> 0 And CantoDe(idx) Then
+            ' bleed so para a esquerda e para baixo: o canto de cima a direita fica no sitio
+            If TraceContorno.SoImagem(s) Then
+                CrescerCanto s, sa, False
+            ElseIf modo = MODO_PROPORCIONAL Then
+                CrescerCanto s, sa, True
+            Else
+                CrescerCanto FundoMaior(s), sa, False
+            End If
+            feito = True
+            LogServico "bleed " & Format(mSangria, "0.#") & " mm so esquerda e baixo: " & Format(w, "0") & "x" & Format(h, "0") & _
+                       " -> " & Format(w + mSangria, "0") & "x" & Format(h + mSangria, "0")
+        ElseIf sa <> 0 And TraceContorno.SoImagem(s) Then
             s.SetSizeEx cx, cy, w + 2 * sa, h + 2 * sa
             feito = True
             LogServico "bleed " & Format(mSangria, "0.#") & " mm: imagem esticada " & Format(w, "0") & "x" & Format(h, "0") & _
@@ -1591,7 +1610,7 @@ Private Sub CortesNoRolo()
                         Set refCnt = mOrig(i): refBz = 0
                         On Error Resume Next
                         ' Corte = contorno da imagem JA CRESCIDA (como vai impressa), recuado a medida do bleed para dentro.
-                        If mLista(i) > 0 Then
+                        If mLista(i) > 0 And Not CantoDe(i) Then
                             If TraceContorno.SoImagem(mOrig(i)) Then
                                 Set refCnt = mOrig(i).Duplicate(0, 0)
                                 refCnt.GetBoundingBox rfx, rfy, rfw, rfh, False
@@ -1770,7 +1789,15 @@ Private Function PorBleedECorteReal(ByVal idx As Long, ByVal sang As Double, ByV
     If Abs(d) > 0.001 Then
         s.GetBoundingBox x, y, w, h, False
         cx = x + w / 2: cy = y + h / 2
-        If TraceContorno.SoImagem(s) Then
+        If PrevCanto Then
+            If TraceContorno.SoImagem(s) Then
+                CrescerCanto s, d, False
+            ElseIf mPrevModo = MODO_PROPORCIONAL Then
+                CrescerCanto s, d, True
+            Else
+                CrescerCanto FundoMaior(s), d, False
+            End If
+        ElseIf TraceContorno.SoImagem(s) Then
             s.SetSizeEx cx, cy, w + 2 * d, h + 2 * d
         ElseIf mPrevModo = MODO_PROPORCIONAL Then
             ff = (w + 2 * d) / w
@@ -1780,9 +1807,32 @@ Private Function PorBleedECorteReal(ByVal idx As Long, ByVal sang As Double, ByV
             Set fundo = FundoMaior(s)
             CrescerFundo s, fundo, sang      ' vetores: refaz sempre do zero, nao soma
         End If
-        If TraceContorno.SoImagem(s) Or mPrevModo = MODO_PROPORCIONAL Then PorBlAp idx, sang
+        If TraceContorno.SoImagem(s) Or mPrevModo = MODO_PROPORCIONAL Or PrevCanto Then PorBlAp idx, sang
         LogServico "editar no Corel: bleed " & Format(sang, "0.#") & " mm aplicado ao desenho (faltava " & Format(d, "0.#") & " mm)"
     End If
+End Function
+
+' bleed "so esquerda e baixo": cresce d mm para a esquerda e d mm para baixo; o canto de cima a direita nao mexe
+' (proporcional = sem deformar: cresce o que for preciso para ter pelo menos d mm nos dois lados)
+Private Sub CrescerCanto(ByVal s As Shape, ByVal d As Double, ByVal proporcional As Boolean)
+    Dim x As Double, y As Double, w As Double, h As Double, nw As Double, nh As Double, f As Double
+    On Error Resume Next
+    If s Is Nothing Then Exit Sub
+    s.GetBoundingBox x, y, w, h, False
+    If w <= 0 Or h <= 0 Then Exit Sub
+    If proporcional Then
+        f = (w + d) / w
+        If (h + d) / h > f Then f = (h + d) / h
+        nw = w * f: nh = h * f
+    Else
+        nw = w + d: nh = h + d
+    End If
+    s.SetSizeEx x + w - nw / 2, y + h - nh / 2, nw, nh   ' centro novo: direita e topo ficam onde estavam
+End Sub
+
+Private Function CantoDe(ByVal i As Long) As Boolean
+    On Error Resume Next
+    CantoDe = mCanto(i)
 End Function
 
 Private Function BlApDe(ByVal i As Long) As Double
@@ -1857,7 +1907,15 @@ Public Function PreviewObjeto(ByVal sang As Double, ByVal corte As String, ByVal
     cx = x + w / 2: cy = y + h / 2
     Set d = s.Duplicate(0, 0)
     Set lyr = d.Layer
-    If sang <> 0 Then
+    If sang <> 0 And PrevCanto Then
+        If TraceContorno.SoImagem(d) Then
+            CrescerCanto d, sang, False
+        ElseIf mPrevModo = MODO_PROPORCIONAL Then
+            CrescerCanto d, sang, True
+        Else
+            CrescerCanto FundoMaior(d), sang, False
+        End If
+    ElseIf sang <> 0 Then
         If mPrevModo = MODO_PROPORCIONAL Then
             f = (w + 2 * sang) / w
             If (h + 2 * sang) / h > f Then f = (h + 2 * sang) / h
@@ -3695,6 +3753,7 @@ Private Sub EnviarParaEasyPrint(ByVal orig As Document, ByVal mat As String, ByV
         Else
             kv = kv & o & "bleed=Personalizado" & vbLf & o & "bleed_mm=" & KvN(mLista(i)) & vbLf
         End If
+        If CantoDe(i) Then kv = kv & o & "bleed_canto=Esquerda e baixo" & vbLf
         If mSemM(i) Then kv = kv & o & "sem_miras=Sim" & vbLf
         kv = kv & o & "afast_x=" & KvN(AfastX()) & vbLf & o & "afast_y=" & KvN(AfastY()) & vbLf
         p = mPlacas(i)
@@ -4225,7 +4284,7 @@ Public Sub EditarFichaAntiga()
 PosAlvos:
     If n = 0 Then MsgBox "N" & ChrW(227) & "o encontrei objetos na p" & ChrW(225) & "gina 1 do desenho.", vbExclamation, TITULO: Exit Sub
     If nk <> n Then MsgBox "A ficha tinha " & nk & " pe" & ChrW(231) & "a(s), mas n" & ChrW(227) & "o consegui identific" & ChrW(225) & "-las pelas medidas no desenho." & vbCrLf & "Vou abrir os " & n & " objetos da p" & ChrW(225) & "gina 1; confirme nas janelas.", vbInformation, TITULO
-    ReDim mLista(1 To n): ReDim mPlacas(1 To n): ReDim mDescs(1 To n): ReDim mQtd(1 To n): ReDim mCortes(1 To n): ReDim mLeads(1 To n): ReDim mDests(1 To n): ReDim mCores(1 To n): ReDim mSemM(1 To n): ReDim mContP(1 To n): ReDim mContD(1 To n): ReDim mTraceT(1 To n): ReDim mManShp(1 To n): ReDim mManDx(1 To n): ReDim mManDy(1 To n): ReDim mRots(1 To n): ReDim mCapO(1 To n): ReDim mPrevObj(1 To n): ReDim mVin(1 To n): ReDim mLam(1 To n): ReDim mBlAp(1 To n)
+    ReDim mLista(1 To n): ReDim mPlacas(1 To n): ReDim mDescs(1 To n): ReDim mQtd(1 To n): ReDim mCortes(1 To n): ReDim mLeads(1 To n): ReDim mDests(1 To n): ReDim mCores(1 To n): ReDim mSemM(1 To n): ReDim mContP(1 To n): ReDim mContD(1 To n): ReDim mTraceT(1 To n): ReDim mManShp(1 To n): ReDim mManDx(1 To n): ReDim mManDy(1 To n): ReDim mRots(1 To n): ReDim mCapO(1 To n): ReDim mPrevObj(1 To n): ReDim mVin(1 To n): ReDim mLam(1 To n): ReDim mBlAp(1 To n): ReDim mCanto(1 To n)
     For i = 1 To n
         If i <= nk Then
             o = "obj" & i & "."
@@ -4239,6 +4298,7 @@ PosAlvos:
             Else
                 mLista(i) = SANGRIA_NORMAL
             End If
+            mCanto(i) = (Len(DV(d, o & "bleed_canto")) > 0)
             mQtd(i) = CLng(Val(DV(d, o & "quantidade"))): If mQtd(i) < 1 Then mQtd(i) = 1
             pl = DV(d, o & "placa"): mm = Replace(DV(d, o & "placa_mm"), ".", ",")
             If pl = "Alveolar" Then
