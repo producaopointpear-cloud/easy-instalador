@@ -440,6 +440,10 @@ Private Sub Iniciar(ByVal frm As Object)
     Dim d As Object, dp As Object, k As Variant, c As Object, e As CEdit, ov As Object
     Dim nm() As String, ar() As Double, n As Long, i As Long, j As Long, t As String, ta As Double
     On Error Resume Next
+    If Not PodeEditar() Then
+        MsgBox "O editor de janelas so esta disponivel nos PCs " & PCS_EDITOR & ".", vbInformation, "Editor"
+        Exit Sub
+    End If
     Set mForm = frm
     IniciarDic
     Set d = CreateObject("Scripting.Dictionary")
@@ -628,6 +632,10 @@ Private Sub Terminar(Optional ByVal calado As Boolean = False)
         Dim ps As String
         ps = PastaPartilha()
         If Len(ps) > 0 Then FileCopy Fich(), ps & "layout.ini"
+        ' e para a pasta que o Sincronizar EASY leva para o GitHub (os outros PCs recebem dai)
+        If Len(Dir(PASTA_SINC, vbDirectory)) > 0 Then
+            If StrComp(ps, PASTA_SINC, vbTextCompare) <> 0 Then FileCopy Fich(), PASTA_SINC & "layout.ini"
+        End If
     End If
     mOn = False
     If Not calado Then MsgBox "Editor desligado. Alterados: " & nAlt & IIf(nAlt > 0, vbCrLf & "Guardado em layout.ini", ""), vbInformation, "Editor"
@@ -1114,4 +1122,20 @@ End Function
 ' Pasta de dados do plugin: C:\EASY\Dados se existir, senao OneDrive\Claude Point Pear
 Private Function PastaEasy() As String
     If Len(Dir("C:\EASY\Dados\", vbDirectory)) > 0 Then PastaEasy = "C:\EASY\Dados" Else PastaEasy = Environ("USERPROFILE") & "\OneDrive\Claude Point Pear"
+End Function
+
+' So estes PCs podem mudar as janelas (Ctrl+E). Nos outros o editor nao abre.
+Private Function PCS_EDITOR() As String
+    PCS_EDITOR = "GRAPHICPRODUCER e PRODUCAO"
+End Function
+
+Private Function PodeEditar() As Boolean
+    Dim pc As String
+    pc = UCase$(Environ$("COMPUTERNAME"))
+    PodeEditar = (pc = "GRAPHICPRODUCER" Or pc = "PRODUCAO")
+End Function
+
+' pasta do instalador que o Sincronizar EASY leva para o GitHub
+Private Function PASTA_SINC() As String
+    PASTA_SINC = "C:\EASY\Instalador Servi" & Chr$(231) & "os\"
 End Function
