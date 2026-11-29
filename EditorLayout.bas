@@ -15,6 +15,7 @@ Private mEd As Collection
 Private mSnap As Object
 Private mSnapF As Object
 Private mOv As Object
+Private mPg As Collection, mPgP As Object                 ' pegas dos cartoes (card_*): bordas para esticar/encolher, sempre por cima
 Private mW0 As Single, mH0 As Single
 Private mFw As Object, mFh As Object, mLast As Object
 Private mWinDrag As Boolean, mWX As Single, mWY As Single
@@ -252,6 +253,7 @@ End Sub
 
 Public Sub VigiarTeclas(ByVal frm As Object)
     On Error Resume Next
+    If Not PodeEditar() Then Exit Sub     ' so no GRAPHICPRODUCER e na PRODUCAO
     Set mWForm = frm
     mWMiss = 0
     If mWTmr = 0 Then mWTmr = SetTimer(0, 0, 120, AddressOf TimerVig)
@@ -293,6 +295,7 @@ Public Sub FormTecla(ByVal frm As Object, ByVal KeyCode As Integer, ByVal S As I
     On Error Resume Next
     If KeyCode <> 69 Then Exit Sub                 ' tecla E
     If (S And 2) = 0 Then Exit Sub                 ' sem Ctrl
+    If Not PodeEditar() Then Exit Sub              ' nos outros PCs o Ctrl+E nao faz nada
     If mOn Then
         If Not (mForm Is frm) Then Terminar True   ' guarda o que se fez na outra janela
     End If
@@ -440,10 +443,7 @@ Private Sub Iniciar(ByVal frm As Object)
     Dim d As Object, dp As Object, k As Variant, c As Object, e As CEdit, ov As Object
     Dim nm() As String, ar() As Double, n As Long, i As Long, j As Long, t As String, ta As Double
     On Error Resume Next
-    If Not PodeEditar() Then
-        MsgBox "O editor de janelas so esta disponivel nos PCs " & PCS_EDITOR & ".", vbInformation, "Editor"
-        Exit Sub
-    End If
+    If Not PodeEditar() Then Exit Sub     ' nos outros PCs nao acontece nada (sem aviso: ninguem deve saber que ha editor)
     Set mForm = frm
     IniciarDic
     Set d = CreateObject("Scripting.Dictionary")
@@ -495,6 +495,7 @@ Private Sub Iniciar(ByVal frm As Object)
             mEd.Add e
         End If
     Next
+    CriarPegas d, dp
     mOn = True
     mGrade = False
     Set mDel = New Collection
@@ -509,6 +510,7 @@ Private Sub Iniciar(ByVal frm As Object)
         "- Ctrl + clique num item: marcar / desmarcar" & vbCrLf & _
         "- Alt + arrastar um painel: mover o painel" & vbCrLf & _
         "- Arrastar a BORDA direita, de baixo ou o CANTO: aumentar/diminuir (o cursor muda)" & vbCrLf & _
+        "- CART" & ChrW(213) & "ES (Impress" & ChrW(227) & "o, Bleed, Placas, Corte): arrastar as bordas ou o quadrado LARANJA no canto" & vbCrLf & _
         "- Bot" & ChrW(227) & "o direito num item: cores e tamanho/negrito da letra" & vbCrLf & _
         "- Shift + arrastar o fundo: tamanho da janela" & vbCrLf & _
         "- Ctrl + bot" & ChrW(227) & "o direito no fundo: cor da janela" & vbCrLf & _
@@ -528,6 +530,7 @@ Private Sub Descartar()
         Next
     End If
     Set mOv = Nothing
+    RemoverPegas
     Set mSel = Nothing
     mForm.Controls.Remove "ed_mq"
     Set mMq = Nothing
@@ -670,6 +673,7 @@ Public Sub Mover(ByVal c As Object, ByVal ov As Object, ByVal dl As Single, ByVa
     If Not ov Is Nothing Then
         ov.Left = c.Left: ov.Top = c.Top: ov.Width = c.Width: ov.Height = c.Height
     End If
+    If Left$(c.Name, 5) = "card_" Then PosPegas c
 End Sub
 
 Public Sub Arredondar(ByVal c As Object, ByVal ov As Object)
@@ -689,6 +693,95 @@ Public Sub Arredondar(ByVal c As Object, ByVal ov As Object)
     If Not ov Is Nothing Then
         ov.Left = c.Left: ov.Top = c.Top: ov.Width = c.Width: ov.Height = c.Height
     End If
+    If Left$(c.Name, 5) = "card_" Then PosPegas c
+End Sub
+
+' ---------- pegas dos cartoes ----------
+' Os cartoes (card_imp, card_bleed, card_placas, card_corte) sao imagens grandes por baixo de tudo: as bordas deles
+' ficavam tapadas pelos itens de dentro (ex.: os "mm" das placas, que passam por cima da borda) e nao se conseguia
+' esticar/encolher os cartoes de baixo. Cada cartao tem agora pegas proprias por cima de tudo: faixas nas 4 bordas
+' e um quadrado laranja no canto de baixo a direita.
+Private Sub CriarPegas(ByVal d As Object, ByVal dp As Object)
+    Dim k As Variant, c As Object, lado As Variant, lb As Object, e As CEdit, nm As String
+    On Error Resume Next
+    Set mPg = New Collection
+    Set mPgP = CreateObject("Scripting.Dictionary")
+    For Each k In d.Keys
+        Set c = d(k)
+        If Left$(CStr(k), 5) = "card_" And c.Visible Then
+            For Each lado In Array("R", "B", "L", "T", "C")
+                nm = "ed_p" & lado & "_" & CStr(k)
+                Set lb = dp(k).Controls.Add("Forms.Label.1", nm, True)
+                lb.Caption = "": lb.BorderStyle = 0
+                If lado = "C" Then
+                    lb.BackStyle = 1: lb.BackColor = &H80FF&: lb.MousePointer = 8
+                    lb.ControlTipText = CStr(k) & ": arrastar para esticar / encolher"
+                Else
+                    lb.BackStyle = 0
+                    lb.MousePointer = IIf(lado = "R" Or lado = "L", 9, 7)
+                    lb.ControlTipText = CStr(k) & ": arrastar a borda"
+                End If
+                Set mPgP(nm) = dp(k)
+                Set e = New CEdit
+                e.LigarPega c, mForm.Controls("ed_" & CStr(k)), lb, CStr(lado)
+                mPg.Add e
+            Next lado
+            PosPegas c
+        End If
+    Next
+    PegasFrente
+End Sub
+
+' poe as pegas de um cartao nas bordas dele
+Public Sub PosPegas(ByVal c As Object)
+    Dim lado As Variant, lb As Object, L As Single, T As Single, W As Single, H As Single
+    On Error Resume Next
+    If mPgP Is Nothing Then Exit Sub
+    L = c.Left: T = c.Top: W = c.Width: H = c.Height
+    For Each lado In Array("R", "B", "L", "T", "C")
+        Set lb = Nothing
+        Set lb = mPgP("ed_p" & lado & "_" & c.Name).Controls("ed_p" & lado & "_" & c.Name)
+        If Not lb Is Nothing Then
+            Select Case lado
+            Case "R": lb.Left = L + W - 6: lb.Top = T + 12: lb.Width = 8: lb.Height = H - 24
+            Case "L": lb.Left = L - 2: lb.Top = T + 12: lb.Width = 8: lb.Height = H - 24
+            Case "B": lb.Left = L + 12: lb.Top = T + H - 6: lb.Width = W - 24: lb.Height = 8
+            Case "T": lb.Left = L + 12: lb.Top = T - 2: lb.Width = W - 24: lb.Height = 8
+            Case "C": lb.Left = L + W - 11: lb.Top = T + H - 11: lb.Width = 11: lb.Height = 11
+            End Select
+        End If
+    Next lado
+End Sub
+
+Private Sub PosPegasTodas()
+    Dim e As Object
+    On Error Resume Next
+    If mPg Is Nothing Then Exit Sub
+    For Each e In mPg
+        PosPegas e.Ctl
+    Next
+End Sub
+
+' as pegas ficam por cima de todos os itens (e da grelha)
+Private Sub PegasFrente()
+    Dim k As Variant
+    On Error Resume Next
+    If mPgP Is Nothing Then Exit Sub
+    For Each k In mPgP.Keys
+        mPgP(k).Controls(CStr(k)).ZOrder 0
+    Next
+End Sub
+
+Private Sub RemoverPegas()
+    Dim k As Variant
+    On Error Resume Next
+    If Not mPgP Is Nothing Then
+        For Each k In mPgP.Keys
+            mPgP(k).Controls.Remove CStr(k)
+        Next
+    End If
+    Set mPg = Nothing
+    Set mPgP = Nothing
 End Sub
 
 Private Function HexDe(ByVal col As Long) As String
@@ -819,6 +912,7 @@ Private Sub DesenharGrade()
     For Each e In mEd
         If Not e.Ov Is Nothing Then e.Ov.ZOrder 0
     Next
+    PegasFrente
     For i = 1 To NBT
         mForm.Controls("ed_tb" & i).ZOrder 0
     Next
@@ -996,6 +1090,7 @@ Public Sub Desfazer()
             End If
         End If
     Next
+    PosPegasTodas
 End Sub
 
 ' muda o zoom da janela e o tamanho dela na mesma proporcao (para o conteudo nao ficar cortado)

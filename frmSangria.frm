@@ -30,6 +30,7 @@ Private txtContD As MSForms.TextBox, mPreContOn As Boolean, mPreContD As Double,
 Public RestoBleed As Boolean     ' usar o mesmo bleed nos que faltam
 Public RestoPlaca As Boolean     ' usar a mesma placa/descricao nos que faltam
 Public RestoQtd As Boolean       ' usar a mesma quantidade nos que faltam
+Public RestoVinil As Boolean     ' usar o mesmo vinil e laminacao nos que faltam
 Public placa As String        ' "" = sem placa; senão ex.: "PVC 3 mm", "DBOND", "Alveolar"
 Public Descricao As String
 Public Quantidade As Long
@@ -75,6 +76,7 @@ Private WithEvents impRoll As MSForms.CheckBox
 Private WithEvents impTec As MSForms.CheckBox
 Private WithEvents impVulc As MSForms.CheckBox
 Private WithEvents impIlhos As MSForms.CheckBox
+Private impResto As MSForms.CheckBox, mRestantes As Long, mVinFixo As Boolean   ' "Igual nos restantes" do vinil
 Private WithEvents optZero As MSForms.OptionButton
 Public Vinil As String          ' impressao deste objeto: monomérico, polimérico, cast, fosco, transparente, transparente (espelhado) ou ""
 Public Laminacao As String      ' brilho, mate ou ""
@@ -476,6 +478,7 @@ Public Sub Preparar(ByVal caminho As String, ByVal info As String, _
                     Optional ByVal placaFixa As Boolean = False, Optional ByVal pPlaca As String = "", _
                     Optional ByVal pQtd As Long = 1, Optional ByVal pDesc As String = "", _
                     Optional ByVal qtdFixa As Boolean = False)
+    mRestantes = restantes
     mNormal = normal
     mFixo = fixo
     mDobrar = dobrar
@@ -2048,6 +2051,8 @@ Private Sub btnOk_Click()
     RestoBleed = chkRestoBleed.Visible And chkRestoBleed.Value
     RestoPlaca = chkRestoPlaca.Visible And chkRestoPlaca.Value
     RestoQtd = chkRestoQtd.Visible And chkRestoQtd.Value
+    RestoVinil = False
+    If Not impResto Is Nothing Then RestoVinil = impResto.Visible And impResto.Value
     Cancelado = False
     Me.Hide
 End Sub
@@ -2189,6 +2194,9 @@ Private Sub CriarImpressao()
     Set impTec = ChkImp("impTec", "Tecido")
     Set impVulc = ChkImp("impVulc", "Vulcanizada")
     Set impIlhos = ChkImp("impIlhos", "Com ilh" & ChrW(243) & "s")
+    Set impResto = ChkImp("impResto", "Igual nos restantes")
+    impResto.ControlTipText = "Usar este vinil e esta lamina" & ChrW(231) & ChrW(227) & "o em todos os objetos que faltam"
+    impResto.Visible = (mRestantes > 0 And Not mVinFixo)
     Set optZero = Me.Controls.Add("Forms.OptionButton.1", "optZero", True)
     With optZero
         .Caption = "Sem bleed": .Left = optNormal.Left: .Top = optDobrar.Top: .Width = 150: .Height = optNormal.Height
@@ -2228,8 +2236,25 @@ Private Sub AplicarImpressao()
     impBri.Value = (LCase$(mPreLam) = "brilho")
     impMat.Value = (LCase$(mPreLam) = "mate")
     impEsp.Enabled = True
+    If mVinFixo Then BloquearImp
     mExclImp = False
     If mCxFeito Then AtualizarCaixas
+End Sub
+
+' "Igual nos restantes" ligado num objeto anterior: o vinil e a laminacao ficam como estao (cinzentos)
+Public Sub FixarVinil()
+    mVinFixo = True
+    On Error Resume Next
+    If Not impResto Is Nothing Then impResto.Visible = False
+    If mImpFeito Then BloquearImp
+End Sub
+
+Private Sub BloquearImp()
+    Dim n As Variant
+    On Error Resume Next
+    For Each n In Array("impMono", "impPoli", "impCast", "impFosco", "impTransp", "impEsp", "impMicro", "impLona", "impRoll", "impVulc", "impIlhos", "impTec", "impBri", "impMat")
+        Me.Controls(CStr(n)).Enabled = False
+    Next n
 End Sub
 
 Private Sub LerImpressao()
@@ -2645,7 +2670,9 @@ Private Function PorImpressao(ByVal L As Single, ByVal T As Single, ByVal w As S
     PorC "impMono", L, y: PorC "impPoli", c2, y: y = y + 28
     PorC "impCast", L, y: PorC "impFosco", c2, y: y = y + 28
     PorC "impTransp", L, y: PorC "impEsp", c2, y: y = y + 28
-    PorC "impMicro", L, y: y = y + 34
+    PorC "impMicro", L, y
+    If Not impResto Is Nothing Then If impResto.Visible Then PorC "impResto", c2, y: impResto.Width = w / 2 - 6
+    y = y + 34
     PorC "impOut", L, y: y = y + 24
     PorC "impLona", L, y: PorC "impRoll", c2, y: y = y + 28
     PorC "impVulc", L + 16, y: PorC "impIlhos", c2, y: y = y + 28

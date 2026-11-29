@@ -691,14 +691,14 @@ Private Function PerguntarSangrias(ByRef alvos As Collection) As Boolean
     Dim x As Double, y As Double, w As Double, h As Double
     Dim sr As ShapeRange
     Dim i As Long, n As Long
-    Dim fixarBleed As Boolean, fixarPlaca As Boolean, fixarQtd As Boolean, ultima As Double
+    Dim fixarBleed As Boolean, fixarPlaca As Boolean, fixarQtd As Boolean, ultima As Double, fixarVinil As Boolean
     Dim unidadeAntiga As cdrUnit
 
 Reiniciar:
     n = alvos.Count
     Dim inicio As Long, nAnt As Long
     inicio = 1
-    fixarBleed = False: fixarPlaca = False: fixarQtd = False: ultima = 0
+    fixarBleed = False: fixarPlaca = False: fixarQtd = False: ultima = 0: fixarVinil = False
     If mEditar Then mEditar = False: mManterSang = True    ' editar ficha antiga: abre no 1.o objeto com os valores carregados
     If mRetomar Then
         mRetomar = False
@@ -750,7 +750,13 @@ Reiniciar:
             Else
                 f.Extras ultSem, mAfX, mAfY
             End If
-            If Len(VinDe(i)) > 0 Or Len(LamDe(i)) > 0 Then f.ExtrasImpressao VinDe(i), LamDe(i) Else f.ExtrasImpressao ultVin, ultLam
+            If fixarVinil Then
+                f.ExtrasImpressao ultVin, ultLam: f.FixarVinil      ' "Igual nos restantes" do vinil: fica o do objeto anterior
+            ElseIf Len(VinDe(i)) > 0 Or Len(LamDe(i)) > 0 Then
+                f.ExtrasImpressao VinDe(i), LamDe(i)
+            Else
+                f.ExtrasImpressao ultVin, ultLam
+            End If
             Set mPrevAlvos = alvos: mPrevIdx = i
             Dim trT As Double, trL As Double
             Do
@@ -801,7 +807,7 @@ Reiniciar:
                     ActiveDocument.Unit = unidadeAntiga
                     Exit Function
                 End If
-                i = i - 2: fixarBleed = False: fixarPlaca = False: fixarQtd = False
+                i = i - 2: fixarBleed = False: fixarPlaca = False: fixarQtd = False: fixarVinil = False
                 GoTo Seguinte
             End If
             If f.Cancelado Then
@@ -818,6 +824,7 @@ Reiniciar:
             If f.RestoBleed Then fixarBleed = True
             If f.RestoPlaca Then fixarPlaca = True
             If f.RestoQtd Then fixarQtd = True
+            If f.RestoVinil Then fixarVinil = True
             Unload f
         End If
 Seguinte:

@@ -15,6 +15,7 @@ Private mMq As Boolean, mLastX As Single, mLastY As Single
 Private mX As Single, mY As Single, mDrag As Boolean
 Private mRW As Boolean, mRH As Boolean, mRL As Boolean, mRT As Boolean
 Private mAc As String                               ' se nao vazio, este item e um botao da barra do editor
+Private mPega As String                             ' se nao vazio, esta e uma pega de um cartao: R, B, L, T ou C (canto)
 
 Public Property Get Ctl() As Object
     Set Ctl = mCtl
@@ -29,6 +30,31 @@ Public Sub LigarBotao(ByVal lb As Object, ByVal acao As String)
     mAc = acao
     On Error Resume Next
     Set mL = lb
+End Sub
+
+' pega de um cartao (EditorLayout.CriarPegas): c = o cartao, ov = a caixa do editor do cartao, lb = a pega
+Public Sub LigarPega(ByVal c As Object, ByVal ov As Object, ByVal lb As Object, ByVal lado As String)
+    Set mCtl = c
+    Set mOv = ov
+    mPega = lado
+    On Error Resume Next
+    Set mL = lb
+End Sub
+
+' arrastar uma pega: a pega anda com a borda, por isso o ponto de partida (mX, mY) nao muda
+Private Sub PegaMexer(ByVal B As Integer, ByVal X As Single, ByVal Y As Single)
+    Dim dx As Single, dy As Single
+    If Not mDrag Then Exit Sub
+    If B <> 1 Then mDrag = False: Exit Sub
+    dx = X - mX: dy = Y - mY
+    If dx = 0 And dy = 0 Then Exit Sub
+    Select Case mPega
+    Case "R": EditorLayout.Mover mCtl, mOv, 0, 0, dx, 0
+    Case "B": EditorLayout.Mover mCtl, mOv, 0, 0, 0, dy
+    Case "L": EditorLayout.Mover mCtl, mOv, dx, 0, -dx, 0
+    Case "T": EditorLayout.Mover mCtl, mOv, 0, dy, 0, -dy
+    Case "C": EditorLayout.Mover mCtl, mOv, 0, 0, dx, dy
+    End Select
 End Sub
 
 Public Sub Ligar(ByVal c As Object, ByVal ov As Object)
@@ -140,6 +166,10 @@ Private Sub Cima()
 End Sub
 
 Private Sub mL_MouseDown(ByVal Button As Integer, ByVal Shift As Integer, ByVal X As Single, ByVal Y As Single)
+    If Len(mPega) > 0 Then
+        If Button = 1 Then EditorLayout.GuardarDesfazer: EditorLayout.LimparSel: mX = X: mY = Y: mDrag = True
+        Exit Sub
+    End If
     If Len(mAc) > 0 Then
         If Button = 1 Then EditorLayout.Acao mAc
         Exit Sub
@@ -147,10 +177,15 @@ Private Sub mL_MouseDown(ByVal Button As Integer, ByVal Shift As Integer, ByVal 
     Baixo Button, Shift, X, Y
 End Sub
 Private Sub mL_MouseMove(ByVal Button As Integer, ByVal Shift As Integer, ByVal X As Single, ByVal Y As Single)
+    If Len(mPega) > 0 Then PegaMexer Button, X, Y: Exit Sub
     If Len(mAc) > 0 Then Exit Sub
     Mexer Button, Shift, X, Y
 End Sub
 Private Sub mL_MouseUp(ByVal Button As Integer, ByVal Shift As Integer, ByVal X As Single, ByVal Y As Single)
+    If Len(mPega) > 0 Then
+        If mDrag Then mDrag = False: EditorLayout.Arredondar mCtl, mOv
+        Exit Sub
+    End If
     If Len(mAc) > 0 Then Exit Sub
     Cima
 End Sub

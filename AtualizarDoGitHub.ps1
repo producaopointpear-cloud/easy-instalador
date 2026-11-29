@@ -3,8 +3,8 @@
 #  - o EASY do Corel ve a versao nova nessa pasta e atualiza-se sozinho ao abrir o Corel
 #  -Instalar : alem disso cria o arranque automatico (ao entrar no Windows) e corre o INSTALADOR EASY
 #  -De <pasta>: usa uma copia ja descarregada (o INSTALAR EASY.bat passa-a) em vez de descarregar outra vez
-# Nos PCs que sincronizam pelo GitHub com o "Sincronizar EASY" (GRAPHICPRODUCER, PRODUCAO, HP) nao mexe na pasta:
-#  quem a atualiza e a sincronizacao.
+# Nos PCs que tem o "Sincronizar EASY" (C:\EASY\GitHub) nao mexe na pasta: quem a atualiza e a sincronizacao.
+#  So a GRAPHICPRODUCER e a PRODUCAO enviam alteracoes; o HP e os outros so recebem.
 param([switch]$Instalar, [string]$De = "")
 $ErrorActionPreference = 'Stop'
 $url     = 'https://github.com/producaopointpear-cloud/easy-instalador/archive/refs/heads/main.zip'
@@ -47,6 +47,11 @@ try {
         }
         Get-ChildItem -LiteralPath $destino -File | Unblock-File -ErrorAction SilentlyContinue
         $v = ''; try { $v = (Get-Content -LiteralPath (Join-Path $destino 'versao.txt') -TotalCount 1) } catch { }
+        # layout das janelas (feito no editor da GRAPHICPRODUCER/PRODUCAO): poe-no ja onde o plugin o le
+        $li = Join-Path $destino 'layout.ini'; $ld = Join-Path $logDir 'layout.ini'
+        if ((Test-Path -LiteralPath $li) -and (-not (Test-Path -LiteralPath $ld) -or (Get-FileHash -LiteralPath $li).Hash -ne (Get-FileHash -LiteralPath $ld).Hash)) {
+            Copy-Item -LiteralPath $li -Destination $ld -Force; Passo 'Layout das janelas atualizado'
+        }
         if ($n -gt 0) { Passo "Atualizado do GitHub: $n ficheiro(s) novos em $destino (versao $v)" }
         else { Passo "Sem novidades no GitHub (versao $v)" }
     }
