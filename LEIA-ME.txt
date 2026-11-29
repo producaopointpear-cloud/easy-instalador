@@ -1,0 +1,82 @@
+﻿EASY Plugin - instalação limpa (CorelDRAW X5 até à versão mais recente)
+==========================================================================
+
+O que faz: apaga todas as versões antigas do plugin EASY que existirem no Corel e instala
+a versão atual de raiz (módulos SangriaMiras, frmSangria, frmMateriais + botão EASY).
+Faz sempre uma cópia de segurança em OneDrive\Claude Point Pear\backup_<data>\ antes de mexer em alguma coisa.
+
+Instalar SEM CLIQUES (recomendado)
+----------------------------------
+Faça duplo clique em "INSTALADOR EASY.bat" (ou peça ao Claude para correr InstalarAuto.ps1).
+Copia os ficheiros para OneDrive\Claude Point Pear, abre o CorelDRAW, instala e fecha-o sozinho.
+Se o Corel já estiver aberto com trabalho por gravar, não o fecha: no fim feche e abra o Corel.
+
+Instalar à mão (num PC novo ou para refazer tudo)
+-------------------------------------------
+1. Feche o CorelDRAW e abra-o de novo (sem nenhum ficheiro aberto).
+2. Ponha esta pasta ("Instalador Serviços") no OneDrive, no Ambiente de trabalho,
+   nas Transferências, ou em OneDrive\Claude Point Pear. O instalador procura sozinho e usa a pasta
+   com os ficheiros mais recentes.
+   (Se quiser, faça duplo clique em "INSTALADOR EASY.bat": copia tudo para OneDrive\Claude Point Pear.)
+3. No CorelDRAW: Ferramentas > Scripts > Editor de scripts.
+4. No editor: Ficheiro > Importar ficheiro... e escolha InstaladorMUTOH.bas desta pasta.
+   Se já existir um módulo InstaladorMUTOH, abra-o em vez de importar outra vez.
+5. Clique dentro de "Public Sub Instalar()" e carregue em F5.
+6. Aparece "EASY instalado" a dizer que ficheiros usou. Carregue OK.
+7. Feche o editor, feche o CorelDRAW e abra-o de novo. O botão EASY fica na barra.
+
+Noutro computador
+-----------------
+- Se o OneDrive estiver ligado nesse PC, a pasta "Claude Point Pear\Instalador Serviços" já lá está:
+  basta fazer duplo clique em "INSTALADOR EASY.bat" (ou pedir ao Claude "instala").
+- Sem OneDrive: copie a pasta inteira "Instalador Serviços" (pen, e-mail...) para qualquer sítio
+  e faça duplo clique no .bat. Precisa do CorelDRAW (qualquer versão) com VBA instalado.
+
+Atualização automática (colegas)
+--------------------------------
+Depois de instalado uma vez, o plugin vê a cada arranque do Corel se há versão nova e instala-a sozinho
+(não dá erro se a pasta não estiver acessível).
+- Onde procura: 1.ª linha de OneDrive\Claude Point Pear\origem.txt (ex.: \\HP\Instalador Serviços ou a pasta do OneDrive);
+  sem esse ficheiro procura sozinho a pasta "Instalador Serviços" no OneDrive, Ambiente de trabalho, etc.
+- Recomendado: partilhar esta pasta pelo OneDrive com os colegas e, no OneDrive deles, "Adicionar atalho
+  a Os meus ficheiros". Assim recebem sempre a última versão, mesmo com este PC desligado.
+Usar
+----
+Selecione os objetos (ou agrupe-os) e carregue no botão EASY e escolha a área.
+- Cada janela pergunta o bleed, a placa e a quantidade desse objeto.
+- "Mesmo bleed / Sem placa / Mesma quantidade nos restantes": só salta as perguntas
+  seguintes se marcar as três.
+- Janela Materiais: começa pela FOLHA DE TRABALHO (Cliente e Descrição obrigatórios, cliente
+  sempre em maiúsculas; data da ficha = quando carrega OK; data de entrega opcional).
+  Lonas, Tecido e Roll-ups: só um de cada vez.
+- No fim grava em Ambiente de trabalho\PRODUCAO:
+    <CLIENTE>_<n>_<descrição>_PRINT.pdf        - para imprimir (à escala 1:N se passar dos 5 m)
+    <CLIENTE>_<n>_<descrição>_CNC.pdf          - só as placas, escala real 1:1 (se houver placas)
+    <CLIENTE>_<n>_<descrição>_FOLHA_DE_OBRA.pdf - folha de obra (escala e % para o RIP, rolo,
+                                                  medida real X x Y, m² de vinil/laminação/lonas)
+Versões do CorelDRAW
+--------------------
+O plugin funciona em qualquer versão do CorelDRAW com VBA (não funciona nas edições sem VBA, como Home & Student/Essentials):
+- 64 bits (2019 / v21 e seguintes) e 32 bits (X7 e X8): o código escolhe sozinho as funções do Windows certas para cada caso.
+- X6 e anteriores (VBA6): suportado, mas por testar (não há cópia dessas versões para experimentar).
+- O instalador automático usa o CorelDRAW que já estiver aberto; se não houver nenhum, o mais recente instalado.
+  Para instalar noutra versão (ex.: a 2021, que é a versão 23): feche o Corel e corra o .bat com  -Versao 23
+  (22 = 2020, 21 = 2019, 19 = 2017, 18 = X8, 17 = X7). Pelo método manual (Editor de scripts) instala sempre no Corel onde o abrir.
+- Cada verificação de atualização fica registada em OneDrive\Claude Point Pear\verificacao.log com a versão do Corel
+  e os bits (ex.: "CorelDRAW 23.1.0.389 (64-bit)"). Se algo falhar numa versão, envie essa linha.
+
+Tirar o plugin
+--------------
+No editor de scripts, clique dentro de "Public Sub Desinstalar()" e carregue F5.
+
+Se der erro
+-----------
+Copie a mensagem do erro. As cópias de segurança estão em OneDrive\Claude Point Pear\backup_...
+
+Novidades da versão de 20/11/2026
+---------------------------------
+- Janela do objeto renovada: título "Bleed, Placas e Corte" numa faixa azul, logótipo Point Pear maior,
+  campo COR (Branco, Preto, Dourado, Espelhado, Escovado, Transparente), Corte e Descrição reorganizados
+  e quantidade em destaque.
+- Botão Anterior (objetos e painel final): já não apaga nada. Tudo o que escreveu fica guardado e pode ser editado.
+- Crédito "© Copyright by Point Pear & Pedro Joel de Sá" por baixo do logótipo.

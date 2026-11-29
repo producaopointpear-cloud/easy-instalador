@@ -1,0 +1,13 @@
+<?xml version="1.0"?>
+<palette name="MUTOH CutContour" guid="9d4c2b7e-1a3f-4c6d-8e2b-5f7a9c1d3e5b">
+	<colorspaces>
+		<cs name="CutContour" fixedID="1" version="1500">
+			<color cs="CMYK" tints="0,1,0,0"/>
+		</cs>
+	</colorspaces>
+	<colors>
+		<page>
+			<color name="CutContour" cs="CutContour" tints="1"></color>
+		</page>
+	</colors>
+</palette>

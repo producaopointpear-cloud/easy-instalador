@@ -1,0 +1,13 @@
+<?xml version="1.0"?>
+<palette guid="7c1f2a90-4b6e-4d3a-9a11-5c2e8f0b6a01" name="CutContour (Roland VersaWorks)">
+<colorspaces>
+<cs name="CutContour" fixedID="1">
+<color cs="CMYK" tints="0,1,0,0"/>
+</cs>
+</colorspaces>
+<colors>
+<page>
+<color cs="CutContour" tints="1"/>
+</page>
+</colors>
+</palette>

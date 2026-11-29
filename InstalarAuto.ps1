@@ -1,0 +1,324 @@
+# Instalador automatico do SERVICO (sem cliques no Corel)  -  VERSAO 2 (tempos de espera maiores + pasta de rede mestre)
+# 1) copia os ficheiros da pasta de rede do PC mestre (PRODUCAO) para OneDrive\Claude Point Pear
+# 2) abre o CorelDRAW normalmente (se nao estiver aberto) e ESPERA ate ele estar pronto (ate 5 min)
+# 3) importa o InstaladorMUTOH no GlobalMacros (se faltar) e corre InstalarDe (espera ate 3 min pelo VBA)
+# 4) fecha o Corel (so se fomos nos a abri-lo e nao ha trabalho por gravar) para o botao ficar gravado
+# Nota: o Corel tem de ser aberto da forma normal; aberto "por COM" o VBA nao carrega ou o Corel fecha sozinho.
+#
+param([int]$Versao = 0)   # opcional: -Versao 23 instala no CorelDRAW v23 (o .bat passa os argumentos)
+# PC onde se desenvolve o plugin (usa a pasta local, que o OneDrive sincroniza com o PRODUCAO nos dois sentidos):
+$PcDesenvolvimento = 'GRAPHICPRODUCER'
+# PASTA DE REDE DO PC MESTRE (e daqui que os outros PCs vao buscar os ficheiros e as atualizacoes):
+$RedeMestre = '\\PRODUCAO\Instalador Servi' + [char]0x00E7 + 'os'
+# a mesma pasta pelo Tailscale (PCs fora do escritorio, ex.: o HP de casa; e o mesmo endereco dos PDFs \\100.69.173.78\PRODUCAO)
+$RedeMestreTS = '\\100.69.173.78\Instalador Servi' + [char]0x00E7 + 'os'
+# TEMPOS DE ESPERA (em segundos) - aumentar aqui se o Corel for lento a arrancar:
+$EsperaCorelSeg = 300     # ate o Corel responder e carregar as macros
+$EsperaVbaSeg   = 180     # ate o editor VBA / GlobalMacros ficar disponivel
+$EsperaRedeSeg  = 60      # ate a pasta de rede responder
+
+$ErrorActionPreference = 'Stop'
+function Passo($m) { Write-Host ("[" + (Get-Date -f HH:mm:ss) + "] " + $m) }
+
+# --- pasta de origem: a pasta deste script; se nao tiver os ficheiros (copia local), usa a rede do mestre
+$pasta = Split-Path -Parent $MyInvocation.MyCommand.Path
+if (-not (Test-Path (Join-Path $pasta 'InstaladorMUTOH.bas'))) {
+    Passo "A procurar os ficheiros na rede: $RedeMestre"
+    $ok = $false
+    for ($i = 0; $i -lt $EsperaRedeSeg; $i++) {
+        if (Test-Path (Join-Path $RedeMestre 'InstaladorMUTOH.bas')) { $ok = $true; break }
+        if (Test-Path (Join-Path $RedeMestreTS 'InstaladorMUTOH.bas')) { $RedeMestre = $RedeMestreTS; $ok = $true; break }   # fora do escritorio (Tailscale)
+        Start-Sleep 1
+    }
+    if (-not $ok) { throw "Nao consegui aceder a $RedeMestre . Verifique a rede / o PC PRODUCAO ligado." }
+    $pasta = $RedeMestre
+}
+
+$dest = if (Test-Path 'C:\EASY\Dados') { 'C:\EASY\Dados' } else { Join-Path $env:USERPROFILE 'OneDrive\Claude Point Pear' }   # arrumacao C:\EASY
+if (-not (Test-Path $dest)) {   # OneDrive com outro nome neste PC (ex.: 'OneDrive - Empresa')
+    $cands = @($env:OneDrive, $env:OneDriveConsumer, $env:OneDriveCommercial) + @(Get-ChildItem -Path $env:USERPROFILE -Directory -Filter 'OneDrive*' -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
+    $alt = $cands | Where-Object { $_ } | ForEach-Object { Join-Path $_ 'Claude Point Pear' } | Where-Object { Test-Path $_ } | Select-Object -First 1
+    if ($alt) { $dest = $alt }
+}
+if (-not (Test-Path $dest)) { New-Item -ItemType Directory -Path $dest -Force | Out-Null }   # PC sem OneDrive (so rede): cria a pasta
+$nm = 'EASY PRINT'   # nome visivel do plugin
+$ficheiros = 'SangriaMiras.bas', 'frmSangria.frm', 'frmMateriais.frm', 'frmObra.frm', 'frmBoasVindas.frm', 'InstaladorMUTOH.bas', 'EditorLayout.bas', 'CEdit.cls', 'Lancador.bas'
+
+# 1) copiar (so copia o que mudou: tamanho ou data diferentes)
+function Copiar($de, $para) {
+    if ((Test-Path $para) -and ((Resolve-Path $de).ProviderPath -eq (Resolve-Path $para).ProviderPath)) { return }   # origem e destino iguais
+    if (Test-Path $para) {
+        $a = Get-Item $de; $b = Get-Item $para
+        if ($a.Length -eq $b.Length -and $a.LastWriteTimeUtc -eq $b.LastWriteTimeUtc) { return }
+    }
+    Copy-Item $de $para -Force -ErrorAction Stop
+}
+New-Item -ItemType Directory -Force $dest | Out-Null
+foreach ($f in $ficheiros) {
+    if (-not (Test-Path (Join-Path $pasta $f))) { throw "Falta o ficheiro $f em $pasta" }
+    Copiar (Join-Path $pasta $f) (Join-Path $dest $f)
+}
+foreach ($f in 'MirasRoland.bas', 'TraceContorno.bas', 'frmTrace.frm', 'CutContour.xml', 'CutContourHelper.ps1', 'layout.ini', 'logo.png', 'logo_janela.jpg', 'mutoh_icone.png', 'easy_icone.png', 'easy_print_icone.png', 'easy_icone_v6.png', 'logo_easy_menu.bmp', 'logo_easy_canto.jpg', 'MutohPdfForm.ps1', 'MUTOH_CutContour.xml', 'AbrirEasyPrint.ps1', 'AvisosEasyPrint.ps1', 'AvisoAtualizado.ps1', 'aviso_easy_print.png', 'easy_print_icone2.png', 'easy_icone.ico') {
+    if (Test-Path (Join-Path $pasta $f)) {
+        try { Copiar (Join-Path $pasta $f) (Join-Path $dest $f) } catch { Write-Host ("Aviso: nao copiei $f (em uso pelo Corel; fica o que ja la esta)") }
+    }
+}
+Passo "Ficheiros copiados para $dest"
+
+# atalhos EasyPrint e EasyPrint Painel no Ambiente de Trabalho: abrem o servidor de fichas (PRODUCAO / Tailscale / GRAPHICPRODUCER).
+# Nao instala um servidor neste PC (as fichas sao so as do servidor do PRODUCAO).
+try {
+    $w = New-Object -ComObject WScript.Shell
+    $ab = Join-Path $dest 'AbrirEasyPrint.ps1'
+    $ic = Join-Path $dest 'easy_icone.ico'
+    foreach ($a in @(@('EasyPrint', ''), @('EasyPrint Painel', ' -Painel'))) {
+        $s = $w.CreateShortcut((Join-Path ([Environment]::GetFolderPath('Desktop')) ($a[0] + '.lnk')))
+        $s.TargetPath = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+        $s.Arguments = '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $ab + '"' + $a[1]
+        $s.WorkingDirectory = $dest
+        $s.WindowStyle = 7
+        if ((Test-Path $ic) -and $a[1] -eq '') { $s.IconLocation = $ic } else { $s.IconLocation = "$env:SystemRoot\System32\shell32.dll," + $(if ($a[1]) { 15 } else { 13 }) }
+        $s.Save()
+    }
+    Passo "Atalhos EasyPrint e EasyPrint Painel no Ambiente de Trabalho"
+    # arranque do Windows: o EasyPrint ja NAO abre sozinho (fica so o atalho no Ambiente de Trabalho);
+    # apaga o atalho de arranque antigo, se existir. Os avisos (notificacoes) continuam a arrancar com o Windows.
+    $st = [Environment]::GetFolderPath('Startup')
+    Remove-Item (Join-Path $st 'EasyPrint.lnk') -ErrorAction SilentlyContinue
+    $s = $w.CreateShortcut((Join-Path $st 'EasyPrint avisos.lnk'))
+    $s.TargetPath = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+    $s.Arguments = '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + (Join-Path $dest 'AvisosEasyPrint.ps1') + '"'
+    $s.WorkingDirectory = $dest; $s.WindowStyle = 7; $s.Save()
+    Start-Process "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -WindowStyle Hidden -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + (Join-Path $dest 'AvisosEasyPrint.ps1') + '"')   # liga ja os avisos (so fica uma copia a correr)
+    Passo "Avisos a arrancar com o Windows (o EasyPrint abre so pelo atalho)"
+} catch { Write-Host ("Aviso: nao criei os atalhos EasyPrint: " + $_.Exception.Message) }
+
+# grava SEMPRE a pasta de rede do PC mestre como origem das atualizacoes automaticas deste PC
+$pastaEasy = 'C:\EASY\Instalador Servi' + [char]0x00E7 + 'os'   # PCs arrumados em C:\EASY (GRAPHICPRODUCER, HP, PRODUCAO): a pasta local e sincronizada pelo GitHub
+if ($env:COMPUTERNAME -eq $PcDesenvolvimento -or ($pasta.TrimEnd('\') -eq $pastaEasy)) {
+    # neste PC as atualizacoes vem da propria pasta (sincronizada pelo OneDrive com o PRODUCAO nos dois sentidos)
+    try {
+        [IO.File]::WriteAllText((Join-Path $dest 'origem.txt'), $pasta.TrimEnd('\') + "`r`n", [Text.Encoding]::GetEncoding(1252))
+        Passo "PC $($env:COMPUTERNAME): atualizacoes a partir da pasta local: $pasta"
+    } catch { }
+} else { try {
+    # varias origens, uma por linha (o plugin usa a primeira que responder): a pasta de onde este instalador foi corrido
+    # (so se for uma pasta de REDE, ex.: \\GRAPHICPRODUCER\... quando se instala a partir de casa) e a pasta de rede do PRODUCAO
+    $origens = @()
+    if ($pasta -and $pasta.StartsWith('\\') -and ($pasta.TrimEnd('\') -ne $RedeMestre.TrimEnd('\')) -and ($pasta.TrimEnd('\') -ne $dest.TrimEnd('\'))) { $origens += $pasta.TrimEnd('\') }
+    $origens += $RedeMestre.TrimEnd('\')
+    $origens += $RedeMestreTS.TrimEnd('\')
+    [IO.File]::WriteAllText((Join-Path $dest 'origem.txt'), (($origens -join "`r`n") + "`r`n"), [Text.Encoding]::GetEncoding(1252))
+    Passo ("Atualizacoes automaticas a partir de: " + ($origens -join '  ou  '))
+} catch { } }
+
+# 2) Corel
+# usa o CorelDRAW mais recente instalado
+# (rapido: caminho direto; so varre as pastas todas se nao encontrar)
+$exe = Get-ChildItem 'C:\Program Files\Corel\CorelDRAW Graphics Suite*\Programs64\CorelDRW.exe', 'C:\Program Files (x86)\Corel\CorelDRAW Graphics Suite*\Programs\CorelDRW.exe' -ErrorAction SilentlyContinue |
+       Sort-Object { [version]$_.VersionInfo.ProductVersion } -Descending | Select-Object -First 1
+if ($Versao -gt 0) { $exe = $exe | Where-Object { ([version]$_.VersionInfo.ProductVersion).Major -eq $Versao } | Select-Object -First 1 }
+$aberto = Get-Process CorelDRW -ErrorAction SilentlyContinue | Select-Object -First 1
+if ($aberto -and $Versao -eq 0) { try { $exe = Get-Item $aberto.Path } catch { } }   # usa o Corel que ja esta aberto
+if (-not $exe) {
+    $exe = Get-ChildItem 'C:\Program Files\Corel', 'C:\Program Files (x86)\Corel' -Recurse -Filter 'CorelDRW.exe' -ErrorAction SilentlyContinue |
+           Sort-Object { [version]$_.VersionInfo.ProductVersion } -Descending | Select-Object -First 1
+}
+if (-not $exe) { throw "Nao encontrei o CorelDRW.exe" }
+$jaAberto = [bool](Get-Process CorelDRW -ErrorAction SilentlyContinue)
+# Corel "fantasma": processos CorelDRW sem nenhuma janela visivel (restos de uma tentativa anterior). Nao ha trabalho nenhum neles: fecha-os e abre um Corel normal.
+if ($jaAberto) {
+    $visiveis = @(Get-Process CorelDRW -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle })
+    if ($visiveis.Count -eq 0) {
+        Passo "Encontrei CorelDRAW sem janela (processo escondido de uma tentativa anterior): vou fecha-lo e abrir um novo"
+        Get-Process CorelDRW -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+        Start-Sleep 4
+        $jaAberto = $false
+    }
+}
+
+# marca ja esta versao como "instalada" para a atualizacao automatica do arranque do Corel
+# nao correr ao mesmo tempo que este instalador (mesma conta que InstaladorMUTOH.VersaoDe)
+try {
+    if (-not ('MutohHash' -as [type])) {
+        Add-Type -TypeDefinition 'public static class MutohHash { public static double Soma(byte[] b) { double h = 0; for (int i = 0; i < b.Length; i++) { h += (double)b[i] * ((i % 251) + 1); } return h; } }'
+    }
+    $v = ''
+    foreach ($fn in 'SangriaMiras.bas', 'frmSangria.frm', 'frmMateriais.frm', 'frmObra.frm') {
+        $b = [IO.File]::ReadAllBytes((Join-Path $dest $fn))
+        $h = [MutohHash]::Soma($b)
+        $v += "$($b.Length)." + $h.ToString('0', [Globalization.CultureInfo]::InvariantCulture) + ';'
+    }
+    $k = 'HKCU:\Software\VB and VBA Program Settings\MUTOH\Atualizar'
+    if (-not (Test-Path $k)) { New-Item -Path $k -Force | Out-Null }
+    Set-ItemProperty -Path $k -Name Versao -Value $v
+} catch { }
+# aviso ao plugin: o instalador esta a correr (a verificacao de atualizacao do arranque do Corel nao faz nada enquanto este
+# ficheiro existir; editar o modulo InstaladorMUTOH enquanto ela corre rebentava o Corel: VBE7.DLL c0000005)
+$lock = Join-Path $env:TEMP 'easy_instalador.lock'
+try { [IO.File]::WriteAllText($lock, "$PID $(Get-Date -f s)") } catch { }
+$inicio = Get-Date
+if (-not $jaAberto) {
+    Passo "A abrir o CorelDRAW ($($exe.FullName))"
+    Start-Process $exe.FullName
+}
+$app = $null
+$ultimoErro = ''
+$ligado = 0
+$souAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+if ($jaAberto) { Passo "O Corel ja estava aberto. Este instalador corre como administrador: $souAdmin (tem de ser igual ao do Corel)" }
+$tentativas = $EsperaCorelSeg
+for ($i = 0; $i -lt $tentativas; $i++) {
+    Start-Sleep 1
+    $todos = @(Get-Process CorelDRW -ErrorAction SilentlyContinue)
+    $p = $todos | Where-Object { $_.MainWindowHandle -ne 0 }
+    if ($p) {
+        try {
+            # liga ao Corel que JA esta aberto (GetActiveObject) em vez de criar outro; refaz a ligacao a cada volta
+            $app = $null
+            $maj = $exe.VersionInfo.ProductVersion.Split('.')[0]
+            foreach ($pid_ in @(('CorelDRAW.Application.' + $maj), 'CorelDRAW.Application')) {
+                if (-not $app) { try { $app = [Runtime.InteropServices.Marshal]::GetActiveObject($pid_) } catch { $app = $null } }
+            }
+            if (-not $app) {
+                try { $app = New-Object -ComObject ('CorelDRAW.Application.' + $maj) } catch { $app = $null }
+                if (-not $app) { $app = New-Object -ComObject 'CorelDRAW.Application' }
+            }
+            $ligado++
+            $vbaOk = $false
+            try { $vbaOk = ($app.VBE.VBProjects.Count -gt 0) } catch { $ultimoErro = 'VBE: ' + $_.Exception.Message }
+            if (-not $vbaOk) { try { $vbaOk = ($app.GMSManager.Projects.Count -gt 0) } catch { } }
+            if ($vbaOk) { break }
+            try { $ultimoErro = 'VBA ainda sem projetos (Corel ' + $app.Version + ', VBE projetos: ' + $app.VBE.VBProjects.Count + ', GMS: ' + $app.GMSManager.Projects.Count + ')' } catch { if (-not $ultimoErro) { $ultimoErro = 'VBA ainda sem projetos' } }
+            # o VBA do Corel so carrega quando e "acordado" (o que o Alt+F11 faz): tentar uma vez, 15s depois de ligar
+            if ($ligado -eq 15) {
+                Passo "A acordar o VBA do Corel (como o Alt+F11)..."
+                try { $app.VBE.MainWindow.Visible = $true } catch { }
+            }
+            if ($ligado -eq 24 -or $ligado -eq 60 -or $ligado -eq 100) {
+                try {
+                    Add-Type -AssemblyName System.Windows.Forms
+                    Add-Type -AssemblyName Microsoft.VisualBasic
+                    $pj = @($todos | Where-Object { $_.MainWindowTitle -like 'CorelDRAW*' })[0]   # a janela real do Corel (os outros processos nao tem janela)
+                    if (-not $pj) { $pj = $p[0] }
+                    [Microsoft.VisualBasic.Interaction]::AppActivate($pj.Id)
+                    Start-Sleep -Milliseconds 800
+                    [System.Windows.Forms.SendKeys]::SendWait('%{F11}')
+                } catch { $ultimoErro = 'SendKeys: ' + $_.Exception.Message }
+            }
+        } catch { $ultimoErro = $_.Exception.Message; $app = $null }
+    }
+    if (($i % 30) -eq 29) {
+        $tit = ($todos | ForEach-Object { '"' + $_.MainWindowTitle + '"' }) -join ', '
+        Passo ("A aguardar o Corel... (" + ($i + 1) + "s de " + $EsperaCorelSeg + "s) | processos Corel: " + $todos.Count + " " + $tit + " | ultimo erro: " + $ultimoErro)
+    }
+}
+if (-not $app) { throw "O CorelDRAW nao respondeu em $EsperaCorelSeg segundos. Abra o Corel, feche as janelas de boas-vindas e tente outra vez." }
+Start-Sleep 1
+Passo ("Corel pronto: " + $app.Version)
+# espera que a verificacao de atualizacao do arranque acabe (escreve uma linha no verificacao.log), ate 90 s.
+# As versoes antigas do plugin nao conhecem o easy_instalador.lock: assim tambem nao ha corrida com elas.
+if (-not $jaAberto) {
+    $logs = @((Join-Path $dest 'verificacao.log'), (Join-Path $env:USERPROFILE 'OneDrive\Claude Point Pear\verificacao.log')) | Select-Object -Unique
+    $acabou = $false
+    for ($i = 0; $i -lt 90 -and -not $acabou; $i++) {
+        $acabou = [bool]($logs | Where-Object { (Test-Path $_) -and (Get-Item $_).LastWriteTime -ge $inicio })
+        if (-not $acabou) { Start-Sleep 1 }
+    }
+    if ($acabou) { Passo "Verificacao de atualizacao do arranque terminada" } else { Passo "Aviso: a verificacao do arranque nao respondeu em 90 s; continuo" }
+    Start-Sleep 3
+}
+
+# 3) InstaladorMUTOH no GlobalMacros
+$proj = $null
+$tentativas = $EsperaVbaSeg
+for ($i = 0; $i -lt $tentativas -and -not $proj; $i++) {
+    try { $proj = $app.VBE.VBProjects.Item('GlobalMacros') } catch { }
+    if (-not $proj) {
+        Start-Sleep 1
+        if (($i % 30) -eq 29) { Passo ("A aguardar o VBA do Corel... (" + ($i + 1) + "s de " + $EsperaVbaSeg + "s)") }
+    }
+}
+if (-not $proj) { throw "O VBA do CorelDRAW ainda nao esta pronto (esperei $EsperaVbaSeg segundos). Abra o Corel, carregue em Alt+F11, feche o editor e tente outra vez." }
+$comps = $proj.VBComponents
+$inst = $null
+for ($i = 1; $i -le $comps.Count; $i++) { if ($comps.Item($i).Name -eq 'InstaladorMUTOH') { $inst = $comps.Item($i) } }
+$modMudou = $false
+if ($inst) {
+    # atualizar o codigo do instalador no sitio, SO se for diferente: substituir o modulo e correr logo o InstalarDe
+    # deixava o VBA preso (Corel "Nao responde", 100% CPU) no HP
+    $linhas = [IO.File]::ReadAllLines((Join-Path $dest 'InstaladorMUTOH.bas'), [Text.Encoding]::GetEncoding(28591))
+    $txt = ($linhas | Where-Object { $_ -notmatch '^Attribute ' }) -join "`r`n"
+    $atual = ''
+    try { $cm = $inst.CodeModule; if ($cm.CountOfLines -gt 0) { $atual = $cm.Lines(1, $cm.CountOfLines) } } catch { }
+    $norm = { param($s) (($s -split "`r?`n") | ForEach-Object { $_.TrimEnd() } | Where-Object { $_ -ne '' }) -join "`n" }
+    if ((& $norm $atual) -eq (& $norm $txt)) {
+        Passo "Modulo de instalacao ja esta na versao certa (nao mexo nele)"
+    } else {
+        # trocar o modulo inteiro (remover e importar). Trocar o codigo "no sitio" (DeleteLines/AddFromString)
+        # deixava o InstaladorMUTOH estragado no HP: ao correr, o Corel fechava ou ficava preso.
+        try {
+            $comps.Remove($inst)
+            Start-Sleep 1
+            [void]$comps.Import((Join-Path $dest 'InstaladorMUTOH.bas'))
+            $modMudou = $true
+            Passo "Modulo de instalacao substituido (removido e importado)"
+        } catch {
+            Passo "Aviso: nao consegui substituir o modulo de instalacao: $($_.Exception.Message)"
+        }
+    }
+} else {
+    [void]$comps.Import((Join-Path $dest 'InstaladorMUTOH.bas'))
+    $modMudou = $true
+    Passo "Modulo de instalacao importado"
+}
+if ($modMudou) { Start-Sleep 3 }   # deixa o VBA acabar de compilar o modulo novo antes de o correr
+# InstalarDe corre noutro processo (Start-Job) com limite de tempo: se o VBA ficar preso, este instalador nao fica pendurado
+$majJ = $exe.VersionInfo.ProductVersion.Split('.')[0]
+$job = Start-Job -ArgumentList $majJ, "$dest\" -ScriptBlock {
+    param($maj, $d)
+    $a = $null
+    foreach ($pid_ in @("CorelDRAW.Application.$maj", 'CorelDRAW.Application')) {
+        if (-not $a) { try { $a = [Runtime.InteropServices.Marshal]::GetActiveObject($pid_) } catch { $a = $null } }
+    }
+    if (-not $a) { try { $a = New-Object -ComObject ("CorelDRAW.Application.$maj") } catch { $a = $null } }   # o Corel nem sempre esta no ROT: New-Object liga ao que ja esta aberto
+    if (-not $a) { return 'Erro: nao consegui ligar ao Corel para instalar' }
+    try { [string]$a.GMSManager.RunMacro('GlobalMacros', 'InstaladorMUTOH.InstalarDe', $d) } catch { 'Erro: ' + $_.Exception.Message }
+}
+if (Wait-Job $job -Timeout 180) {
+    $r = [string](Receive-Job $job | Select-Object -Last 1)
+} else {
+    Stop-Job $job
+    $r = 'Erro: o Corel nao acabou a instalacao em 3 minutos (ficou preso). Feche o CorelDRAW no Gestor de Tarefas e corra o INSTALADOR EASY outra vez.'
+}
+Remove-Job $job -Force -ErrorAction SilentlyContinue
+Passo "Resultado:"
+Write-Host ($r -replace '^MUTOH instalado', ($nm + ' instalado'))
+if ($r -like 'Erro*') { try { Remove-Item $lock -Force -ErrorAction SilentlyContinue } catch { }; exit 2 }
+
+try { $app.VBE.MainWindow.Visible = $false } catch { }
+
+# aviso para o utilizador: o EASY esta atualizado (janela sempre por cima)
+function Aviso-Atualizado {
+    try {
+        Add-Type -AssemblyName System.Windows.Forms
+        $f = New-Object System.Windows.Forms.Form
+        $f.TopMost = $true; $f.ShowInTaskbar = $false; $f.StartPosition = 'CenterScreen'; $f.Size = New-Object System.Drawing.Size(1, 1); $f.Opacity = 0
+        $f.Show()
+        [void][System.Windows.Forms.MessageBox]::Show($f, ('O EASY est' + [char]0x00E1 + ' atualizado.'), 'EASY Print', 'OK', 'Information')
+        $f.Close()
+    } catch { }
+}   # fecha o editor VBA se foi aberto por este instalador
+
+# 4) fechar para gravar o botao (so se fomos nos a abri-lo e nao ha nada por gravar)
+$porGravar = $false
+for ($i = 1; $i -le $app.Documents.Count; $i++) { if ($app.Documents.Item($i).Dirty) { $porGravar = $true } }
+if (-not $jaAberto -and -not $porGravar) {
+    Passo "A fechar o Corel para o botao ficar gravado"
+    try { $app.Quit() } catch { }
+    Passo ("Pronto. Abra o Corel: o botao " + $nm + " esta na barra.")
+} else {
+    Passo "Pronto. Feche e volte a abrir o Corel para o botao ficar gravado."
+}
+try { Remove-Item $lock -Force -ErrorAction SilentlyContinue } catch { }
+Aviso-Atualizado

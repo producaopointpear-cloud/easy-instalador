@@ -1,0 +1,5767 @@
+Attribute VB_Name = "SangriaMiras"
+'==========================================================================
+' MUTOH Plugin - CorelDRAW (X5 ou superior)
+'
+' Macros disponíveis:
+'   MUTOH / SangriaMirasEPlanificar -> faz tudo: sangria + miras + planificação nos rolos
+'   SangriaEMiras              -> estica o grupo 3 mm a toda a volta + miras
+'   SangriaEMirasProporcional  -> aumenta sem deformar + miras
+'   SoMiras                    -> só desenha as miras, sem mexer no grupo
+'   Planificar                 -> só planifica (peças que já têm sangria e miras)
+'
+' Sangria: cresce só a mancha exterior (o maior objeto de fundo); o que está
+' por cima não é mexido. Se o objeto for só uma imagem, a imagem cresce.
+'
+' Janela da sangria: pergunta a sangria de CADA objeto (imagem do objeto ao lado):
+' Normal (3 mm), Dobrar para dentro (25 mm) ou Personalizada. Cada objeto pode ter a sua.
+'
+' Lados com mais de 0,5 m levam miras intermédias a cada 0,5 m (medido a partir
+' do canto superior esquerdo da medida real).
+'
+' Se houver objetos selecionados, trata só esses.
+' Se não houver nada selecionado, trata todos os grupos da página ativa.
+' Cada peça fica agrupada com as suas miras (grupo "Peca").
+' Tudo pode ser desfeito com um único Ctrl+Z.
+'
+' Planificação: usa UM só rolo para o trabalho todo, o mais estreito onde
+' cabe a maior peça (1000 mm, senão 1370 mm, senão 1580 mm). Roda 90 graus
+' se for preciso ou se assim gastar menos comprimento. Cria uma página nova
+' com a largura do rolo e o comprimento necessário.
+'==========================================================================
+Option Explicit
+
+' ---- Compatibilidade CorelDRAW X5 ... atual (VBA6 / VBA7 32-bit / VBA7 64-bit) ----
+#If VBA7 Then
+#Else
+' CorelDRAW X6 e anteriores (VBA6): LongPtr nao existe, usa-se Long
+Private Enum LongPtr
+    LongPtr_Dummy = 0
+End Enum
+#End If
+Private Type RECT
+    Left As Long
+    Top As Long
+    Right As Long
+    Bottom As Long
+End Type
+Private Type MONITORINFOEX_MR
+    cbSize As Long
+    rcMonitor As RECT
+    rcWork As RECT
+    dwFlags As Long
+    szDevice As String * 32
+End Type
+Private Type PT_BP
+    X As Long
+    Y As Long
+End Type
+#If VBA7 Then
+Private Declare PtrSafe Function DwmSetWindowAttribute Lib "dwmapi" (ByVal hwnd As LongPtr, ByVal dwAttribute As Long, ByRef pvAttribute As Long, ByVal cbAttribute As Long) As Long
+Private Declare PtrSafe Function FindWindowA Lib "user32" (ByVal lpClassName As String, ByVal lpWindowName As String) As LongPtr
+Private Declare PtrSafe Function GetWindowRect Lib "user32" (ByVal hwnd As LongPtr, lpRect As RECT) As Long
+Private Declare PtrSafe Function SetWindowPos Lib "user32" (ByVal hwnd As LongPtr, ByVal hWndInsertAfter As LongPtr, ByVal x As Long, ByVal y As Long, ByVal cx As Long, ByVal cy As Long, ByVal wFlags As Long) As Long
+Private Declare PtrSafe Function MonitorFromWindow Lib "user32" (ByVal hwnd As LongPtr, ByVal dwFlags As Long) As LongPtr
+Private Declare PtrSafe Function IsIconic Lib "user32" (ByVal hwnd As LongPtr) As Long
+Private Declare PtrSafe Function GetMonitorInfoA Lib "user32" (ByVal hMonitor As LongPtr, ByRef lpmi As MONITORINFOEX_MR) As Long
+Private Declare PtrSafe Function CreateDCA Lib "gdi32" (ByVal lpszDriver As String, ByVal lpszDevice As String, ByVal lpszOutput As String, ByVal lpInitData As LongPtr) As LongPtr
+Private Declare PtrSafe Function GetDeviceCaps Lib "gdi32" (ByVal hdc As LongPtr, ByVal nIndex As Long) As Long
+Private Declare PtrSafe Function DeleteDC Lib "gdi32" (ByVal hdc As LongPtr) As Long
+Private Declare PtrSafe Function GetClientRect Lib "user32" (ByVal hwnd As LongPtr, lpRect As RECT) As Long
+Private Declare PtrSafe Function ClientToScreen Lib "user32" (ByVal hwnd As LongPtr, lpPoint As PT_BP) As Long
+Private Declare PtrSafe Function CreateRoundRectRgn Lib "gdi32" (ByVal x1 As Long, ByVal y1 As Long, ByVal x2 As Long, ByVal y2 As Long, ByVal w As Long, ByVal h As Long) As LongPtr
+Private Declare PtrSafe Function SetWindowRgn Lib "user32" (ByVal hwnd As LongPtr, ByVal hRgn As LongPtr, ByVal bRedraw As Long) As Long
+Private Declare PtrSafe Function PostMessageA Lib "user32" (ByVal hwnd As LongPtr, ByVal wMsg As Long, ByVal wParam As LongPtr, ByVal lParam As LongPtr) As Long
+Private Declare PtrSafe Function SendMessageA Lib "user32" (ByVal hwnd As LongPtr, ByVal wMsg As Long, ByVal wParam As LongPtr, ByVal lParam As LongPtr) As LongPtr
+Private Declare PtrSafe Function ReleaseCapture Lib "user32" () As Long
+Private Declare PtrSafe Function SetForegroundWindowJ Lib "user32" Alias "SetForegroundWindow" (ByVal hwnd As LongPtr) As Long
+    #If Win64 Then
+    Private Declare PtrSafe Function GetWindowLongPtrA Lib "user32" (ByVal hwnd As LongPtr, ByVal nIndex As Long) As LongPtr
+    Private Declare PtrSafe Function SetWindowLongPtrA Lib "user32" (ByVal hwnd As LongPtr, ByVal nIndex As Long, ByVal dwNewLong As LongPtr) As LongPtr
+    #Else
+    Private Declare PtrSafe Function GetWindowLongPtrA Lib "user32" Alias "GetWindowLongA" (ByVal hwnd As LongPtr, ByVal nIndex As Long) As LongPtr
+    Private Declare PtrSafe Function SetWindowLongPtrA Lib "user32" Alias "SetWindowLongA" (ByVal hwnd As LongPtr, ByVal nIndex As Long, ByVal dwNewLong As LongPtr) As LongPtr
+    #End If
+#Else
+Private Declare Function DwmSetWindowAttribute Lib "dwmapi" (ByVal hwnd As Long, ByVal dwAttribute As Long, ByRef pvAttribute As Long, ByVal cbAttribute As Long) As Long
+Private Declare Function FindWindowA Lib "user32" (ByVal lpClassName As String, ByVal lpWindowName As String) As Long
+Private Declare Function GetWindowRect Lib "user32" (ByVal hwnd As Long, lpRect As RECT) As Long
+Private Declare Function SetWindowPos Lib "user32" (ByVal hwnd As Long, ByVal hWndInsertAfter As Long, ByVal x As Long, ByVal y As Long, ByVal cx As Long, ByVal cy As Long, ByVal wFlags As Long) As Long
+Private Declare Function MonitorFromWindow Lib "user32" (ByVal hwnd As Long, ByVal dwFlags As Long) As Long
+Private Declare Function IsIconic Lib "user32" (ByVal hwnd As Long) As Long
+Private Declare Function GetMonitorInfoA Lib "user32" (ByVal hMonitor As Long, ByRef lpmi As MONITORINFOEX_MR) As Long
+Private Declare Function CreateDCA Lib "gdi32" (ByVal lpszDriver As String, ByVal lpszDevice As String, ByVal lpszOutput As String, ByVal lpInitData As Long) As Long
+Private Declare Function GetDeviceCaps Lib "gdi32" (ByVal hdc As Long, ByVal nIndex As Long) As Long
+Private Declare Function DeleteDC Lib "gdi32" (ByVal hdc As Long) As Long
+Private Declare Function GetClientRect Lib "user32" (ByVal hwnd As Long, lpRect As RECT) As Long
+Private Declare Function ClientToScreen Lib "user32" (ByVal hwnd As Long, lpPoint As PT_BP) As Long
+Private Declare Function CreateRoundRectRgn Lib "gdi32" (ByVal x1 As Long, ByVal y1 As Long, ByVal x2 As Long, ByVal y2 As Long, ByVal w As Long, ByVal h As Long) As Long
+Private Declare Function GetWindowLongPtrA Lib "user32" Alias "GetWindowLongA" (ByVal hwnd As Long, ByVal nIndex As Long) As Long
+Private Declare Function SetWindowLongPtrA Lib "user32" Alias "SetWindowLongA" (ByVal hwnd As Long, ByVal nIndex As Long, ByVal dwNewLong As Long) As Long
+Private Declare Function SetWindowRgn Lib "user32" (ByVal hwnd As Long, ByVal hRgn As Long, ByVal bRedraw As Long) As Long
+Private Declare Function PostMessageA Lib "user32" (ByVal hwnd As Long, ByVal wMsg As Long, ByVal wParam As Long, ByVal lParam As Long) As Long
+Private Declare Function SendMessageA Lib "user32" (ByVal hwnd As Long, ByVal wMsg As Long, ByVal wParam As Long, ByVal lParam As Long) As Long
+Private Declare Function ReleaseCapture Lib "user32" () As Long
+Private Declare Function SetForegroundWindowJ Lib "user32" Alias "SetForegroundWindow" (ByVal hwnd As Long) As Long
+#End If
+' Tamanho de referencia das janelas: o de um portatil de 15" (mm fisicos por "pixel" logico do Windows). Se as janelas
+' parecerem grandes/pequenas nos monitores grandes, mude so este valor (menor = janelas mais pequenas).
+Private Const MM_POR_PX_REF As Double = 0.23
+' Em monitores grandes a janela nao passa desta fracao da altura do ecra (0.45 = menos de metade)
+Private Const MAX_ALTURA_ECRA As Double = 0.8
+
+' ---- Definições (em milímetros) -----------------------------------------
+Private Const SANGRIA_NORMAL As Double = 3     ' sangria normal (mm)
+Private Const SANGRIA_DOBRAR As Double = 25    ' dobrar para dentro (mm)
+Private Const MIRA_COMPRIMENTO As Double = 12  ' comprimento de cada traço
+Private Const MIRA_AFASTAMENTO As Double = 1   ' espaço entre a sangria e o início do traço
+Private Const MIRA_ESPESSURA As Double = 0.25  ' espessura do traço
+Private Const MIRA_PASSO As Double = 500       ' lados maiores que isto levam miras intermédias a cada MIRA_PASSO
+Private Const MIRA_INTERMEDIA_ESPESSURA As Double = 0.1 ' traço muito fino
+Private Const MIRA_INT_AFAST As Double = 1: Private Const MIRA_INT_METADE As Double = 8: Private Const LINHA_ATRAVES As Boolean = False ' True = linha fina a atravessar a peça toda nesse ponto
+
+Private Const ROLO_1 As Double = 1000          ' larguras dos rolos, do mais
+Private Const ROLO_2 As Double = 1370          ' estreito para o mais largo
+Private Const ROLO_3 As Double = 1580
+Private Const MARGEM_ROLO As Double = 10       ' margem em cada lado do rolo e no início/fim
+Private Const ESPACO_PECAS As Double = 5       ' espaço entre peças
+Private Const PERMITIR_RODAR As Boolean = True ' rodar 90 graus para poupar material
+' --------------------------------------------------------------------------
+
+Private Const MODO_ESTICAR As Long = 1
+Private Const MODO_PROPORCIONAL As Long = 2
+Private Const MODO_SO_MIRAS As Long = 3
+
+Private Const TITULO As String = "Easy Print"
+Private Const PDF_LONGO_ESCALA As Boolean = True  ' True = acima de 5 m faz 1 só PDF à escala 1:N; False = parte em vários PDFs a 1:1
+
+Private mSangria As Double      ' sangria do objeto que está a ser tratado
+' Posicao horizontal do menu: centro da janela, em % da largura do Corel. 67 = ~150 px antes do painel Objetos (maior = mais a direita)
+Private Const POS_MENU_PCT As Long = 67
+Private Const LARG_CORTE As Double = 0.01   ' espessura da linha de corte (mm). O corte segue o centro da linha; as contas usam sempre a geometria (sem espessura)
+Private mPrevCutKey As String, mPrevCutCrv As Curve     ' linha de corte do preview ja calculada (objeto|indice|distancia)
+' True: cada objeto tem o seu plano numa pagina propria e o seu PDF (com as suas repeticoes no RIP). False: comportamento antigo (planos empilhados numa so pagina / um so PDF)
+Private Const PLANOS_SEPARADOS As Boolean = True
+Private mFcThumb() As String, mFcDim() As String, mFcMat As String, mFcN As Long   ' imagens/medidas das pecas da ficha (todas)
+Private mPrevPag() As String, mPrevPagN As Long      ' preview de CADA plano (a ficha mostra todos)
+Private mPcShp As Collection, mHdBar As Shape          ' pecas desenhadas na ficha e barra do cabecalho (a ficha CNC LASER muda-os)
+' Resolucao (pixeis do lado maior) das imagens da ficha final: mais baixo = ficha mais rapida (a ficha mostra o rolo a ~180 mm e cada peca a ~60 mm)
+Private Const PX_PREV_ROLO As Long = 800
+Private Const PX_THUMB_FICHA As Long = 300
+Private mJanCentradas As String   ' janelas (hwnd) que ja foram centradas: so se centra a primeira vez, depois o utilizador pode mover
+Private mQtd() As Long          ' quantidade de cada objeto
+Private mRepetO() As Long   ' repeticoes (planos a imprimir) de CADA objeto: cada objeto tem o seu plano e o seu PDF
+Private mQPl() As Long, mRepet As Long   ' copias de cada objeto no plano unico e quantas vezes o RIP repete esse plano
+Private mSemM() As Boolean       ' True = esta peca nao leva miras
+Private mAfX As Double, mAfY As Double, mAfSet As Boolean   ' afastamento entre pecas na planificacao (mm)
+Private mLista() As Double      ' sangria escolhida para cada objeto (mesma ordem de alvos)
+Private mBlAp() As Double       ' bleed JA aplicado de verdade ao desenho (ao editar no Corel)
+Private mFsx() As Double, mFsy() As Double   ' fator com que a imagem (so imagem) cresce com o bleed: o contorno tem de crescer igual
+Private mOrig As Collection
+Private mCortes() As String, mLeads() As Double, mDests() As String, mCores() As String
+Private mManterSang As Boolean   ' True = voltou ao menu OBRA: ao regressar mantem o que ja estava escrito
+Private mTemCache As Boolean, mcMat As String, mcCli As String, mcDesc As String, mcEnt As String, mcResp As String, mcObs As String   ' painel final: o que estava escrito ao carregar Anterior
+Private mSpecPdf As String      ' campos do PDF preenchivel da folha de obra (ver MutohPdfForm.ps1)
+Private mAlvosAnt As Collection       ' objetos da 1.a passagem (no Anterior nao se le a selecao do Corel)
+Private mEditar As Boolean, mEditNum As String, mPinEP As String   ' modo "Editar ficha antiga": ficha em edicao e PIN do servidor (2.a linha de easyprint.txt)
+Private mUrlEP As String   ' endereco do servidor EasyPrint ja encontrado
+Private mPendD As Object, mPendNum As String, mPendPdf As String, mPendDoc As String   ' editar em 2 passos: ficha trazida para o desenho, a espera das alteracoes
+Private mEditOk As Boolean, mPdfAnt As String   ' editar: finalizou com sucesso / caminho do PDF de servico antigo (para limpar os antigos)
+Private mMsgImp As String
+Private mImprimir As Boolean   ' carregou em Print na folha final: imprimir a folha de obra
+Private mVoltarFolha As Boolean, mRetomar As Boolean   ' Anterior na janela SERVICOS: refaz a partir do ultimo objeto
+Private mLogoDir As Double      ' fim (mm, a direita) da ultima imagem posta com Colocar
+Private mConcluiu As Boolean   ' o servico acabou (janela verde): nunca reabre o menu das areas
+Private mUltimoFim As Double   ' hora (Timer) a que o ultimo servico acabou: ignora um segundo arranque logo a seguir (tecla/clique que "vaza" para o botao)
+Private mVoltarMenu As Boolean   ' True = o utilizador carregou em Voltar no primeiro objeto: reabre o menu OBRA
+Private mPlacas() As String, mDescs() As String, mNumero As String, mPrev As String, mPecasTxt As String: Private mDuplicados As Boolean  ' True = trabalha em cópias e deixa os originais na página
+Private mEscala As Long, mInfoImp As String, mApr As Double
+Private mResRolo As Double, mResLg As Double, mResTot As Double, mResAreaP As Double
+' dados da janela dos materiais (pedidos antes de gravar os PDFs)
+Private mFolhaOk As Boolean, mCli As String, mDescT As String, mDFicha As Date, mDEntrega As String
+Private Const PASTA_AREA As String = "MUTOH"      ' area desta ficha: PRODUCAO\MUTOH\CLIENTE
+Private Const SERVIDOR_EP As String = "http://192.168.1.8:3000"   ' servidor EasyPrint (fichas e contador) no PC PRODUCAO
+Private Const PASTA_REDE As String = "\\192.168.1.8\PRODUCAO"      ' pasta partilhada dos trabalhos no PC PRODUCAO
+Private Const SERVIDOR_TS As String = "http://100.69.173.78:3000"   ' o mesmo servidor pelo Tailscale (PCs de casa)
+Private Const PASTA_TS As String = "\\100.69.173.78\PRODUCAO"      ' a mesma pasta pelo Tailscale (PCs de casa)
+Private mCncLaserCli As String
+Private mCorelNovo As String   ' caminho do desenho .cdr guardado em PRODUCAO\CLIENTES\letra (vai na ficha para a edicao o encontrar)
+Private mMatSel As String, mObsSel As String, mResp As String
+Private mTraceT() As Double   ' tolerancia do Trace (mm) por objeto; 0 = padrao
+Private mManShp() As Shape, mManDx() As Double, mManDy() As Double   ' contorno editado a mao (Trace) por objeto, guardado numa camada escondida
+Private mContP() As Boolean, mContD() As Double   ' contorno do PRINT por objeto: ligado e distancia (mm)
+Private mPrevObj() As String    ' caminho da miniatura de cada objeto (para a janela verde de rever)
+Private mVin() As String, mLam() As String   ' impressao de cada objeto (janela Objeto): vinil e laminacao
+' Materiais DIFERENTES do trabalho (vinil + laminacao): cada material tem os seus planos e o seu PDF
+Private mMatN As Long, mMatK() As String, mMatNm() As String
+Private mMatPl() As Long, mMatComp() As Double, mMatLarg() As Double, mMatPrev() As String
+Private mRots() As Boolean      ' True = objeto de rotulos: folha so dele, plano curto (50 cm, cresce ate 90) e repeticoes
+Private mCapO() As Double       ' comprimento maximo do plano de cada objeto (mm); 0 = o normal
+Private mPecaObj() As Long, mContAtivo As Boolean   ' objeto de cada peca planificada; True so ao planificar com bleed
+' Posicao de cada peca no PRINT (para o ficheiro de corte ficar com a mesma planificacao)
+Private mPlOk As Boolean, mPlN As Long, mPlPg() As Long, mPlObj() As Long, mPlCx() As Double, mPlCy() As Double, mPlRot() As Boolean
+Private mPlPgW() As Double, mPlPgH() As Double, mPlPagina() As Page, mPlNPag As Long
+Private mPlShp() As Shape
+Private mPrevAlvos As Collection, mPrevIdx As Long, mPrevModo As Long, mPrevN As Long
+Private Const PX_PREV_JANELA As Long = 420   ' preview da janela do bleed: menos pixeis = clicar nas setas responde mais depressa
+Private Const PALETA_CUT As String = "MUTOH CutContour"   ' nome da paleta com a cor direta CutContour
+Private Const GUID_CUT As String = "{9d4c2b7e-1a3f-4c6d-8e2b-5f7a9c1d3e5b}"
+Private Const MAX_PLANO As Double = 600         ' rotulos: comprimento maximo do plano (mm); vao sempre no rolo de 1,00 m
+Private Const MAX_PLANO_LONGO As Double = 100000 ' tudo o resto: um so plano, tao comprido quanto preciso (acima de 5 m entra o fator de escala)
+Private mBlkTop() As Double, mBlkBot() As Double, mBlkN As Long   ' limites de cada plano na pagina do rolo (mm, a contar do topo da pagina)
+Public ConfirmarModo As Boolean   ' True: a janela verde serve para rever no Corel antes de criar os ficheiros
+Public ConfirmarTexto As String
+Public ConcluidoModo As Boolean   ' True: o frmObra mostra a janela verde "Concluido" em vez do menu inicial
+Public EditarModo As Boolean      ' True: o frmObra mostra o quadrado pequeno preto/amarelo de editar no Corel (OK / Cancelar)
+Public FichasModo As Boolean      ' True: o frmObra mostra a tabela para escolher a ficha a editar (botao EDITAR)
+Public FichasTxt As String        ' lista de fichas (texto de /api/fichas.txt) para essa tabela
+Private mManterPrev As Boolean, mPrevSr As ShapeRange
+Private mArredondar As Boolean   ' True so enquanto se desenha a folha de obra (nunca no PDF da CNC)
+
+'---------------------------------------------------------------- Macros ---
+' Instalacoes antigas nao importam sozinhas o editor de janelas (EditorLayout + CEdit): faz-se aqui, uma so vez
+Private Sub GarantirLancador()
+    Dim proj As Object, p As Object, c As Object, tem As Boolean, u As String, achou As String, cand As Variant
+    Dim f As Integer, ln As String, lista As New Collection, cb As Object, ctl As Object
+    On Error Resume Next
+    For Each p In Application.VBE.VBProjects
+        If StrComp(p.Name, "GlobalMacros", vbTextCompare) = 0 Then Set proj = p
+    Next
+    If proj Is Nothing Then Exit Sub
+    For Each c In proj.VBComponents
+        If StrComp(c.Name, "Lancador", vbTextCompare) = 0 Then tem = True
+    Next
+    If tem Then Exit Sub
+    u = PB() & "\"
+    f = FreeFile
+    Open u & "origem.txt" For Input As #f
+    Line Input #f, ln
+    Close #f
+    ln = Trim$(ln)
+    If Len(ln) > 0 Then
+        If Right$(ln, 1) <> "\" Then ln = ln & "\"
+        lista.Add ln
+    End If
+    lista.Add u & "Instalador Servi" & ChrW(231) & "os\"
+    lista.Add u
+    For Each cand In lista
+        If achou = "" Then
+            If Len(Dir(cand & "Lancador.bas")) > 0 And Len(Dir(cand & "InstaladorMUTOH.bas")) > 0 Then achou = CStr(cand)
+        End If
+    Next
+    If achou = "" Then Exit Sub
+    ImportarCod proj, achou & "Lancador.bas", "Lancador", 1
+    For Each c In proj.VBComponents
+        If StrComp(c.Name, "InstaladorMUTOH", vbTextCompare) = 0 Then
+            If InStr(1, c.CodeModule.Lines(1, c.CodeModule.CountOfLines), "Lancador", vbTextCompare) = 0 Then
+                ImportarCod proj, achou & "InstaladorMUTOH.bas", "InstaladorMUTOH", 1
+            End If
+        End If
+    Next
+    Set cb = Application.CommandBars("MUTOH")
+    For Each ctl In cb.Controls
+        If LCase$(ctl.Caption) = "servi" & ChrW(231) & "o" Or LCase$(ctl.Caption) = "easy" Then ctl.OnAction = "GlobalMacros.Lancador.Abrir"
+    Next
+End Sub
+
+Private Sub GarantirEditor()
+    Dim proj As Object, p As Object, c As Object, tem As Boolean, pasta As String, cand As Variant, f As Integer, ln As String
+    Dim u As String, achou As String, lista As New Collection
+    On Error Resume Next
+    For Each p In Application.VBE.VBProjects
+        If StrComp(p.Name, "GlobalMacros", vbTextCompare) = 0 Then Set proj = p
+    Next
+    If proj Is Nothing Then Exit Sub
+    For Each c In proj.VBComponents
+        If StrComp(c.Name, "CEdit", vbTextCompare) = 0 Then tem = True
+    Next
+    If tem Then Exit Sub
+    u = PB() & "\"
+    f = FreeFile
+    Open u & "origem.txt" For Input As #f
+    Line Input #f, ln
+    Close #f
+    ln = Trim$(ln)
+    If Len(ln) > 0 Then
+        If Right$(ln, 1) <> "\" Then ln = ln & "\"
+        lista.Add ln
+    End If
+    lista.Add u & "Instalador Servi" & ChrW(231) & "os\"
+    lista.Add u
+    For Each cand In lista
+        If achou = "" Then
+            If Len(Dir(cand & "CEdit.cls")) > 0 And Len(Dir(cand & "EditorLayout.bas")) > 0 Then achou = CStr(cand)
+        End If
+    Next
+    If achou = "" Then Exit Sub
+    ImportarCod proj, achou & "CEdit.cls", "CEdit", 2
+    ImportarCod proj, achou & "EditorLayout.bas", "EditorLayout", 1
+    ' o instalador antigo tambem e atualizado, para as proximas atualizacoes ja trazerem o editor
+    If Len(Dir(achou & "InstaladorMUTOH.bas")) > 0 Then
+        For Each c In proj.VBComponents
+            If StrComp(c.Name, "InstaladorMUTOH", vbTextCompare) = 0 Then
+                If InStr(1, c.CodeModule.Lines(1, c.CodeModule.CountOfLines), "EditorLayout", vbTextCompare) = 0 Then
+                    ImportarCod proj, achou & "InstaladorMUTOH.bas", "InstaladorMUTOH", 1
+                End If
+            End If
+        Next
+    End If
+End Sub
+
+Private Sub ImportarCod(ByVal proj As Object, ByVal ficheiro As String, ByVal nome As String, ByVal tipo As Long)
+    Dim comp As Object, f As Integer, ln As String, txt As String, c As Object
+    On Error GoTo Fim
+    f = FreeFile
+    Open ficheiro For Input As #f
+    Do While Not EOF(f)
+        Line Input #f, ln
+        If Left$(ln, 10) <> "Attribute " Then txt = txt & ln & vbCrLf
+    Loop
+    Close #f
+    For Each c In proj.VBComponents
+        If StrComp(c.Name, nome, vbTextCompare) = 0 Then Set comp = c
+    Next
+    If comp Is Nothing Then
+        Set comp = proj.VBComponents.Add(tipo)
+        comp.Name = nome
+    End If
+    If comp.CodeModule.CountOfLines > 0 Then comp.CodeModule.DeleteLines 1, comp.CodeModule.CountOfLines
+    comp.CodeModule.AddFromString txt
+Fim:
+End Sub
+
+' O Corel mostra o botao da Roland com o nome da macro ("Miras Roland") ate se forcar o redesenho:
+' poe o texto ROLAND e esconde/mostra o botao.
+Private Sub NomeBotaoRoland()
+    Dim c As Object
+    On Error Resume Next
+    For Each c In Application.CommandBars("MUTOH").Controls
+        If InStr(1, c.Caption, "roland", vbTextCompare) > 0 Then
+            c.Caption = "ROLAND": c.ToolTipText = "ROLAND"
+            c.Visible = False: c.Visible = True
+        End If
+    Next c
+End Sub
+
+' Botão "MUTOH" na barra do Corel: faz tudo (sangria + miras + planificação)
+Public Sub MUTOH()
+    Dim f As frmObra, esc As String
+    If mUltimoFim > 0 Then
+        If Abs(Timer - mUltimoFim) < 4 Then LogServico "menu ignorado (arranque repetido logo apos o fim)": Exit Sub
+    End If
+    NomeBotaoRoland
+    GarantirEditor
+    GarantirLancador
+    On Error Resume Next
+    Set f = New frmObra
+    If Err.Number <> 0 Then Err.Clear: SangriaMirasEPlanificar: Exit Sub
+    On Error GoTo 0
+    mManterSang = False
+    Do
+        mVoltarMenu = False: mConcluiu = False
+        LogServico "menu das areas aberto"
+        f.Show
+        esc = f.Escolha
+        Unload f
+        If esc = "EDITAR" Then EditarFichaAntiga: Exit Do
+        If esc <> "MUTOH" Then mManterSang = False
+        If esc <> "MUTOH" Then Exit Do
+        SangriaMirasEPlanificar
+        LogServico "servico terminou: voltarMenu=" & mVoltarMenu & " concluiu=" & mConcluiu
+        If Not mVoltarMenu Or mConcluiu Then Exit Do
+        Set f = New frmObra
+    Loop
+    mUltimoFim = Timer
+    GarantirInstalador
+End Sub
+
+' O InstaladorMUTOH nunca e trocado pela atualizacao automatica (esta a correr nessa altura), por isso o Corel
+' ficava com a versao antiga (sem o botao EASY no arranque e sem o aviso "Atualizado"). Aqui, ja fora dele e no fim
+' do servico, troca-o quando o ficheiro mudou.
+Private Sub GarantirInstalador()
+    Dim proj As Object, p As Object, fic As String, ver As String
+    On Error GoTo Fim
+    fic = PB() & "\InstaladorMUTOH.bas"
+    If Len(Dir(fic)) = 0 Then Exit Sub
+    ver = CStr(FileLen(fic)) & "|" & Format(FileDateTime(fic), "yyyymmddhhnnss")
+    If GetSetting("MUTOH", "Atualizar", "Instalador", "") = ver Then Exit Sub
+    ' nao trocar logo a seguir ao arranque ou a uma atualizacao: o modulo ainda pode ter temporizadores a correr
+    If SegundosDesde(PB() & "\verificacao.log") < 90 Then Exit Sub
+    If SegundosDesde(PB() & "\arranque.log") < 90 Then Exit Sub
+    For Each p In Application.VBE.VBProjects
+        If StrComp(p.Name, "GlobalMacros", vbTextCompare) = 0 Then Set proj = p
+    Next
+    If proj Is Nothing Then Exit Sub
+    ImportarCod proj, fic, "InstaladorMUTOH", 1
+    SaveSetting "MUTOH", "Atualizar", "Instalador", ver
+    LogServico "InstaladorMUTOH atualizado (" & ver & ")"
+    On Error Resume Next
+    Set Application.VBE.ActiveVBProject = proj
+    Application.VBE.CommandBars.FindControl(ID:=3).Execute
+Fim:
+End Sub
+
+Private Function SegundosDesde(ByVal fic As String) As Double
+    On Error GoTo Fim
+    SegundosDesde = 99999
+    If Len(Dir(fic)) = 0 Then Exit Function
+    SegundosDesde = DateDiff("s", FileDateTime(fic), Now)
+Fim:
+End Function
+
+Public Sub SangriaMirasEPlanificar()
+    Executar MODO_ESTICAR, True
+End Sub
+
+Public Sub SangriaEMiras()
+    Executar MODO_ESTICAR, False
+End Sub
+
+Public Sub SangriaEMirasProporcional()
+    Executar MODO_PROPORCIONAL, False
+End Sub
+
+Public Sub SoMiras()
+    Executar MODO_SO_MIRAS, False
+End Sub
+
+Public Sub Planificar()
+    Executar 0, True
+End Sub
+
+'------------------------------------------------------------- Principal ---
+' Grava o PDF primeiro numa pasta local e depois copia (o Corel nao grava PDF direto em pasta de rede)
+Public Sub PubPDF(ByVal d As Document, ByVal destino As String)
+    Dim tmp As String
+    tmp = Environ$("TEMP") & "\ep_" & Format(Now, "hhnnss") & ".pdf"
+    On Error Resume Next
+    If Len(Dir(tmp)) > 0 Then Kill tmp
+    Err.Clear
+    On Error GoTo 0
+    d.PublishToPDF tmp
+    On Error Resume Next
+    If Len(Dir(destino)) > 0 Then Kill destino
+    Err.Clear
+    FileCopy tmp, destino
+    If Err.Number <> 0 Then
+        LogServico "PDF nao copiado para " & destino & ": " & Err.Description
+        Err.Clear
+        FileCopy tmp, Environ$("USERPROFILE") & "\Desktop\" & Mid$(destino, InStrRev(destino, "\") + 1)
+    Else
+        LogServico "PDF gravado: " & destino
+    End If
+    Kill tmp
+End Sub
+
+' Apaga as paginas Rolo/Corte de planos anteriores no mesmo ficheiro
+Private Sub LimparPlanosAntigos()
+    Dim i As Long, nm As String
+    On Error Resume Next
+    For i = ActiveDocument.Pages.Count To 2 Step -1
+        nm = ActiveDocument.Pages(i).Name
+        ' as paginas dos planos chamam-se "<material> - 1,00 m" (ou "... - plano 2"); antes so se apagavam as "Rolo"/"Corte",
+        ' por isso cada servico no mesmo ficheiro acrescentava mais paginas "VINIL POLIMERICO - 1,00 m"
+        If Left$(nm, 5) = "Rolo " Or Left$(nm, 5) = "Corte" Or nm Like "* - #*[.,]## m" Or nm Like "* - #*[.,]## m - plano *" Then
+            ActiveDocument.Pages(i).Delete
+        End If
+    Next i
+    ActiveDocument.Pages(1).Activate
+End Sub
+
+Private Sub Executar(ByVal modo As Long, ByVal planif As Boolean)
+    If Not mRetomar And Not mEditar Then mTemCache = False
+    If ActiveDocument Is Nothing Then
+        MsgBox "Abra um documento primeiro.", vbExclamation, TITULO
+        Exit Sub
+    End If
+
+    If Not mEditar Then LimparPlanosAntigos      ' tambem no Anterior: senao o plano anterior ficava na pagina e saiam dois PDFs
+    Dim alvos As Collection
+    If (mRetomar Or mEditar) And Not mAlvosAnt Is Nothing Then
+        Set alvos = mAlvosAnt
+    Else
+        Set alvos = ObterAlvos()
+        Set mAlvosAnt = alvos
+    End If
+    If alvos.Count = 0 Then
+        MsgBox "Não encontrei grupos. Selecione os objetos ou agrupe-os (Ctrl+G).", _
+               vbExclamation, TITULO
+        Exit Sub
+    End If
+
+    If modo <> 0 Then
+        mPrevModo = modo
+        If Not PerguntarSangrias(alvos) Then Exit Sub
+    End If
+
+    Dim unidadeAntiga As cdrUnit
+    unidadeAntiga = ActiveDocument.Unit
+    Dim resumo As String
+
+    ActiveDocument.BeginCommandGroup TITULO
+    On Error GoTo Falhou
+    ActiveDocument.Unit = cdrMillimeter
+    Optimization = True
+
+    ' Ao planificar, trabalha em cópias: os grupos originais ficam na página 1
+    mDuplicados = planif
+    mContAtivo = False
+    mRepet = 0: mMatN = 0      ' lista de materiais do trabalho feita de novo
+    If planif Then
+        Dim copias As New Collection, orig As Shape
+        Set mOrig = alvos
+        For Each orig In alvos
+            copias.Add orig.Duplicate(0, 0)
+        Next orig
+        Set alvos = copias
+    End If
+
+    Dim pecas As Collection, k As Long
+    If modo = 0 Then
+        Set pecas = alvos
+    Else
+        Set pecas = AplicarSangriaEMiras(alvos, modo)
+    End If
+
+    ' Quantidade: faz as copias de cada peca (com bleed e miras) antes de planificar
+    If planif And modo <> 0 Then
+        Dim comQtd As New Collection, ip As Long, q As Long, nn As Long, totPl As Long
+        mContAtivo = True
+        CalcularRepeticoes pecas
+        'o plano pode levar MAIS copias do que a quantidade pedida (PreencherFalhas enche os espacos vazios):
+        'a tabela das pecas tem de ser dimensionada DEPOIS de calcular as copias de cada objeto
+        For ip = 1 To pecas.Count
+            totPl = totPl + QPlano(ip)
+        Next ip
+        ReDim mPecaObj(1 To totPl + pecas.Count + 1)
+        For ip = 1 To pecas.Count
+            comQtd.Add pecas(ip)
+            nn = nn + 1: mPecaObj(nn) = ip
+            q = QPlano(ip)      ' so um plano (uma folha): as copias que cabem; o RIP repete-o mRepet vezes
+            For k = 2 To q
+                comQtd.Add pecas(ip).Duplicate(0, 0)
+                nn = nn + 1: mPecaObj(nn) = ip
+            Next k
+        Next ip
+        Set pecas = comQtd
+    End If
+
+    If planif Then resumo = PlanificarPecas(pecas)
+
+    Optimization = False
+    ActiveDocument.Unit = unidadeAntiga
+    ActiveDocument.EndCommandGroup
+    ActiveWindow.Refresh
+    Application.Refresh
+    If planif Then
+        Dim base As String: base = resumo
+        Dim cortesFeitos As Boolean: cortesFeitos = mPlOk And Not (mOrig Is Nothing)
+        CortesNoRolo      ' cortes e miras Roland ja no rolo, para aparecerem no preview
+        mNumero = ProximoNumero(False): mPrev = GerarPreviewConteudo()
+        GerarPreviewsPlanos
+        CalcularMateriais      ' planos, comprimento, largura e preview de cada material
+        If cortesFeitos Then ActiveDocument.Undo      ' so serviu para o preview; refaz-se depois de confirmar
+        mEscala = CalcEscala()
+        InfoImpressao
+        PerguntarFolha
+        If Not mFolhaOk Then
+            ' cancelado: nenhum PDF, nao gasta numero e desfaz o que a macro fez no documento
+            mPecasTxt = ""
+            On Error Resume Next
+            ActiveDocument.Undo
+            ActiveWindow.Refresh
+            If mVoltarFolha Then mVoltarFolha = False: mRetomar = True: Executar modo, planif Else ApagarManuais
+            Exit Sub
+        End If
+        CortesNoRolo
+        If Not Rever Then
+            ' nao aprovado: nenhum ficheiro final, nao gasta numero; desfaz o que a macro fez no documento e volta a janela do servico
+            mPecasTxt = ""
+            mcMat = mMatSel: mcCli = mCli: mcDesc = mDescT: mcEnt = mDEntrega: mcResp = mResp: mcObs = mObsSel: mTemCache = True
+            On Error Resume Next
+            ActiveDocument.Undo
+            ActiveWindow.Refresh
+            mRetomar = True
+            Executar modo, planif
+            Exit Sub
+        End If
+        mNumero = ProximoNumero(True)
+        If Len(mNumero) = 0 Then
+            ApagarManuais
+            ' sem numero do servidor: nao cria a ficha e desfaz o que a macro fez no documento
+            mPecasTxt = ""
+            On Error Resume Next
+            ActiveDocument.Undo
+            ActiveWindow.Refresh
+            Exit Sub
+        End If
+        ApagarManuais                             ' o contorno editado a mao ja esta nos cortes: tira a camada escondida antes de gravar o .cdr
+        GuardarCorelCliente ActiveDocument      ' desenho .cdr -> PRODUCAO\CLIENTES\letra (antes de a ficha seguir para o servidor)
+        resumo = resumo & ExportarPDFPartes()
+        InfoImpressao
+        resumo = resumo & FolhaDeObra(base)
+        resumo = resumo & ExportarPDFPlacas()
+        resumo = resumo & ExportarPDFPlacas("PLOT")
+        resumo = resumo & ExportarPDFPlacas("LASER")
+        If Len(mInfoImp) > 0 Then resumo = resumo & vbCrLf & vbCrLf & Replace(mInfoImp, vbCr, vbCrLf)
+    End If
+    mConcluiu = True: mVoltarMenu = False
+    If Len(resumo) > 0 Then MostrarConcluido resumo
+    Exit Sub
+
+Falhou:
+    ApagarManuais
+    Optimization = False
+    ActiveDocument.Unit = unidadeAntiga
+    ActiveDocument.EndCommandGroup
+    Application.Refresh
+    MsgBox "Erro: " & Err.Description, vbCritical, TITULO
+End Sub
+
+' REVISAO antes de criar os ficheiros finais, dentro do proprio Corel: a janela verde fica aberta (sem bloquear o Corel) com
+' o numero de planos e o que cada um leva; o utilizador ve os planos no Corel e carrega OK (cria ficheiros e ficha) ou
+' Cancelar (nao cria nada, nao gasta numero e o documento volta ao que estava).
+Private Function Rever() As Boolean
+    Dim f As frmObra, i As Long, n As Long, t As String, tm As Single, o As Long
+    On Error GoTo Plano_B
+    Rever = True
+    n = ActiveDocument.Pages.Count
+    If n < 2 Then Exit Function
+    For o = 1 To NObjetos()
+        t = t & LinhaObjeto(o) & vbLf
+    Next o
+    If Len(t) > 0 Then t = Left$(t, Len(t) - 1)
+    ConfirmarTexto = t
+    ConfirmarModo = True: ConcluidoModo = True
+    Set f = New frmObra
+    f.Show vbModeless
+    Do While f.Visible
+        tm = Timer
+        Do While Timer - tm < 0.05
+            DoEvents
+        Loop
+    Loop
+    Rever = f.Confirmou
+    Unload f
+    ConfirmarModo = False: ConcluidoModo = False
+    Exit Function
+Plano_B:
+    ConfirmarModo = False: ConcluidoModo = False
+    On Error Resume Next
+    Unload f
+    Rever = (MsgBox("Os planos est" & ChrW(227) & "o prontos no Corel. Est" & ChrW(225) & " tudo bem?" & vbCrLf & "Sim = criar os ficheiros e a ficha   N" & ChrW(227) & "o = cancelar", vbYesNo + vbQuestion, TITULO) = vbYes)
+End Function
+
+
+' Fim do trabalho: janela verde "Concluido" com OK. Se houve avisos (peca que nao coube, PDF que falhou) mostra-os como antes.
+Private Sub LogServico(ByVal t As String)
+    Dim n As Integer
+    On Error Resume Next
+    n = FreeFile
+    Open PB() & "\servico.log" For Append As #n
+    Print #n, Format(Now, "hh:nn:ss") & "  " & t
+    Close #n
+End Sub
+
+Private Sub MostrarConcluido(ByVal resumo As String)
+    Dim f As frmObra
+    LogServico "janela verde"
+
+    If InStr(1, resumo, "consegui gravar", vbTextCompare) > 0 Then LogServico "PDF falhou (janela verde mostrada na mesma)"
+    If InStr(1, resumo, "cabem", vbTextCompare) > 0 Then
+        MsgBox resumo, vbExclamation, TITULO
+        Exit Sub
+    End If
+    On Error GoTo Plano_B
+    ConcluidoModo = True
+    Set f = New frmObra
+    f.Show
+    Unload f
+    ConcluidoModo = False
+    Exit Sub
+Plano_B:
+    ConcluidoModo = False
+    MsgBox "Conclu" & ChrW(237) & "do.", vbInformation, TITULO
+End Sub
+
+' Pergunta a sangria de CADA objeto, um a um (cada janela mostra a imagem desse objeto).
+' A caixa "usar nos restantes" permite aplicar a mesma sangria aos que faltam.
+Private Function PerguntarSangrias(ByRef alvos As Collection) As Boolean
+    Dim f As frmSangria
+    Dim caminho As String, info As String
+    Dim x As Double, y As Double, w As Double, h As Double
+    Dim sr As ShapeRange
+    Dim i As Long, n As Long
+    Dim fixarBleed As Boolean, fixarPlaca As Boolean, fixarQtd As Boolean, ultima As Double
+    Dim unidadeAntiga As cdrUnit
+
+Reiniciar:
+    n = alvos.Count
+    Dim inicio As Long, nAnt As Long
+    inicio = 1
+    fixarBleed = False: fixarPlaca = False: fixarQtd = False: ultima = 0
+    If mEditar Then mEditar = False: mManterSang = True    ' editar ficha antiga: abre no 1.o objeto com os valores carregados
+    If mRetomar Then
+        mRetomar = False
+        On Error Resume Next
+        nAnt = 0: nAnt = UBound(mLista)
+        On Error GoTo 0
+        If nAnt = n Then inicio = n: mManterSang = True    ' volta ao ultimo objeto com as escolhas guardadas
+    End If
+    If inicio = 1 Then
+        nAnt = 0
+        On Error Resume Next
+        nAnt = UBound(mLista)
+        On Error GoTo 0
+        If Not (mManterSang And nAnt = n) Then
+            ReDim mLista(1 To n): ReDim mPlacas(1 To n): ReDim mDescs(1 To n): ReDim mQtd(1 To n): ReDim mCortes(1 To n): ReDim mLeads(1 To n): ReDim mDests(1 To n): ReDim mCores(1 To n): ReDim mSemM(1 To n): ReDim mContP(1 To n): ReDim mContD(1 To n): ReDim mTraceT(1 To n): ReDim mManShp(1 To n): ReDim mManDx(1 To n): ReDim mManDy(1 To n): ReDim mRots(1 To n): ReDim mCapO(1 To n): ReDim mPrevObj(1 To n): ReDim mVin(1 To n): ReDim mLam(1 To n): ReDim mBlAp(1 To n)
+        End If
+    End If
+    mManterSang = False
+    If Not mAfSet Then mAfX = ESPACO_PECAS: mAfY = ESPACO_PECAS: mAfSet = True
+    Dim ultSem As Boolean
+    Dim ultPlaca As String, ultDesc As String, ultQtd As Long, ultVin As String, ultLam As String
+    unidadeAntiga = ActiveDocument.Unit
+    ActiveDocument.Unit = cdrMillimeter
+
+    For i = inicio To n
+        On Error Resume Next
+        Set sr = New ShapeRange
+        sr.Add alvos(i)
+        sr.GetBoundingBox x, y, w, h, False
+        info = "Objeto " & i & " de " & n & vbCrLf & _
+               "Medida real: " & Format(w, "0") & " x " & Format(h, "0") & " mm"
+        caminho = GerarPreview(sr, w, h, i)
+        mPrevObj(i) = caminho
+        On Error GoTo 0
+
+        If fixarBleed And fixarPlaca And fixarQtd Then
+            ' as duas opcoes "usar nos restantes" ligadas: nao pergunta mais, passa ao final
+            mContP(i) = False: mContD(i) = 0: GuardarTrace i, 0: mSemM(i) = ultSem: mLista(i) = ultima: mPlacas(i) = "": mDescs(i) = "": mQtd(i) = IIf(fixarQtd, ultQtd, 1)
+            PorImp i, ultVin, ultLam
+        Else
+            Set f = New frmSangria
+            f.Preparar caminho, info, SANGRIA_NORMAL, SANGRIA_DOBRAR, n - i, _
+                       IIf(fixarBleed, IIf(ultima = 0, 0.000001, ultima), 0), fixarPlaca, "", ultQtd, "", fixarQtd
+            If i = 1 Then f.SemAnterior
+            If mLista(i) <> 0 Then
+                f.Restaurar mLista(i), mPlacas(i), mDescs(i), mQtd(i), mCortes(i), mLeads(i), mDests(i), mCores(i), mRots(i)
+                f.Extras mSemM(i), mAfX, mAfY
+                f.ExtrasContorno mContP(i), mContD(i): f.ExtrasTrace TraceTolDe(i)
+            Else
+                f.Extras ultSem, mAfX, mAfY
+            End If
+            If Len(VinDe(i)) > 0 Or Len(LamDe(i)) > 0 Then f.ExtrasImpressao VinDe(i), LamDe(i) Else f.ExtrasImpressao ultVin, ultLam
+            Set mPrevAlvos = alvos: mPrevIdx = i
+            Dim trT As Double, trL As Double
+            Do
+                f.PedirTrace = False: f.PedirVer = False
+                f.Show
+                PrevCorelApagar
+                If f.PedirVer Then
+                    Dim novos As Collection
+                    If EditarPreviewCorel(False, f.Sangria, f.Corte, f.Lead, (f.Corte = "C" Or Len(f.Destino) > 0 Or Len(f.placa) > 0)) Then
+                        ' agrupou / acrescentou / apagou objetos: refaz as perguntas SO com o que ficou selecionado no Corel
+                        Set novos = Nothing
+                        If ActiveSelectionRange.Count > 0 Then Set novos = ObterAlvos()
+                        If Not novos Is Nothing Then
+                            Unload f
+                            Set alvos = novos
+                            Set mAlvosAnt = alvos
+                            mManterSang = False
+                            LogServico "editar no Corel: " & alvos.Count & " objeto(s) selecionado(s), refaco as perguntas"
+                            GoTo Reiniciar
+                        End If
+                    End If
+                    On Error Resume Next
+                    Set sr = New ShapeRange              ' refaz a imagem do preview com o objeto como ficou
+                    sr.Add alvos(i)
+                    sr.GetBoundingBox x, y, w, h, False
+                    mPrevObj(i) = GerarPreview(sr, w, h, i)
+                    f.AtualizarPreview mPrevObj(i)
+                    On Error GoTo 0
+                End If
+                If f.PedirTrace Then
+                    trT = f.TraceTol: trL = f.TraceLead
+                    TraceContorno.PreviewBleedMm = f.Sangria
+                    If TraceAjustar(trT, trL) Then
+                        f.TraceTol = trT
+                        GuardarManualObj mPrevIdx
+                    End If
+                End If
+            Loop While f.PedirTrace Or f.PedirVer
+            If f.Voltar Then
+                PorImp i, f.Vinil, f.Laminacao
+                mRots(i) = f.Rotulos
+                mSemM(i) = f.SemMiras Or mRots(i): mAfX = f.AfastX: mAfY = f.AfastY   ' rotulos: plano sem miras
+                If f.Sangria <> 0 Then mLista(i) = f.Sangria: mPlacas(i) = f.placa: mDescs(i) = f.Descricao: mQtd(i) = f.Quantidade: mCortes(i) = f.Corte: mLeads(i) = f.Lead: mDests(i) = f.Destino: mCores(i) = f.Cor: mContP(i) = f.ContPrint: mContD(i) = f.ContDist: GuardarTrace i, f.TraceTol
+                Unload f
+                If i = 1 Then
+                    mManterSang = True
+                    mVoltarMenu = True
+                    ActiveDocument.Unit = unidadeAntiga
+                    Exit Function
+                End If
+                i = i - 2: fixarBleed = False: fixarPlaca = False: fixarQtd = False
+                GoTo Seguinte
+            End If
+            If f.Cancelado Then
+                Unload f
+                ApagarManuais
+                ActiveDocument.Unit = unidadeAntiga
+                Exit Function
+            End If
+            mRots(i) = f.Rotulos
+            PorImp i, f.Vinil, f.Laminacao: ultVin = f.Vinil: ultLam = f.Laminacao
+            mSemM(i) = f.SemMiras Or mRots(i): ultSem = f.SemMiras: mAfX = f.AfastX: mAfY = f.AfastY
+            mLista(i) = f.Sangria: mPlacas(i) = f.placa: mDescs(i) = f.Descricao: mQtd(i) = f.Quantidade: mCortes(i) = f.Corte: mLeads(i) = f.Lead: mDests(i) = f.Destino: mCores(i) = f.Cor: mContP(i) = f.ContPrint: mContD(i) = f.ContDist: GuardarTrace i, f.TraceTol
+            ultima = f.Sangria: ultPlaca = f.placa: ultDesc = f.Descricao: If Not fixarQtd Then ultQtd = f.Quantidade: If Not f.RestoQtd Then ultQtd = 1   ' ja fixa: mantem a quantidade (antes voltava a 1 no objeto seguinte)
+            If f.RestoBleed Then fixarBleed = True
+            If f.RestoPlaca Then fixarPlaca = True
+            If f.RestoQtd Then fixarQtd = True
+            Unload f
+        End If
+Seguinte:
+    Next i
+
+    ActiveDocument.Unit = unidadeAntiga
+    PerguntarSangrias = True
+End Function
+
+' Valor fixo do utilizador: C:\MUTOH\escala_janelas.txt com um numero (percentagem do tamanho original das janelas).
+' Se existir, e usado tal e qual (100 = tamanho original, 60 = 60 %) e a medicao automatica e ignorada. Devolve 0 se nao existir.
+Private Function AjusteJanelas() As Double
+    Dim f As Integer, ln As String, v As Double
+    AjusteJanelas = 0
+    On Error GoTo Fim
+    If Len(Dir(PB() & "\escala_janelas.txt")) = 0 Then Exit Function
+    f = FreeFile
+    Open PB() & "\escala_janelas.txt" For Input As #f
+    Line Input #f, ln
+    Close #f
+    v = Val(Replace(Trim$(ln), ",", "."))
+    If v >= 30 And v <= 150 Then AjusteJanelas = v / 100
+Fim:
+End Function
+
+' Guarda os valores medidos (ajuda a afinar a escala em cada monitor): C:\MUTOH\escala_log.txt
+Private Sub RegistarEscala(ByVal fisMm As Long, ByVal monW As Long, ByVal monH As Long, ByVal winW As Long, ByVal winH As Long, ByVal k As Double, ByVal modo As String)
+    Dim f As Integer
+    On Error Resume Next
+    f = FreeFile
+    Open PB() & "\escala_log.txt" For Output As #f
+    Print #f, Format(Now, "yyyy-mm-dd hh:nn:ss") & "  monitor " & fisMm & " mm fisicos, " & monW & "x" & monH & " px; janela " & winW & "x" & winH & " px; fator " & Format(k, "0.00") & " (" & modo & ")"
+    Close #f
+End Sub
+
+' Fator (<= 1) para encolher a janela "titulo" (largura larguraPt pontos) em monitores grandes.
+' 1) Se existir C:\MUTOH\escala_janelas.txt usa esse valor.
+' 2) Se o tamanho em mm do monitor for fiavel (GetDeviceCaps/EDID), iguala o tamanho FISICO ao de um portatil de 15".
+' 3) Se nao for fiavel (ex.: 309 mm num ecra de secretaria), usa so os pixels.
+' Em ecras com muitos pixels (altura >= 1000) ou monitores grandes, a janela nunca passa de MAX_ALTURA_ECRA da altura do ecra.
+Public Function FatorEcra(ByVal titulo As String, ByVal larguraPt As Double) As Double
+    Dim h As LongPtr, hm As LongPtr, rf As RECT, mi As MONITORINFOEX_MR, dc As LongPtr
+    Dim fisMm As Long, monW As Long, monH As Long, winW As Long, winH As Long
+    Dim medido As Double, alvo As Double, dev As String, cap As Double, k As Double, modo As String, ppi As Double
+    FatorEcra = 1
+    On Error GoTo Fim
+    h = FindWindowA(vbNullString, titulo)
+    If h = 0 Then Exit Function
+    GetWindowRect h, rf
+    hm = MonitorFromWindow(h, 2)            ' MONITOR_DEFAULTTONEAREST
+    mi.cbSize = Len(mi)
+    If GetMonitorInfoA(hm, mi) = 0 Then Exit Function
+    monW = mi.rcMonitor.Right - mi.rcMonitor.Left
+    monH = mi.rcMonitor.Bottom - mi.rcMonitor.Top
+    winW = rf.Right - rf.Left
+    winH = rf.Bottom - rf.Top
+    If monW < 600 Or monH < 400 Or winW < 100 Or winH < 100 Then Exit Function
+    dev = mi.szDevice
+    If InStr(dev, vbNullChar) > 0 Then dev = Left$(dev, InStr(dev, vbNullChar) - 1)
+    dc = CreateDCA("DISPLAY", dev, vbNullString, 0)
+    If dc <> 0 Then
+        fisMm = GetDeviceCaps(dc, 4)        ' HORZSIZE: largura fisica em mm (pode vir errada)
+        DeleteDC dc
+    End If
+
+    k = AjusteJanelas()
+    If k > 0 Then
+        modo = "valor fixo do ficheiro"
+    Else
+        modo = "pixels"
+        k = 1
+        ' tamanho fisico so se for fiavel (pixels logicos por polegada <= 140)
+        If fisMm >= 150 And fisMm <= 1500 Then
+            ppi = monW / (fisMm / 25.4)
+            If ppi <= 140 Then
+                modo = "mm do monitor"
+                medido = winW / monW * fisMm            ' largura fisica atual da janela (mm)
+                alvo = larguraPt * 4 / 3 * MM_POR_PX_REF
+                If medido > 0 Then k = alvo / medido
+                If fisMm > 450 Then k = k * 0.85          ' monitores grandes: mais pequenas (vistos de mais longe)
+            Else
+                fisMm = 0                                ' valor irreal: ignora
+            End If
+        Else
+            fisMm = 0
+        End If
+        ' ecras com muitos pixels (ex.: 1920x1080 a 100 %) ou monitores grandes: limite de altura
+        If monH >= 1000 Or fisMm > 450 Then
+            cap = MAX_ALTURA_ECRA * monH / winH
+            If cap < k Then k = cap
+        End If
+    End If
+    If k > 1 Then k = 1
+    If k < 0.4 Then k = 0.4
+    FatorEcra = k
+    RegistarEscala fisMm, monW, monH, winW, winH, k, modo
+Fim:
+End Function
+' Poe a janela (pelo titulo) no centro da janela do CorelDRAW (um pouco para a direita), sempre DENTRO de um monitor.
+' - So centra a 1.a vez de cada janela: depois o utilizador pode arrasta-la (para ver o desenho) e ela nao volta ao centro.
+' - Se o Corel estiver minimizado ou fora do ecra (coordenadas absurdas), centra no monitor onde o Corel esta.
+' - Nunca deixa a janela fora da area visivel do monitor.
+Public Sub CentrarJanela(ByVal titulo As String, Optional ByVal modo As Long = 0)
+    Dim h As LongPtr, hc As LongPtr, hm As LongPtr, rc As RECT, rf As RECT, mi As MONITORINFOEX_MR
+    Dim x As Long, y As Long, w As Long, ht As Long, jaFoi As Boolean, corelOk As Boolean, larg As Long
+    On Error Resume Next
+    h = FindWindowA(vbNullString, titulo)
+    If h = 0 Then Exit Sub
+    GetWindowRect h, rf
+    w = rf.Right - rf.Left: ht = rf.Bottom - rf.Top
+    jaFoi = (InStr(mJanCentradas, ";" & CStr(h) & ";") > 0)
+    hc = Application.AppWindow.Handle
+    If jaFoi Then
+        hm = MonitorFromWindow(h, 2)                 ' ja foi centrada: so garante que continua visivel
+    Else
+        If hc <> 0 Then
+            If IsIconic(hc) = 0 Then
+                GetWindowRect hc, rc
+                corelOk = ((rc.Right - rc.Left) > 300 And (rc.Bottom - rc.Top) > 200 And rc.Left > -10000 And rc.Top > -10000)
+            End If
+            hm = MonitorFromWindow(hc, 2)
+        Else
+            rc.Left = Application.AppWindow.Left: rc.Top = Application.AppWindow.Top
+            rc.Right = rc.Left + Application.AppWindow.Width: rc.Bottom = rc.Top + Application.AppWindow.Height
+            corelOk = ((rc.Right - rc.Left) > 300 And (rc.Bottom - rc.Top) > 200 And rc.Left > -10000 And rc.Top > -10000)
+            hm = MonitorFromWindow(h, 2)
+        End If
+    End If
+    mi.cbSize = Len(mi)
+    If GetMonitorInfoA(hm, mi) = 0 Then Exit Sub
+    If Not jaFoi Then
+        If Not corelOk Then rc = mi.rcWork            ' Corel minimizado/fora do ecra: centra no monitor (mesma posicao relativa)
+        If rc.Left < mi.rcWork.Left Then rc.Left = mi.rcWork.Left      ' Corel maior que o monitor: usa so a parte visivel
+        If rc.Top < mi.rcWork.Top Then rc.Top = mi.rcWork.Top
+        If rc.Right > mi.rcWork.Right Then rc.Right = mi.rcWork.Right
+        If rc.Bottom > mi.rcWork.Bottom Then rc.Bottom = mi.rcWork.Bottom
+        larg = rc.Right - rc.Left
+        x = rc.Left + (larg * POS_MENU_PCT) \ 100 - w \ 2                  ' centro da janela a POS_MENU_PCT % da largura do Corel (a direita da folha, ~150 px antes do painel Objetos)
+        y = rc.Top + ((rc.Bottom - rc.Top) - ht) \ 2
+        If modo = 1 Then x = rc.Left + larg \ 2 - w \ 2                                  ' mesmo ao centro do Corel
+        If modo = 2 Then x = rc.Right - (larg * 21) \ 100 - w - 6: y = rc.Top + ((rc.Bottom - rc.Top) * 18) \ 100   ' canto direito, antes do painel Objetos
+        If modo = 4 Then x = rc.Right - w - 18: y = rc.Bottom - ht - 18                              ' canto inferior direito do Corel (quadrado de editar)
+        If modo = 5 Then x = rc.Left + (larg * 74) \ 100 - w \ 2                                     ' menu das AREAS: mais encostado a direita (antes do painel Objetos)
+        mJanCentradas = mJanCentradas & ";" & CStr(h) & ";"
+        If Len(mJanCentradas) > 400 Then mJanCentradas = Right$(mJanCentradas, 200)
+    Else
+        x = rf.Left: y = rf.Top
+    End If
+    ' dentro da area visivel do monitor (a barra de titulo tem de ficar sempre acessivel)
+    If x + w > mi.rcWork.Right Then x = mi.rcWork.Right - w
+    If y + ht > mi.rcWork.Bottom Then y = mi.rcWork.Bottom - ht
+    If x < mi.rcWork.Left Then x = mi.rcWork.Left
+    If y < mi.rcWork.Top Then y = mi.rcWork.Top
+    If x <> rf.Left Or y <> rf.Top Then SetWindowPos h, 0, x, y, 0, 0, &H1 Or &H4 Or &H10   ' SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE
+End Sub
+
+Private Function QtdDe(ByVal i As Long) As Long
+    On Error Resume Next
+    QtdDe = mQtd(i)
+    If QtdDe < 1 Then QtdDe = 1
+End Function
+
+' Quantas vezes o RIP repete o plano (uma so folha com o plano; as copias por plano estao em QPlano)
+Public Function NObjetos() As Long
+    On Error Resume Next
+    NObjetos = 0
+    NObjetos = UBound(mQtd)
+End Function
+
+Public Function PreviewObj(ByVal i As Long) As String
+    On Error Resume Next
+    PreviewObj = mPrevObj(i)
+End Function
+
+' Linha da janela de rever: "Objeto 1: 3 planos (2 por plano)"
+Public Function LinhaObjeto(ByVal i As Long) As String
+    Dim np As Long, qp As Long
+    On Error Resume Next
+    np = PlanosDe(i): If np < 1 Then np = 1
+    qp = QPlano(i): If qp < 1 Then qp = 1
+    LinhaObjeto = "Objeto " & i & ": " & np & IIf(np = 1, " plano", " planos") & " (" & qp & " por plano)"
+End Function
+
+Public Function PlanosAImprimir() As Long
+    Dim i As Long, s As Long
+    On Error Resume Next
+    PlanosAImprimir = mRepet
+    If mRepet > 0 Then          ' total de planos a imprimir = soma dos planos de cada objeto
+        For i = LBound(mRepetO) To UBound(mRepetO)
+            s = s + mRepetO(i)
+        Next i
+        If s > 0 Then PlanosAImprimir = s
+    End If
+    If PlanosAImprimir < 1 Then
+        For i = 1 To UBound(mQtd)
+            If QtdDe(i) > PlanosAImprimir Then PlanosAImprimir = QtdDe(i)
+        Next i
+    End If
+    If PlanosAImprimir < 1 Then PlanosAImprimir = 1
+End Function
+
+' Quantas vezes o RIP repete o plano do objeto i
+Public Function PlanosDe(ByVal i As Long) As Long
+    On Error Resume Next
+    PlanosDe = 1
+    PlanosDe = mRepetO(i)
+    If PlanosDe < 1 Then PlanosDe = 1
+End Function
+
+' copias do objeto i que vao no plano unico
+Private Function QPlano(ByVal i As Long) As Long
+    On Error Resume Next
+    QPlano = QtdDe(i)
+    If mRepet > 0 Then QPlano = mQPl(i)
+    If QPlano < 1 Then QPlano = 1
+End Function
+
+' Escolhe o menor numero de repeticoes R tal que as copias (quantidade / R, arredondado para cima) cabem num so plano
+Private Sub CalcularRepeticoes(ByVal pecas As Collection)
+    Dim n As Long, i As Long, k As Long, mg As Double, rolos(1 To 3) As Double, kEsc As Long
+    Dim w() As Double, h() As Double, rl() As Long, und As cdrUnit
+    Dim x As Double, y As Double, ww As Double, hh As Double, menor As Double, maior As Double, util As Double, larg As Double
+    Dim qmax As Long, lo As Long, hi As Long, mid As Long
+    On Error GoTo Falha
+    n = pecas.Count
+    ReDim mQPl(1 To n): ReDim w(1 To n): ReDim h(1 To n): ReDim rl(1 To n): ReDim mRepetO(1 To n)
+    For i = 1 To n
+        mQPl(i) = QtdDe(i)
+        If mQPl(i) > qmax Then qmax = mQPl(i)
+    Next i
+    mRepet = 1
+    und = ActiveDocument.Unit: ActiveDocument.Unit = cdrMillimeter
+    mg = MargemPlan()
+    rolos(1) = ROLO_1: rolos(2) = ROLO_2: rolos(3) = ROLO_3
+    For i = 1 To n
+        pecas(i).GetBoundingBox x, y, ww, hh, False
+        If ww < hh Then menor = ww Else menor = hh
+        If Not PERMITIR_RODAR Then menor = ww
+        For k = 1 To 3
+            If menor <= rolos(k) - 2 * mg + 0.001 Then rl(i) = k: Exit For
+        Next k
+        If rl(i) > kEsc Then kEsc = rl(i)
+    Next i
+    If kEsc = 0 Then GoTo Fim
+    util = rolos(kEsc) - 2 * mg
+    For i = 1 To n
+        If rl(i) > 0 Then
+            pecas(i).GetBoundingBox x, y, ww, hh, False
+            If ww < hh Then menor = ww: maior = hh Else menor = hh: maior = ww
+            If maior <= util + 0.001 Then larg = maior Else larg = menor
+            If PERMITIR_RODAR And Abs(ww - larg) > 0.001 Then
+                w(i) = hh: h(i) = ww
+            Else
+                w(i) = ww: h(i) = hh
+            End If
+        End If
+    Next i
+    ' cada objeto tem o SEU numero de repeticoes: o menor R tal que as copias desse objeto (quantidade / R) cabem num plano de MAX_PLANO mm
+    mRepet = 1
+    For i = 1 To n
+        mRepetO(i) = 1
+        If w(i) > 0 Then
+            lo = 1: hi = QtdDe(i): If hi < 1 Then hi = 1
+            Do While lo < hi
+                mid = (lo + hi) \ 2
+                If PlanosSimulados(w, h, n, util, mid, i) <= 1 Then hi = mid Else lo = mid + 1
+            Loop
+            mRepetO(i) = lo
+        End If
+        If mRepetO(i) > mRepet Then mRepet = mRepetO(i)
+        mQPl(i) = (QtdDe(i) + mRepetO(i) - 1) \ mRepetO(i)
+    Next i
+    PreencherFalhas w, h, n, util      ' nunca deixar espacos vazios no plano: faz mais pecas
+Fim:
+    ActiveDocument.Unit = und
+    Exit Sub
+Falha:
+    mRepet = 1
+    For i = 1 To n
+        mQPl(i) = QtdDe(i)
+        mRepetO(i) = 1
+    Next i
+    Resume Fim
+End Sub
+
+' Simula a arrumacao em filas (igual a planificacao) com cnt(i) copias de cada objeto: devolve os planos e as filas usadas
+Private Function SimFilas(w() As Double, h() As Double, ByVal n As Long, ByVal util As Double, cnt() As Long, ByRef nFilas As Long) As Long
+    Dim ord() As Long, i As Long, j As Long, tt As Long, q As Long, tot As Long
+    Dim fY() As Double, fH() As Double, fU() As Double, nF As Long, nP As Long, ok As Boolean
+    ReDim ord(1 To n)
+    For i = 1 To n
+        ord(i) = i
+        If w(i) > 0 Then tot = tot + cnt(i)
+    Next i
+    For i = 2 To n
+        tt = ord(i): j = i - 1
+        Do While j >= 1
+            If h(ord(j)) >= h(tt) Then Exit Do
+            ord(j + 1) = ord(j): j = j - 1
+        Loop
+        ord(j + 1) = tt
+    Next i
+    ReDim fY(1 To tot + 2): ReDim fH(1 To tot + 2): ReDim fU(1 To tot + 2)
+    For i = 1 To n
+        tt = ord(i)
+        If w(tt) > 0 Then
+            For q = 1 To cnt(tt)
+                If h(tt) > MaxPl(tt) + 0.001 Then
+                    nP = nP + 1
+                Else
+                    ok = False
+                    For j = 1 To nF
+                        If fU(j) + AfastX() + w(tt) <= UtilDe(tt, util) + 0.001 Then fU(j) = fU(j) + AfastX() + w(tt): ok = True: Exit For
+                    Next j
+                    If Not ok Then
+                        If nF = 0 Then
+                            nP = nP + 1: nF = 1: fY(1) = 0
+                        ElseIf fY(nF) + fH(nF) + AfastY() + h(tt) > MaxPl(tt) + 0.001 Then
+                            nP = nP + 1: nF = 1: fY(1) = 0
+                        Else
+                            nF = nF + 1: fY(nF) = fY(nF - 1) + fH(nF - 1) + AfastY()
+                        End If
+                        fH(nF) = h(tt): fU(nF) = w(tt)
+                    End If
+                End If
+            Next q
+        End If
+    Next i
+    nFilas = nF
+    SimFilas = nP
+End Function
+
+' Enche os espacos que sobram nas filas do plano com mais copias (e preferivel imprimir a mais que deixar vazios)
+Private Sub PreencherFalhas(w() As Double, h() As Double, ByVal n As Long, ByVal util As Double)
+    ' cada objeto tem o seu plano: enche as sobras das filas desse plano com mais copias do MESMO objeto
+    Dim cnt() As Long, i As Long, nF0 As Long, nF1 As Long, volta As Long
+    On Error Resume Next
+    For i = 1 To n
+        If w(i) > 0 And RotOn(i) Then          ' so nos rotulos: nos outros as filas sao partilhadas por varios objetos
+            ReDim cnt(1 To n)
+            cnt(i) = mQPl(i)
+            If SimFilas(w, h, n, util, cnt, nF0) = 1 Then
+                For volta = 1 To 300
+                    cnt(i) = cnt(i) + 1
+                    If Not (SimFilas(w, h, n, util, cnt, nF1) = 1 And nF1 = nF0) Then cnt(i) = cnt(i) - 1: Exit For
+                Next volta
+                mQPl(i) = cnt(i)
+            End If
+        End If
+    Next i
+End Sub
+
+' Quantos planos (de no maximo MAX_PLANO) dao as copias com repeticao R (mesma arrumacao em filas da planificacao). Para ao passar de 1.
+Private Function PlanosSimulados(w() As Double, h() As Double, ByVal n As Long, ByVal util As Double, ByVal R As Long, Optional ByVal soObj As Long = 0) As Long
+    Dim ord() As Long, i As Long, j As Long, t As Long, q As Long, c As Long, tot As Long
+    Dim fY() As Double, fH() As Double, fU() As Double, nF As Long, nP As Long, ok As Boolean
+    ReDim ord(1 To n)
+    For i = 1 To n
+        ord(i) = i
+        If w(i) > 0 Then tot = tot + (QtdDe(i) + R - 1) \ R
+    Next i
+    For i = 2 To n
+        t = ord(i): j = i - 1
+        Do While j >= 1
+            If h(ord(j)) >= h(t) Then Exit Do
+            ord(j + 1) = ord(j): j = j - 1
+        Loop
+        ord(j + 1) = t
+    Next i
+    ReDim fY(1 To tot + 2): ReDim fH(1 To tot + 2): ReDim fU(1 To tot + 2)
+    For i = 1 To n
+        t = ord(i)
+        If w(t) > 0 And (soObj = 0 Or t = soObj) Then
+            c = (QtdDe(t) + R - 1) \ R
+            For q = 1 To c
+                If h(t) > MaxPl(t) + 0.001 Then
+                    nP = nP + 1
+                Else
+                    ok = False
+                    For j = 1 To nF
+                        If fU(j) + AfastX() + w(t) <= UtilDe(t, util) + 0.001 Then fU(j) = fU(j) + AfastX() + w(t): ok = True: Exit For
+                    Next j
+                    If Not ok Then
+                        If nF = 0 Then
+                            nP = nP + 1: nF = 1: fY(1) = 0
+                        ElseIf fY(nF) + fH(nF) + AfastY() + h(t) > MaxPl(t) + 0.001 Then
+                            nP = nP + 1: nF = 1: fY(1) = 0
+                        Else
+                            nF = nF + 1: fY(nF) = fY(nF - 1) + fH(nF - 1) + AfastY()
+                        End If
+                        fH(nF) = h(t): fU(nF) = w(t)
+                    End If
+                End If
+                If nP > 1 Then PlanosSimulados = nP: Exit Function
+            Next q
+        End If
+    Next i
+    PlanosSimulados = nP
+End Function
+
+' Cada objeto tem o SEU plano (nunca se misturam objetos diferentes no mesmo plano): com R repeticoes, as copias de
+' cada objeto (quantidade / R, arredondado para cima) tem de caber, sozinhas, num so plano
+Private Function CabemSeparados(w() As Double, h() As Double, ByVal n As Long, ByVal util As Double, ByVal R As Long) As Boolean
+    Dim i As Long
+    For i = 1 To n
+        If w(i) > 0 Then
+            If PlanosSimulados(w, h, n, util, R, i) > 1 Then Exit Function
+        End If
+    Next i
+    CabemSeparados = True
+End Function
+
+' Objeto a que pertence a peca T da planificacao (copias da mesma quantidade partilham o objeto)
+' Grupo de planificacao da peca: 0 = vai tudo no mesmo plano; os rotulos tem um plano so deles (um por objeto)
+' Grupo de planificacao: pecas de grupos diferentes NUNCA vao no mesmo plano.
+' Um grupo por tipo de material (cada material tem os seus planos e o seu PDF) e um grupo so para cada objeto de rotulos.
+Private Function GrpDe(ByVal T As Long) As Long
+    Dim o As Long
+    On Error Resume Next
+    o = ObjDe(T)
+    If RotOn(o) Then GrpDe = 1000 + o Else GrpDe = MatIdx(o)
+End Function
+
+Private Function ObjDe(ByVal T As Long) As Long
+    ObjDe = T
+    If mContAtivo Then
+        On Error Resume Next
+        ObjDe = mPecaObj(T)
+    End If
+End Function
+
+Private Function QtdTotal() As Long
+    Dim i As Long, t As Long
+    On Error Resume Next
+    For i = 1 To UBound(mQtd)
+        t = t + QtdDe(i)
+    Next i
+    If t < 1 Then t = 1
+    QtdTotal = t
+End Function
+
+' Exporta uma imagem pequena dos objetos para mostrar na janela
+' idx = numero do objeto: CADA objeto tem o seu ficheiro. Com um ficheiro so, todas as miniaturas
+' da janela de rever ficavam com a imagem do ultimo objeto (era sempre o mesmo ficheiro por cima).
+Private Function GerarPreview(ByVal sr As ShapeRange, ByVal w As Double, ByVal h As Double, Optional ByVal idx As Long = 0) As String
+    Dim p As String
+    On Error Resume Next
+    sr(1).Page.Activate      ' a imagem sai em branco se a pagina ativa nao for a do objeto (ex.: depois de voltar atras)
+    On Error GoTo 0
+    p = Environ("TEMP") & "\mutoh_prev"
+    If idx > 0 Then p = p & "_obj" & idx
+    GerarPreview = ExportarSel(sr, p & ".jpg", 800)
+End Function
+
+Private Function ObterAlvos() As Collection
+    Dim c As New Collection
+    Dim s As Shape
+    If ActiveSelectionRange.Count > 0 Then
+        For Each s In ActiveSelectionRange
+            c.Add s
+        Next s
+    Else
+        For Each s In ActivePage.Shapes
+            If s.Type = cdrGroupShape Then c.Add s
+        Next s
+    End If
+    Set ObterAlvos = c
+End Function
+
+' Miras de canto so nos cortes em RETANGULO. Contorno (leva as miras da Roland / retangulo a volta), rotulos ou
+' corte na plotter (miras Roland): nunca leva miras, seja qual for o tamanho.
+Private Function SemMDe(ByVal i As Long) As Boolean
+    On Error Resume Next
+    SemMDe = mSemM(i)
+    If mRots(i) Then SemMDe = True
+    If CorteDe(i) = "C" Then SemMDe = True
+    If Entra(i, "PLOT") Then SemMDe = True
+End Function
+Private Function AfastX() As Double
+    If mAfSet Then AfastX = mAfX Else AfastX = ESPACO_PECAS
+End Function
+Private Function AfastY() As Double
+    If mAfSet Then AfastY = mAfY Else AfastY = ESPACO_PECAS
+End Function
+
+'------------------------------------------------------- Sangria e miras ---
+Private Function AplicarSangriaEMiras(ByVal alvos As Collection, ByVal modo As Long) As Collection
+    Dim sa As Double
+    Dim res As New Collection: mPecasTxt = ""
+    Dim s As Shape, miras As ShapeRange, peca As ShapeRange, g As Shape
+    Dim x As Double, y As Double, w As Double, h As Double
+    Dim cx As Double, cy As Double, f As Double
+    Dim idx As Long
+    Dim fundo As Shape, fx As Double, fy As Double, fw As Double, fh As Double
+    Dim x2 As Double, y2 As Double, w2 As Double, h2 As Double
+    Dim sw As Shape, bl As Shape, tmpR As ShapeRange, feito As Boolean
+    If alvos.Count > 0 Then ReDim mFsx(1 To alvos.Count): ReDim mFsy(1 To alvos.Count)
+
+    For Each s In alvos
+        idx = idx + 1
+        mFsx(idx) = 1: mFsy(idx) = 1
+        mSangria = mLista(idx)
+        sa = mSangria - BlApDe(idx)       ' o que falta aplicar (ao editar no Corel ja pode ter ido parte)
+        ' Medida real = caixa do objeto ANTES da sangria (sem contar contornos)
+        s.GetBoundingBox x, y, w, h, False
+        mPecasTxt = mPecasTxt & Format(w, "0") & " x " & Format(h, "0") & " mm (bleed " & mSangria & " mm)" & IIf(Len(mPlacas(idx)) > 0, " - " & mPlacas(idx), "") & IIf(Len(mDescs(idx)) > 0, " - " & mDescs(idx), "") & IIf(QtdDe(idx) > 1, "  x" & QtdDe(idx), "") & vbLf: cx = x + w / 2
+        cy = y + h / 2
+
+        ' imagem (so imagens): o bleed e a propria imagem a crescer 'bleed' mm para cada lado, sem manter a proporcao,
+        ' sem calculos nem PowerShell. A imagem original cresce; o contorno de corte continua a ser o da imagem original.
+        feito = False
+        Set sw = s
+        ' Bleed de imagem: a PROPRIA imagem cresce o bleed para cada lado (sem manter a proporcao, sem efeito de cores).
+        ' O corte e sempre o contorno do objeto VERDADEIRO (imagem original, ver refCnt / mOrig), mesmo que corte parte da imagem.
+        If sa <> 0 And TraceContorno.SoImagem(s) Then
+            s.SetSizeEx cx, cy, w + 2 * sa, h + 2 * sa
+            feito = True
+            LogServico "bleed " & Format(mSangria, "0.#") & " mm: imagem esticada " & Format(w, "0") & "x" & Format(h, "0") & _
+                       " -> " & Format(w + 2 * mSangria, "0") & "x" & Format(h + 2 * mSangria, "0")
+        End If
+
+        If Not feito Then
+        Select Case modo
+            Case MODO_ESTICAR
+                ' Cresce só a mancha exterior (maior objeto de fundo); o que está
+                ' por cima, bitmaps incluídos, não é mexido. Se o objeto for só
+                ' uma imagem, é a própria imagem que cresce.
+                Set fundo = FundoMaior(s)
+                fundo.GetBoundingBox fx, fy, fw, fh, False
+                CrescerFundo s, fundo, mSangria    ' vetores: refaz sempre do zero
+            Case MODO_PROPORCIONAL
+                f = (w + 2 * sa) / w
+                If (h + 2 * sa) / h > f Then f = (h + 2 * sa) / h
+                s.SetSizeEx cx, cy, w * f, h * f
+        End Select
+        End If
+
+        ' O contorno de corte (trace) e SEMPRE o da imagem original: o bleed e para ficar maior que o corte.
+        ' (mFsx/mFsy ficam a 1: o contorno nao cresce com o bleed)
+
+        If SemMDe(idx) Then
+            sw.Name = "Peca"
+            res.Add sw
+        Else
+            Set miras = DesenharMiras(sw.Layer, x, y, w, h)
+            Set peca = New ShapeRange
+            peca.Add sw
+            peca.AddRange miras
+            Set g = peca.Group
+            g.Name = "Peca"
+            res.Add g
+        End If
+    Next s
+    Set AplicarSangriaEMiras = res
+End Function
+
+' A mancha maior (maior área) dentro de um grupo; entra em subgrupos
+Private Function FundoMaior(ByVal s As Shape) As Shape
+    Dim c As Shape, melhor As Shape, pas As Long
+    Dim x As Double, y As Double, w As Double, h As Double, a As Double, amax As Double
+    If s.Type <> cdrGroupShape Then Set FundoMaior = s: Exit Function
+    ' 1.o passo: so formas com enchimento ou imagens (a imagem/fundo cresce).
+    ' As linhas de corte (sem enchimento / CutContour) ficam de fora: tem o mesmo tamanho da imagem e
+    ' nao podem crescer, senao o corte sai por fora (bleed no corte em vez de na imagem).
+    ' 2.o passo (so se nao houver nenhuma): qualquer forma.
+    For pas = 1 To 2
+        amax = 0: Set melhor = Nothing
+        For Each c In s.Shapes
+            If pas = 2 Or Not EhLinhaCorte(c) Then
+                c.GetBoundingBox x, y, w, h, False
+                a = w * h
+                ' em empate (mesmo tamanho) fica a de baixo = o fundo (Shapes vem de cima para baixo)
+                If a >= amax - 0.01 Then amax = a: Set melhor = c
+            End If
+        Next c
+        If Not melhor Is Nothing Then Exit For
+    Next pas
+    If melhor Is Nothing Then Set FundoMaior = s Else Set FundoMaior = FundoMaior(melhor)
+End Function
+
+' Bleed: as formas exteriores do objeto (as caixas de cor que fazem a silhueta) crescem
+' 'sang' mm para FORA, cada uma com a sua cor. O que esta por dentro (letras, icones) nao
+' e mexido, a linha de corte fica onde esta, e os lados onde duas caixas se encostam tambem
+' nao crescem: a juntura entre as cores fica no sitio e a silhueta toda (soldadura) cresce o bleed.
+Private Sub CrescerFundo(ByVal s As Shape, ByVal fundo As Shape, ByVal sang As Double)
+    Dim n As Long, fx As Double, fy As Double, fw As Double, fh As Double
+    On Error Resume Next
+    n = CrescerExteriores(s, sang)   ' apaga os fundos antigos e faz os novos (pode ser chamado as vezes que for)
+    If n > 0 Then Exit Sub
+    If sang <= 0 Then Exit Sub
+    ' nao identifiquei formas exteriores: cresce o fundo maior a toda a volta
+    fundo.GetBoundingBox fx, fy, fw, fh, False
+    fundo.SetSizeEx fx + fw / 2, fy + fh / 2, fw + 2 * sang, fh + 2 * sang
+    LogServico "bleed " & Format(sang, "0.#") & " mm: fundo " & Format(fw, "0") & "x" & Format(fh, "0") & _
+               " -> " & Format(fw + 2 * sang, "0") & "x" & Format(fh + 2 * sang, "0") & " (forma unica)"
+End Sub
+
+' Bleed das formas exteriores: por TRAS de cada caixa de cor fica uma copia 'sang' mm maior,
+' com a mesma cor e sem traco. As caixas originais nao mexem, por isso a junta entre as cores
+' fica onde estava; e como a copia cresce a toda a volta, os degraus da silhueta (onde uma caixa
+' e mais larga do que a de baixo) tambem levam tinta. Chamam-se "BleedEasy" e sao apagadas e
+' refeitas de cada vez, por isso mudar o valor ou repetir nao soma bleeds.
+Private Function CrescerExteriores(ByVal s As Shape, ByVal sang As Double) As Long
+    Const TOL As Double = 0.5
+    Dim lst As Collection, i As Long, j As Long, n As Long, sh As Shape, dup As Shape, atras As Shape
+    Dim bx() As Double, by() As Double, bw() As Double, bh() As Double, ext() As Boolean
+    Dim z As Long, zmax As Long
+    On Error Resume Next
+    LimparBleed s
+    If sang <= 0 Then Exit Function
+    Set lst = New Collection
+    RecolherCheias s, lst
+    n = lst.Count
+    If n = 0 Then Exit Function
+    ReDim bx(1 To n): ReDim by(1 To n): ReDim bw(1 To n): ReDim bh(1 To n): ReDim ext(1 To n)
+    For i = 1 To n
+        lst(i).GetBoundingBox bx(i), by(i), bw(i), bh(i), False
+        ext(i) = True
+    Next i
+    ' fora as que estao dentro de outra (letras, icones): essas nao levam bleed
+    For i = 1 To n
+        For j = 1 To n
+            If i <> j Then
+                If bx(i) >= bx(j) - TOL And by(i) >= by(j) - TOL And _
+                   bx(i) + bw(i) <= bx(j) + bw(j) + TOL And by(i) + bh(i) <= by(j) + bh(j) + TOL And _
+                   bw(j) * bh(j) > bw(i) * bh(i) + 1 Then ext(i) = False
+            End If
+        Next j
+    Next i
+    ' a copia tem de ficar atras de TODAS as formas originais: procura a que esta mais atras
+    Set atras = Nothing: zmax = -1
+    For i = 1 To n
+        z = -1: z = lst(i).ZOrder
+        If z > zmax Then zmax = z: Set atras = lst(i)
+    Next i
+    For i = 1 To n
+        If ext(i) Then
+            Set sh = lst(i)
+            Set dup = Nothing
+            Set dup = sh.Duplicate(0, 0)
+            If Not dup Is Nothing Then
+                dup.SetBoundingBox bx(i) - sang, by(i) - sang, bw(i) + 2 * sang, bh(i) + 2 * sang, False
+                dup.Outline.SetNoOutline
+                dup.Name = "BleedEasy"
+                If Not atras Is Nothing Then dup.OrderBackOf atras Else dup.OrderBackOf sh
+                CrescerExteriores = CrescerExteriores + 1
+                LogServico "bleed " & Format(sang, "0.#") & " mm: fundo atras de " & Format(bw(i), "0") & "x" & Format(bh(i), "0") & _
+                           " com " & Format(bw(i) + 2 * sang, "0") & "x" & Format(bh(i) + 2 * sang, "0")
+            End If
+        End If
+    Next i
+End Function
+
+' Apaga os fundos de bleed criados antes (para mudar o valor nao somar bleeds)
+Private Sub LimparBleed(ByVal g As Shape)
+    Dim c As Shape, i As Long
+    On Error Resume Next
+    If g.Type <> cdrGroupShape Then Exit Sub
+    For i = g.Shapes.Count To 1 Step -1
+        Set c = g.Shapes(i)
+        If c.Type = cdrGroupShape Then
+            LimparBleed c
+        ElseIf StrComp(c.Name, "BleedEasy", vbTextCompare) = 0 Then
+            c.Delete
+        End If
+    Next i
+End Sub
+
+' Formas com cor (ou imagens) do objeto, sem as linhas de corte e sem os fundos de bleed.
+' Os fundos de bleed ("BleedEasy") tem cor, mas sao a margem que fica PARA LA do corte: se
+' entrassem aqui, o corte era soldado a volta deles e ficava colado a cor, sem margem nenhuma.
+Private Sub RecolherCheias(ByVal g As Shape, ByRef lst As Collection)
+    Dim c As Shape
+    On Error Resume Next
+    If g.Type = cdrGroupShape Then
+        For Each c In g.Shapes
+            RecolherCheias c, lst
+        Next c
+        Exit Sub
+    End If
+    If StrComp(g.Name, "BleedEasy", vbTextCompare) = 0 Then Exit Sub
+    If EhLinhaCorte(g) Then Exit Sub
+    If g.Type = cdrBitmapShape Then lst.Add g: Exit Sub
+    If g.Fill.Type <> cdrNoFill Then lst.Add g
+End Sub
+
+' Dois intervalos encostam-se (ha sobreposicao real)?
+Private Function Sobrepoe(ByVal a1 As Double, ByVal s1 As Double, ByVal a2 As Double, ByVal s2 As Double) As Boolean
+    Dim lo As Double, hi As Double
+    lo = a1: If a2 > lo Then lo = a2
+    hi = a1 + s1: If a2 + s2 < hi Then hi = a2 + s2
+    Sobrepoe = (hi - lo) > 0.2
+End Function
+
+Private Function MaiorLinhaCorte(ByVal g As Shape) As Shape
+    Dim c As Shape, r As Shape, x As Double, y As Double, w As Double, h As Double, a As Double, amax As Double
+    On Error Resume Next
+    If g.Type <> cdrGroupShape Then
+        If EhLinhaCorte(g) Then Set MaiorLinhaCorte = g
+        Exit Function
+    End If
+    For Each c In g.Shapes
+        Set r = Nothing
+        Set r = MaiorLinhaCorte(c)
+        If Not r Is Nothing Then
+            r.GetBoundingBox x, y, w, h, False
+            If w * h > amax Then amax = w * h: Set MaiorLinhaCorte = r
+        End If
+    Next c
+End Function
+
+' Linha de corte dentro do grupo: forma sem enchimento (so traco) ou chamada CutContour
+Private Function EhLinhaCorte(ByVal c As Shape) As Boolean
+    Dim nm As String
+    On Error Resume Next
+    If c.Type = cdrGroupShape Or c.Type = cdrBitmapShape Then Exit Function
+    If InStr(1, c.Name, "CutContour", vbTextCompare) > 0 Then EhLinhaCorte = True: Exit Function
+    ' sem traco nenhum e uma forma invisivel (caixa de apoio, moldura de texto): nao conta
+    ' como corte. Antes contava e o bleed media a partir de uma linha que nem se ve.
+    If c.Outline.Type = cdrNoOutline Then Exit Function
+    nm = "": nm = c.Outline.Color.Name
+    If InStr(1, nm, "CutContour", vbTextCompare) > 0 Then EhLinhaCorte = True: Exit Function
+    If c.Fill.Type = cdrNoFill Then EhLinhaCorte = True
+End Function
+
+' Linhas de corte (CutContour) tambem na pagina do rolo, para sairem no PDF do print.
+' Vale para todos os objetos que tem ficheiro de corte, haja ou nao linha de corte no objeto.
+Private Sub CortesNoRolo()
+    Dim r As Long, i As Long, n As Long, k As Long, t As Double
+    Dim x As Double, y As Double, w As Double, h As Double, cx As Double, cy As Double
+    Dim sh As Shape, pg As Page, lyr As Layer, cont() As Shape, usado() As Boolean, und As cdrUnit
+    Dim ofx() As Double, ofy() As Double, ddx As Double, ddy As Double
+    Dim shR() As Shape, dxR() As Double, dyR() As Double
+    If Not mPlOk Or mOrig Is Nothing Then Exit Sub
+    On Error Resume Next
+    n = mOrig.Count
+    ReDim cont(1 To n): ReDim usado(1 To n): ReDim ofx(1 To n): ReDim ofy(1 To n)
+    ReDim shR(1 To mPlN): ReDim dxR(1 To mPlN): ReDim dyR(1 To mPlN)
+    und = ActiveDocument.Unit: ActiveDocument.Unit = cdrMillimeter
+    ActiveDocument.BeginCommandGroup "Easy Print cortes no rolo"
+    ' limpa linhas de corte que tenham ficado de uma passagem anterior (preview): evita linhas duplicadas
+    Dim kk As Long, jj As Long, lyL As Layer
+    For kk = 1 To mPlNPag
+        If Not mPlPagina(kk) Is Nothing Then
+            Set lyL = mPlPagina(kk).ActiveLayer
+            For jj = lyL.Shapes.Count To 1 Step -1
+                If lyL.Shapes(jj).Name = "CutContour" Then lyL.Shapes(jj).Delete
+            Next jj
+        End If
+    Next kk
+    For r = 1 To mPlN
+        i = mPlObj(r)
+        If TemLinhaCorte(mOrig(i)) Then GoTo ProxR     ' o ficheiro ja tem a sua linha de corte: nao cria uma segunda
+        If Entra(i, "CNC") Or Entra(i, "PLOT") Or Entra(i, "LASER") Then
+            Set pg = mPlPagina(mPlPg(r))
+            If Not pg Is Nothing Then
+                Set lyr = pg.ActiveLayer
+                If CorteDe(i) = "C" And Not usado(i) Then
+                    If cont(i) Is Nothing Then
+                        ' Imagem so com bleed: o print leva a imagem esticada (+bleed em cada lado). O contorno e calculado nessa
+                        ' imagem tal como vai impressa (copia temporaria com o mesmo tamanho) e recua o bleed, para ficar no sitio da
+                        ' imagem real e alinhado com ela (sem fator de escala nem desvio).
+                        Dim refCnt As Shape, refBz As Double, rfx As Double, rfy As Double, rfw As Double, rfh As Double
+                        Set refCnt = mOrig(i): refBz = 0
+                        On Error Resume Next
+                        ' Corte = contorno da imagem JA CRESCIDA (como vai impressa), recuado a medida do bleed para dentro.
+                        If mLista(i) > 0 Then
+                            If TraceContorno.SoImagem(mOrig(i)) Then
+                                Set refCnt = mOrig(i).Duplicate(0, 0)
+                                refCnt.GetBoundingBox rfx, rfy, rfw, rfh, False
+                                refCnt.SetSizeEx rfx + rfw / 2, rfy + rfh / 2, rfw + 2 * mLista(i), rfh + 2 * mLista(i)
+                                refBz = mLista(i)
+                            End If
+                        End If
+                        On Error Resume Next
+                        Set cont(i) = ContornoObj(i, refCnt, LeadDe(i) - refBz, lyr, TraceTolDe(i))   ' recua o bleed (igual ao preview do Trace)
+                        If Not cont(i) Is Nothing Then OfsContorno cont(i), refCnt, ofx(i), ofy(i), 1, 1
+                        If refBz > 0 Then refCnt.Delete
+                    End If
+                End If
+                cx = pg.LeftX + mPlCx(r): cy = pg.TopY - mPlCy(r)
+                Set sh = Nothing
+                If cont(i) Is Nothing Then
+                    mOrig(i).GetBoundingBox x, y, w, h, False
+                    If mPlRot(r) Then t = w: w = h: h = t
+                    Set sh = lyr.CreateRectangle(cx - w / 2, cy + h / 2, cx + w / 2, cy - h / 2)
+                Else
+                    If usado(i) Then
+                        Set sh = cont(i).Duplicate
+                    Else
+                        Set sh = cont(i): usado(i) = True
+                    End If
+                    sh.MoveToLayer lyr
+                    If mPlRot(r) Then sh.Rotate 90
+                    sh.GetBoundingBox x, y, w, h, False
+                    ddx = ofx(i): ddy = ofy(i)
+                    If mPlRot(r) Then t = ddx: ddx = -ddy: ddy = t
+                    sh.Move cx + ddx - (x + w / 2), cy + ddy - (y + h / 2)
+                End If
+                If Not sh Is Nothing Then LinhaCorte sh
+                If Not sh Is Nothing And Not cont(i) Is Nothing Then Set shR(r) = sh: dxR(r) = ddx: dyR(r) = ddy
+            End If
+        End If
+ProxR:
+    Next r
+    ' ficheiro Cut escolhido: miras da Roland so nas paginas do PRINT (rolo)
+    Dim temPlot As Boolean, temContPrint As Boolean, gx As Double, gy As Double, gw As Double, gh As Double
+    For i = 1 To n
+        If Entra(i, "PLOT") Then temPlot = True
+        If ContOn(i) Then temContPrint = True
+        ' peca com contorno de corte e maior que 50 cm: leva sempre miras da Roland (o corte faz-se pelas miras)
+        If mCortes(i) = "C" Then
+            gw = 0: gh = 0
+            mOrig(i).GetBoundingBox gx, gy, gw, gh, False
+            If gw > 500 Or gh > 500 Then temPlot = True
+        End If
+    Next i
+    If temPlot Then
+        For k = 1 To mPlNPag
+            If mPlPgW(k) > 0 And Not mPlPagina(k) Is Nothing Then
+                mPlPagina(k).Activate
+                MirasEntrePlanos mPlPagina(k)
+                MirasRoland.CriarMirasRoland IIf(temContPrint, 9.5, -1)     ' com retangulo de contorno: bolas a 10 mm do retangulo (a pagina tem +0,5 mm)
+                ' a pagina do print cresce com as miras; a pagina de corte fica do tamanho original (mPlPgW/H, mPlCx/Cy nao mudam)
+            End If
+        Next k
+    End If
+    ' alinha cada linha de corte pela posicao REAL da sua peca (depois de a pagina crescer com as miras)
+    Dim bx As Double, by As Double, bw As Double, bh As Double, sx As Double, sy As Double, sw2 As Double, sh2 As Double
+    For r = 1 To mPlN
+        If Not shR(r) Is Nothing Then
+            Err.Clear
+            mPlShp(r).GetBoundingBox bx, by, bw, bh, False
+            If Err.Number = 0 Then
+                shR(r).GetBoundingBox sx, sy, sw2, sh2, False
+                shR(r).Move (bx + bw / 2 + dxR(r)) - (sx + sw2 / 2), (by + bh / 2 + dyR(r)) - (sy + sh2 / 2)
+            End If
+            Err.Clear
+        End If
+    Next r
+    ActiveDocument.EndCommandGroup
+    ActiveDocument.Unit = und
+End Sub
+
+' Miras Roland de cada plano dentro da pagina unica do rolo: as de cima do 1o plano e as de baixo do
+' ultimo plano sao as da propria macro da Roland (a volta da pagina); aqui ficam as do meio.
+Private Sub MirasEntrePlanos(ByVal pg As Page)
+    Dim p As Long
+    On Error Resume Next
+    If mBlkN < 2 Then Exit Sub
+    For p = 1 To mBlkN - 1
+        BolasMiras pg, pg.TopY - (mBlkBot(p) + 16), False          ' em baixo do plano p
+        BolasMiras pg, pg.TopY - (mBlkTop(p + 1) - 16), True       ' em cima do plano p+1
+    Next p
+End Sub
+
+Private Sub BolasMiras(ByVal pg As Page, ByVal yc As Double, ByVal comBarra As Boolean)
+    Dim sr As ShapeRange, s As Shape, lyr As Layer, xe As Double, xd As Double
+    Set lyr = pg.ActiveLayer
+    xe = pg.LeftX + 6: xd = pg.LeftX + pg.SizeWidth - 6
+    Set sr = CreateShapeRange
+    Set s = lyr.CreateEllipse2(xe, yc, 6, 6): s.Fill.ApplyUniformFill CreateCMYKColor(0, 0, 0, 100): s.Outline.SetNoOutline: sr.Add s
+    Set s = lyr.CreateEllipse2(xd, yc, 6, 6): s.Fill.ApplyUniformFill CreateCMYKColor(0, 0, 0, 100): s.Outline.SetNoOutline: sr.Add s
+    If comBarra Then
+        Set s = lyr.CreateRectangle2(xe + 6 + 9, yc - 6 + 4, 15, 5): s.Fill.ApplyUniformFill CreateCMYKColor(0, 0, 0, 100): s.Outline.SetNoOutline: sr.Add s
+    End If
+    Set s = sr.Group
+    s.Name = "Miras Roland plano"
+End Sub
+
+' Preview ao vivo na janela do bleed: o objeto com o bleed, as miras e a linha de corte escolhidos.
+' Faz tudo numa copia, exporta e apaga a copia.
+' clicar no preview da janela "Bleed, Placas e Corte": mostra o objeto com bleed, miras e corte no proprio Corel
+' Preview: esconde a janela, deixa editar o desenho no Corel e volta a mostrar a janela com tudo o que estava preenchido.
+' rolo=True: a ultima pagina (plano) inteira; rolo=False: o objeto deste passo do bleed.
+Private Function EditarPreviewCorel(ByVal rolo As Boolean, Optional ByVal sang As Double = 0, _
+                                    Optional ByVal corte As String = "", Optional ByVal lead As Double = 0, _
+                                    Optional ByVal temCorte As Boolean = False) As Boolean
+    Dim ok As Boolean, sr As ShapeRange, nAntes As Long, lcTmp As Shape
+    On Error Resume Next
+    PrevCorelApagar
+    If Not rolo Then
+        ' conta ANTES de eu proprio acrescentar seja o que for: a conta serve so para saber se foi
+        ' o utilizador que agrupou/acrescentou/apagou objetos. Se contasse as minhas, a janela
+        ' recomecava as perguntas do zero e ele perdia tudo o que ja tinha preenchido.
+        nAntes = ContarFormasPag()
+        Set lcTmp = PorBleedECorteReal(mPrevIdx, sang, corte, lead, temCorte)
+        If Not mPrevAlvos Is Nothing Then
+            Set sr = New ShapeRange
+            sr.Add mPrevAlvos(mPrevIdx)
+            sr.CreateSelection
+            ActiveWindow.ActiveView.ToFitSelection
+        End If
+    End If
+    ' SEM grupo de comandos aberto: com ele aberto o Corel nao deixava agrupar nem desagrupar enquanto a janela estava a espera
+    ok = TraceContorno.EditarNoCorel(rolo)
+    If Not lcTmp Is Nothing Then lcTmp.Delete: Set lcTmp = Nothing   ' a linha de corte definitiva e feita no fim
+    ActiveWindow.Refresh
+    If ok And Not rolo Then EditarPreviewCorel = (ContarFormasPag() <> nAntes)
+End Function
+
+' Formas da pagina, sem contar as que o plugin poe la (fundos de bleed e a linha de corte de ver)
+Private Function ContarFormasPag() As Long
+    Dim c As Shape, n As Long
+    On Error Resume Next
+    For Each c In ActivePage.Shapes
+        If StrComp(c.Name, "BleedEasy", vbTextCompare) <> 0 Then n = n + 1
+    Next c
+    ContarFormasPag = n
+End Function
+
+' Antes de deixar editar no Corel: poe no proprio desenho o bleed pedido (so o que ainda falta)
+' e desenha a linha de corte CutContour, para ele ver as duas coisas. O bleed fica mesmo aplicado
+' (fica registado em mBlAp para o trabalho nao o aplicar outra vez); a linha de corte e so para ver
+' e e apagada ao sair, porque a definitiva e feita no fim do servico.
+Private Function PorBleedECorteReal(ByVal idx As Long, ByVal sang As Double, ByVal corte As String, _
+                                    ByVal lead As Double, ByVal temCorte As Boolean) As Shape
+    Dim s As Shape, fundo As Shape, lc As Shape, lyr As Layer, d As Double
+    Dim x As Double, y As Double, w As Double, h As Double, cx As Double, cy As Double, ff As Double
+    On Error Resume Next
+    If mPrevAlvos Is Nothing Then Exit Function
+    Set s = mPrevAlvos(idx)
+    If s Is Nothing Then Exit Function
+    Set lyr = s.Layer
+    ' 1.o a linha de corte, calculada sobre o objeto SEM o bleed novo
+    If temCorte And Not TemLinhaCorte(s) Then
+        Set lc = Nothing
+        If corte = "C" Then Set lc = ContornoObj(idx, s, lead, lyr)
+        If lc Is Nothing Then
+            s.GetBoundingBox x, y, w, h, False
+            Set lc = lyr.CreateRectangle(x, y + h, x + w, y)
+        End If
+        If Not lc Is Nothing Then
+            LinhaCorte lc
+            lc.Name = "CutContour"
+            lc.OrderToFront
+            Set PorBleedECorteReal = lc
+            LogServico "editar no Corel: linha de corte desenhada para ver"
+        End If
+    End If
+    ' 2.o o bleed que ainda falta
+    d = sang - BlApDe(idx)
+    If Abs(d) > 0.001 Then
+        s.GetBoundingBox x, y, w, h, False
+        cx = x + w / 2: cy = y + h / 2
+        If TraceContorno.SoImagem(s) Then
+            s.SetSizeEx cx, cy, w + 2 * d, h + 2 * d
+        ElseIf mPrevModo = MODO_PROPORCIONAL Then
+            ff = (w + 2 * d) / w
+            If (h + 2 * d) / h > ff Then ff = (h + 2 * d) / h
+            s.SetSizeEx cx, cy, w * ff, h * ff
+        Else
+            Set fundo = FundoMaior(s)
+            CrescerFundo s, fundo, sang      ' vetores: refaz sempre do zero, nao soma
+        End If
+        If TraceContorno.SoImagem(s) Or mPrevModo = MODO_PROPORCIONAL Then PorBlAp idx, sang
+        LogServico "editar no Corel: bleed " & Format(sang, "0.#") & " mm aplicado ao desenho (faltava " & Format(d, "0.#") & " mm)"
+    End If
+End Function
+
+Private Function BlApDe(ByVal i As Long) As Double
+    On Error Resume Next
+    BlApDe = mBlAp(i)
+End Function
+
+Private Sub PorBlAp(ByVal i As Long, ByVal v As Double)
+    On Error Resume Next
+    mBlAp(i) = v
+End Sub
+
+' Preview no proprio Corel SEM esconder a janela: o desenho aparece ao lado da ficha (as janelas ficam encostadas a direita).
+' Clicar outra vez no preview atualiza o desenho com os valores novos; quem abriu a janela apaga o desenho no fim (PrevCorelApagar).
+Public Sub PrevCorelMostrar(ByVal sang As Double, ByVal corte As String, ByVal lead As Double, ByVal semM As Boolean, ByVal temCorte As Boolean)
+    On Error Resume Next
+    PrevCorelApagar
+    mManterPrev = True: Set mPrevSr = Nothing
+    PreviewObjeto sang, corte, lead, semM, temCorte
+    mManterPrev = False
+    If mPrevSr Is Nothing Then Exit Sub
+    mPrevSr.CreateSelection
+    ActiveWindow.ActiveView.ToFitSelection
+    ActiveWindow.Refresh
+    Application.Refresh
+End Sub
+
+Public Sub PrevCorelApagar()
+    On Error Resume Next
+    If mPrevSr Is Nothing Then Exit Sub
+    mPrevSr.Delete
+    Set mPrevSr = Nothing
+    ActiveWindow.Refresh
+End Sub
+
+' Ficha de servico: mostra o rolo (ultima pagina) no Corel, ao lado da janela, sem a esconder
+Public Sub PrevRoloMostrar()
+    On Error Resume Next
+    ActiveDocument.Pages(ActiveDocument.Pages.Count).Activate
+    ActiveWindow.ActiveView.ToFitPage
+    ActiveWindow.Refresh
+    Application.Refresh
+End Sub
+
+Private Sub VerPreviewCorel(ByVal sang As Double, ByVal corte As String, ByVal lead As Double, ByVal semM As Boolean, ByVal temCorte As Boolean)
+    On Error Resume Next
+    mManterPrev = True: Set mPrevSr = Nothing
+    PreviewObjeto sang, corte, lead, semM, temCorte
+    mManterPrev = False
+    If mPrevSr Is Nothing Then Exit Sub
+    mPrevSr.CreateSelection
+    ActiveWindow.ActiveView.ToFitSelection
+    ActiveWindow.Refresh
+    TraceContorno.VerRolo False
+    mPrevSr.Delete
+    Set mPrevSr = Nothing
+    ActiveWindow.Refresh
+End Sub
+
+Public Function PreviewObjeto(ByVal sang As Double, ByVal corte As String, ByVal lead As Double, _
+                              ByVal semM As Boolean, ByVal temCorte As Boolean) As String
+    Dim s As Shape, d As Shape, sr As ShapeRange, lc As Shape, fundo As Shape, lyr As Layer
+    Dim x As Double, y As Double, w As Double, h As Double, fx As Double, fy As Double, fw As Double, fh As Double
+    Dim f As Double, cx As Double, cy As Double, und As cdrUnit, ant As Double, p As String
+    On Error GoTo Fim
+    If mPrevAlvos Is Nothing Then Exit Function
+    Set s = mPrevAlvos(mPrevIdx)
+    s.Page.Activate
+    und = ActiveDocument.Unit: ActiveDocument.Unit = cdrMillimeter
+    ant = mSangria: mSangria = sang
+    s.GetBoundingBox x, y, w, h, False
+    cx = x + w / 2: cy = y + h / 2
+    Set d = s.Duplicate(0, 0)
+    Set lyr = d.Layer
+    If sang <> 0 Then
+        If mPrevModo = MODO_PROPORCIONAL Then
+            f = (w + 2 * sang) / w
+            If (h + 2 * sang) / h > f Then f = (h + 2 * sang) / h
+            d.SetSizeEx cx, cy, w * f, h * f
+        Else
+            Set fundo = FundoMaior(d)
+            fundo.GetBoundingBox fx, fy, fw, fh, False
+            CrescerFundo d, fundo, sang
+        End If
+    End If
+    Set sr = CreateShapeRange
+    sr.Add d
+    ' no preview as linhas (miras e corte) vao proporcionais ao tamanho da peca, para se verem na janela pequena
+    Dim lwP As Double, mrP As ShapeRange, ishp As Long
+    lwP = w: If h > lwP Then lwP = h
+    lwP = lwP / 300: If lwP < 0.25 Then lwP = 0.25
+    If corte = "C" Then semM = True          ' contorno: sem miras (so a Roland), igual ao trabalho final
+    If Not semM Then
+        Set mrP = DesenharMiras(lyr, x, y, w, h)
+        If Not mManterPrev Then
+            For ishp = 1 To mrP.Count
+                mrP(ishp).Outline.SetProperties lwP
+            Next ishp
+        End If
+        sr.AddRange mrP
+    End If
+    If temCorte Then
+        If corte = "C" Then
+            ' a linha de corte so muda com o objeto e a distancia: guarda-a e reaproveita (o calculo demora uns segundos)
+            Dim ck As String, man As Boolean
+            ck = CStr(s.StaticID) & "|" & CStr(mPrevIdx) & "|" & CStr(lead)
+            man = ManualObj(mPrevIdx)
+            If Not man And ck = mPrevCutKey And Not mPrevCutCrv Is Nothing Then
+                Set lc = lyr.CreateCurve(mPrevCutCrv)
+            Else
+                Set lc = ContornoObj(mPrevIdx, s, lead, lyr)
+                Set mPrevCutCrv = Nothing: mPrevCutKey = ""
+                If Not lc Is Nothing And Not man Then Set mPrevCutCrv = lc.Curve.GetCopy: mPrevCutKey = ck
+            End If
+        End If
+        If lc Is Nothing Then LogServico "preview: contorno nao calculado, uso o retangulo": Set lc = lyr.CreateRectangle(x, y + h, x + w, y)
+        LinhaCorte lc
+        If Not mManterPrev Then lc.Outline.SetProperties lwP
+        lc.OrderToFront
+        sr.Add lc
+    End If
+    mPrevN = 1 - mPrevN
+    If mManterPrev Then
+        Set mPrevSr = sr
+    Else
+        p = ExportarSel(sr, Environ("TEMP") & "\mutoh_prev_v" & mPrevN & ".jpg", PX_PREV_JANELA)
+        PreviewObjeto = p
+        sr.Delete
+    End If
+Fim:
+    If Err.Number <> 0 Then LogServico "preview erro: " & Err.Number & " " & Err.Description
+    mSangria = ant
+    ActiveDocument.Unit = und
+End Function
+
+' Tem linha de corte dentro do objeto (forma sem enchimento ou chamada CutContour)?
+Private Function TemLinhaCorte(ByVal g As Shape) As Boolean
+    Dim c As Shape
+    On Error Resume Next
+    If g.Type = cdrGroupShape Then
+        For Each c In g.Shapes
+            If c.Type = cdrGroupShape Then
+                If TemLinhaCorte(c) Then TemLinhaCorte = True: Exit Function
+            ElseIf EhLinhaCorte(c) Then
+                TemLinhaCorte = True: Exit Function
+            End If
+        Next c
+    Else
+        TemLinhaCorte = EhLinhaCorte(g)
+    End If
+End Function
+
+' 2 traços em cada canto, alinhados com as linhas de corte (x, y, w, h),
+' começando fora da sangria para não ficarem impressos dentro da peça.
+Private Function DesenharMiras(ByVal lyr As Layer, ByVal x As Double, ByVal y As Double, _
+                               ByVal w As Double, ByVal h As Double) As ShapeRange
+    Dim x0 As Double, x1 As Double, y0 As Double, y1 As Double
+    Dim a As Double, b As Double
+    x0 = x: x1 = x + w
+    y0 = y: y1 = y + h
+    a = IIf(mSangria > 0, mSangria, 0) + MIRA_AFASTAMENTO   ' bleed negativo: miras fora do corte
+    b = a + MIRA_COMPRIMENTO
+
+    Dim sr As New ShapeRange
+    sr.Add Linha(lyr, x0 - b, y0, x0 - a, y0)   ' inferior esquerdo
+    sr.Add Linha(lyr, x0, y0 - b, x0, y0 - a)
+    sr.Add Linha(lyr, x1 + a, y0, x1 + b, y0)   ' inferior direito
+    sr.Add Linha(lyr, x1, y0 - b, x1, y0 - a)
+    sr.Add Linha(lyr, x0 - b, y1, x0 - a, y1)   ' superior esquerdo
+    sr.Add Linha(lyr, x0, y1 + a, x0, y1 + b)
+    sr.Add Linha(lyr, x1 + a, y1, x1 + b, y1)   ' superior direito
+    sr.Add Linha(lyr, x1, y1 + a, x1, y1 + b)
+
+    ' Miras intermédias: a cada MIRA_PASSO nos lados maiores que MIRA_PASSO
+    Dim d As Double
+    If h > MIRA_PASSO + 0.001 Then
+        d = MIRA_PASSO
+        Do While d < h - 0.001
+            ' traço em cima da linha de corte (paralelo ao lado)
+            sr.Add Linha(lyr, x0, y1 - d - (b - a) / 2, x0, y1 - d + (b - a) / 2, MIRA_INTERMEDIA_ESPESSURA)
+            sr.Add Linha(lyr, x1, y1 - d - (b - a) / 2, x1, y1 - d + (b - a) / 2, MIRA_INTERMEDIA_ESPESSURA)
+            If LINHA_ATRAVES Then sr.Add Linha(lyr, x0, y1 - d, x1, y1 - d, MIRA_INTERMEDIA_ESPESSURA)
+            d = d + MIRA_PASSO
+        Loop
+    End If
+    If w > MIRA_PASSO + 0.001 Then
+        d = MIRA_PASSO
+        Do While d < w - 0.001
+            ' traço em cima da linha de corte (paralelo ao lado)
+            sr.Add Linha(lyr, x0 + d - (b - a) / 2, y0, x0 + d + (b - a) / 2, y0, MIRA_INTERMEDIA_ESPESSURA)
+            sr.Add Linha(lyr, x0 + d - (b - a) / 2, y1, x0 + d + (b - a) / 2, y1, MIRA_INTERMEDIA_ESPESSURA)
+            If LINHA_ATRAVES Then sr.Add Linha(lyr, x0 + d, y0, x0 + d, y1, MIRA_INTERMEDIA_ESPESSURA)
+            d = d + MIRA_PASSO
+        Loop
+    End If
+    Set DesenharMiras = sr
+End Function
+
+Private Function Linha(ByVal lyr As Layer, ByVal xa As Double, ByVal ya As Double, _
+                       ByVal xb As Double, ByVal yb As Double, _
+                       Optional ByVal espessura As Double = MIRA_ESPESSURA) As Shape
+    Dim L As Shape
+    Set L = lyr.CreateLineSegment(xa, ya, xb, yb)
+    L.Outline.Width = espessura
+    L.Outline.Color.RegistrationAssign   ' cor de registo (sai em todas as tintas)
+    L.Name = "Mira"
+    Set Linha = L
+End Function
+
+'---------------------------------------------------------- Planificação ---
+' --- Contorno do PRINT (por objeto): caixa "Contorno" + distancia em mm na janela de cada objeto ---
+' Objeto de rotulos?
+Private Function RotOn(ByVal i As Long) As Boolean
+    On Error Resume Next
+    RotOn = mRots(i)
+End Function
+
+' Largura util do plano deste objeto: os rotulos vao sempre no rolo de 1,00 m
+Private Function UtilDe(ByVal obj As Long, ByVal util As Double) As Double
+    Dim u As Double
+    UtilDe = util
+    On Error Resume Next
+    If Not RotOn(obj) Then Exit Function
+    u = ROLO_1 - 2 * MargemPlan()
+    If u > 0 And u < util Then UtilDe = u
+End Function
+
+' Comprimento maximo do plano deste objeto: rotulos = 50 cm (ou ate 90 cm quando assim se aproveita o rolo);
+' tudo o resto vai no mesmo rolo, ate ao limite do PDF
+Private Function MaxPl(ByVal obj As Long) As Double
+    MaxPl = MAX_PLANO_LONGO
+    On Error Resume Next
+    If obj < 1 Then Exit Function
+    If Not RotOn(obj) Then Exit Function
+    MaxPl = MAX_PLANO
+    If mCapO(obj) > 0 Then MaxPl = mCapO(obj)
+End Function
+
+Private Function ContOn(ByVal i As Long) As Boolean
+    On Error Resume Next
+    ContOn = mContP(i)
+End Function
+Private Function ContDist(ByVal i As Long) As Double
+    On Error Resume Next
+    ContDist = mContD(i)
+    If ContDist < 0 Then ContDist = 0
+End Function
+' margem do rolo: a normal, ou a maior distancia de contorno se for maior (o contorno nunca fica fora da pagina)
+Private Function MargemPlan() As Double
+    Dim i As Long
+    MargemPlan = MARGEM_ROLO
+    If Not mContAtivo Then Exit Function
+    On Error Resume Next
+    For i = 1 To UBound(mContP)
+        If ContOn(i) Then If ContDist(i) > MargemPlan Then MargemPlan = ContDist(i)
+    Next i
+End Function
+' retangulo de contorno do PRINT: sem enchimento, linha PRETA de 1 mm (nao e CutContour)
+Private Sub DesenharContorno(ByVal pg As Page, ByVal l As Double, ByVal b As Double, ByVal r As Double, ByVal tp As Double)
+    Dim s As Shape
+    On Error Resume Next
+    Set s = pg.ActiveLayer.CreateRectangle(l, tp, r, b)
+    s.Fill.ApplyNoFill
+    s.Outline.SetProperties 1
+    s.Outline.Color.CMYKAssign 0, 0, 0, 100
+    s.OverprintOutline = False
+    s.Name = "CONTORNO PRINT"
+End Sub
+
+Private Function PlanificarPecas(ByVal pecas As Collection) As String
+    Dim rolos(1 To 3) As Double, mg As Double
+    mg = MargemPlan()
+    rolos(1) = ROLO_1: rolos(2) = ROLO_2: rolos(3) = ROLO_3
+
+    Dim n As Long: n = pecas.Count
+    Dim shp() As Shape, pw() As Double, ph() As Double, rolo() As Long
+    ReDim shp(1 To n): ReDim pw(1 To n): ReDim ph(1 To n): ReDim rolo(1 To n)
+
+    Dim i As Long, k As Long, j As Long
+    Dim x As Double, y As Double, w As Double, h As Double
+    Dim menor As Double, maior As Double, util As Double, larg As Double
+    Dim naoCabem As Long
+    Dim pl() As Long, nPl As Long, planAtual As Long, compPl() As Double, idxP() As Long, mP As Long, p As Long, iPag As Long, offPl() As Double, acc As Double, nPlTot As Long, plO() As Long, pp As Long, compO() As Double, mgb As Double, maxd As Double
+    Dim rotd() As Boolean, pgW As Double, pgH As Double, ox As Double, oy As Double, objAnt As Long
+    Dim cntM(0 To 24) As Long, seqM(0 To 24) As Long, gPg As Long, gg As Long, nmPg As String
+    Dim ux0 As Double, uy0 As Double, ux1 As Double, uy1 As Double, g2 As Boolean, d2 As Double, algCont As Boolean
+    ReDim rotd(1 To n)
+    mPlOk = False: mPlN = 0
+    mPlNPag = 0
+    ReDim mPlPgW(1 To n + 1): ReDim mPlPgH(1 To n + 1): ReDim mPlPagina(1 To n + 1)
+    If mContAtivo Then ReDim mPlPg(1 To n): ReDim mPlObj(1 To n): ReDim mPlCx(1 To n): ReDim mPlCy(1 To n): ReDim mPlRot(1 To n): ReDim mPlShp(1 To n)
+
+    ' 1) Ver em que rolo cabe cada peça (o mais estreito possível)
+    Dim kEscolhido As Long
+    For i = 1 To n
+        Set shp(i) = pecas(i)
+        shp(i).GetBoundingBox x, y, w, h, False
+        If w < h Then menor = w Else menor = h
+        If Not PERMITIR_RODAR Then menor = w
+
+        rolo(i) = 0
+        For k = 1 To 3
+            If menor <= rolos(k) - 2 * mg + 0.001 Then rolo(i) = k: Exit For
+        Next k
+        If rolo(i) = 0 Then
+            naoCabem = naoCabem + 1
+            If mDuplicados Then shp(i).Delete   ' cópia que não cabe: apaga só a cópia
+        ElseIf rolo(i) > kEscolhido Then
+            kEscolhido = rolo(i)
+        End If
+    Next i
+
+    ' Um só rolo para o trabalho todo: o mais estreito onde cabe a maior peça
+    ' (tudo cabe em 1 m -> 1 m; alguma peça precisa de 1,37 -> tudo em 1,37; etc.)
+    If kEscolhido > 0 Then
+        util = rolos(kEscolhido) - 2 * mg
+        Dim utilI As Double
+        For i = 1 To n
+            If rolo(i) > 0 Then
+                If RotOn(ObjDe(i)) And rolo(i) = 1 Then
+                    rolo(i) = 1                      ' rotulos: folha sempre no rolo de 1,00 m
+                Else
+                    rolo(i) = kEscolhido
+                End If
+                utilI = rolos(rolo(i)) - 2 * mg
+                shp(i).GetBoundingBox x, y, w, h, False
+                If w < h Then menor = w: maior = h Else menor = h: maior = w
+                ' Peça deitada (lado maior na largura do rolo) gasta menos comprimento
+                If maior <= utilI + 0.001 Then larg = maior Else larg = menor
+                If PERMITIR_RODAR And Abs(w - larg) > 0.001 Then
+                    shp(i).Rotate 90
+                    rotd(i) = True
+                    shp(i).GetBoundingBox x, y, w, h, False
+                End If
+                pw(i) = w: ph(i) = h
+            End If
+        Next i
+    End If
+
+    ' 2) Arrumar em filas no rolo escolhido (maiores primeiro) e criar a página
+    Dim idx() As Long, m As Long, T As Long
+    Dim filaY() As Double, filaH() As Double, filaUsado() As Double, nFilas As Long
+    Dim px() As Double, py() As Double, colocado As Boolean, comp As Double
+    Dim pg As Page, resumo As String
+    ReDim px(1 To n): ReDim py(1 To n)
+
+    resumo = "Planificação concluída:" & vbCrLf
+    For k = 1 To 3
+        util = rolos(k) - 2 * mg
+        m = 0
+        ReDim idx(1 To n)
+        For i = 1 To n
+            If rolo(i) = k Then m = m + 1: idx(m) = i
+        Next i
+
+        If m > 0 Then
+            ' ordenar por altura (comprimento no rolo), maior primeiro
+            For i = 2 To m
+                T = idx(i): j = i - 1
+                Do While j >= 1
+                    If GrpDe(idx(j)) < GrpDe(T) Or (GrpDe(idx(j)) = GrpDe(T) And ph(idx(j)) >= ph(T)) Then Exit Do
+                    idx(j + 1) = idx(j): j = j - 1
+                Loop
+                idx(j + 1) = T
+            Next i
+
+            ' planos de no maximo MAX_PLANO mm de comprimento; peca maior que isso: uma so por plano
+            ReDim pl(1 To n): ReDim compPl(1 To n + 1)
+            nPl = 0: planAtual = 0: nFilas = 0
+            ReDim filaY(1 To m): ReDim filaH(1 To m): ReDim filaUsado(1 To m)
+            For i = 1 To m
+                T = idx(i)
+                If ph(T) > MaxPl(ObjDe(T)) + 0.001 Then
+                    nPl = nPl + 1: pl(T) = nPl: px(T) = 0: py(T) = 0
+                End If
+            Next i
+            planAtual = nPl: objAnt = -1
+            For i = 1 To m
+                T = idx(i)
+                If pl(T) = 0 Then
+                    If GrpDe(T) <> objAnt Then nFilas = 0: objAnt = GrpDe(T)    ' so os rotulos tem plano so deles; o resto vai tudo no mesmo plano
+                    colocado = False
+                    If nFilas > 0 Then
+                        For j = 1 To nFilas
+                            If filaUsado(j) + AfastX() + pw(T) <= util + 0.001 Then
+                                px(T) = filaUsado(j) + AfastX()
+                                py(T) = filaY(j)
+                                filaUsado(j) = px(T) + pw(T)
+                                colocado = True
+                                Exit For
+                            End If
+                        Next j
+                    End If
+                    If Not colocado Then
+                        If nFilas = 0 Then
+                            nPl = nPl + 1: planAtual = nPl
+                            nFilas = 1: filaY(1) = 0
+                        ElseIf filaY(nFilas) + filaH(nFilas) + AfastY() + ph(T) > MaxPl(ObjDe(T)) + 0.001 Then
+                            nPl = nPl + 1: planAtual = nPl
+                            nFilas = 1: filaY(1) = 0
+                        Else
+                            nFilas = nFilas + 1
+                            filaY(nFilas) = filaY(nFilas - 1) + filaH(nFilas - 1) + AfastY()
+                        End If
+                        filaH(nFilas) = ph(T)
+                        filaUsado(nFilas) = pw(T)
+                        px(T) = 0: py(T) = filaY(nFilas)
+                    End If
+                    pl(T) = planAtual
+                End If
+            Next i
+            For i = 1 To m
+                T = idx(i)
+                If py(T) + ph(T) > compPl(pl(T)) Then compPl(pl(T)) = py(T) + ph(T)
+            Next i
+
+            ' quantos planos tem cada material (so se numeram as paginas quando o material tem mais do que um plano)
+            Erase cntM: Erase seqM
+            For p = 1 To nPl
+                For i = 1 To m
+                    If pl(idx(i)) = p Then
+                        gg = MatIdx(ObjDe(idx(i)))
+                        If gg >= 0 And gg <= 24 Then cntM(gg) = cntM(gg) + 1
+                        Exit For
+                    End If
+                Next i
+            Next p
+
+            ' tudo numa SO pagina "Rolo": os planos (cada um com no max. MAX_PLANO) ficam um a seguir ao outro
+            nPlTot = nPl
+            ReDim plO(1 To n)
+            For i = 1 To m: plO(idx(i)) = pl(idx(i)): Next i
+            If nPl > 1 And Not PLANOS_SEPARADOS Then
+                ReDim offPl(1 To nPl): ReDim compO(1 To nPl): acc = 0
+                For p = 1 To nPl
+                    offPl(p) = acc: compO(p) = compPl(p)
+                    acc = acc + compPl(p) + 2 * mg + 64      ' espaco para as miras de cada plano
+                Next p
+                For i = 1 To m
+                    T = idx(i): py(T) = py(T) + offPl(pl(T)): pl(T) = 1
+                Next i
+                compPl(1) = acc - (2 * mg + 64)
+                nPl = 1
+            End If
+
+            For p = 1 To nPl
+            mP = 0
+            ReDim idxP(1 To m)
+            For i = 1 To m
+                If pl(idx(i)) = p Then mP = mP + 1: idxP(mP) = idx(i)
+            Next i
+            comp = compPl(p)
+
+            ' tamanho da pagina: pelos objetos que lá estão (nunca mais larga que o rolo), com a margem do rolo de cada lado;
+            ' com "Contorno plano" a pagina passa a ser exatamente o retangulo de contorno
+            pgW = rolos(k): pgH = comp + 2 * mg: ox = mg: oy = mg: algCont = False
+            g2 = False
+            For i = 1 To mP
+                T = idxP(i)
+                d2 = 0
+                If mContAtivo Then
+                    If ContOn(mPecaObj(T)) Then d2 = ContDist(mPecaObj(T)): algCont = True
+                End If
+                If Not g2 Then
+                    ux0 = mg + px(T) - d2: uy0 = mg + py(T) - d2: ux1 = mg + px(T) + pw(T) + d2: uy1 = mg + py(T) + ph(T) + d2: g2 = True
+                Else
+                    If mg + px(T) - d2 < ux0 Then ux0 = mg + px(T) - d2
+                    If mg + py(T) - d2 < uy0 Then uy0 = mg + py(T) - d2
+                    If mg + px(T) + pw(T) + d2 > ux1 Then ux1 = mg + px(T) + pw(T) + d2
+                    If mg + py(T) + ph(T) + d2 > uy1 Then uy1 = mg + py(T) + ph(T) + d2
+                End If
+            Next i
+            If algCont Then
+                pgW = (ux1 - ux0) + 1: pgH = (uy1 - uy0) + 1          ' +0,5 mm de cada lado: a linha de 1 mm fica toda dentro da pagina
+                ox = mg - ux0 + 0.5: oy = mg - uy0 + 0.5
+            ElseIf g2 Then
+                pgW = (ux1 - ux0) + 2 * mg: pgH = (uy1 - uy0) + 2 * mg
+                If pgW > rolos(k) Then pgW = rolos(k)                  ' nunca mais larga que o rolo
+                ox = 2 * mg - ux0: oy = 2 * mg - uy0
+            End If
+            Set pg = ActiveDocument.AddPagesEx(1, pgW, pgH)
+            iPag = iPag + 1: mPlNPag = iPag
+            ' limites de cada plano (para as miras Roland de cada plano)
+            mBlkN = nPlTot
+            If PLANOS_SEPARADOS Then mBlkN = 1      ' cada plano tem a sua pagina: nao ha miras entre planos
+            ReDim mBlkTop(1 To nPlTot): ReDim mBlkBot(1 To nPlTot)
+            mgb = mg
+            If algCont Then
+                maxd = 0
+                For i = 1 To mP
+                    If ContOn(mPecaObj(idxP(i))) Then If ContDist(mPecaObj(idxP(i))) > maxd Then maxd = ContDist(mPecaObj(idxP(i)))
+                Next i
+                mgb = maxd
+            End If
+            If nPlTot > 1 And Not PLANOS_SEPARADOS Then
+                For pp = 1 To nPlTot
+                    mBlkTop(pp) = oy + offPl(pp) - mgb
+                    mBlkBot(pp) = oy + offPl(pp) + compO(pp) + mgb
+                Next pp
+            End If
+            ' nome da pagina: o material e a largura do rolo (antes era so "Rolo 1,00 m" em todas)
+            On Error Resume Next
+            gPg = 0
+            If mP > 0 Then gPg = MatIdx(ObjDe(idxP(1)))
+            If gPg >= 0 And gPg <= 24 Then seqM(gPg) = seqM(gPg) + 1
+            nmPg = MatNomeI(gPg)
+            If Len(nmPg) = 0 Then nmPg = "Rolo"
+            pg.Name = nmPg & " - " & Format(rolos(k) / 1000, "0.00") & " m" & _
+                      IIf(gPg >= 0 And gPg <= 24, IIf(cntM(gPg) > 1, " - plano " & seqM(gPg), ""), "")
+            On Error GoTo 0
+
+            For i = 1 To mP
+                T = idxP(i)
+                shp(T).MoveToLayer pg.ActiveLayer
+                shp(T).GetBoundingBox x, y, w, h, False
+                shp(T).Move (pg.LeftX + ox + px(T)) - x, _
+                            (pg.TopY - oy - py(T)) - (y + h)
+                If mContAtivo Then
+                    shp(T).GetBoundingBox x, y, w, h, False
+                    mPlN = mPlN + 1
+                    mPlPg(mPlN) = iPag: mPlObj(mPlN) = mPecaObj(T): mPlRot(mPlN) = rotd(T): Set mPlShp(mPlN) = shp(T)
+                    mPlCx(mPlN) = (x + w / 2) - pg.LeftX: mPlCy(mPlN) = pg.TopY - (y + h / 2)
+                    mPlPgW(iPag) = pgW: mPlPgH(iPag) = pgH: Set mPlPagina(iPag) = pg: mPlOk = True
+                End If
+            Next i
+
+            ' contornos do PRINT: um retangulo por objeto, a volta de todas as copias da quantidade
+            If mContAtivo Then
+                Dim oo As Long, got As Boolean, c0 As Double, c1 As Double, c2 As Double, c3 As Double
+                For oo = 1 To UBound(mContP)
+                  For pp = 1 To nPlTot
+                    If ContOn(oo) Then
+                        got = False
+                        For i = 1 To mP
+                            T = idxP(i)
+                            If mPecaObj(T) = oo And plO(T) = pp Then
+                                shp(T).GetBoundingBox x, y, w, h, False
+                                If Not got Then
+                                    c0 = x: c1 = y: c2 = x + w: c3 = y + h: got = True
+                                Else
+                                    If x < c0 Then c0 = x
+                                    If y < c1 Then c1 = y
+                                    If x + w > c2 Then c2 = x + w
+                                    If y + h > c3 Then c3 = y + h
+                                End If
+                            End If
+                        Next i
+                        If got Then DesenharContorno pg, c0 - ContDist(oo), c1 - ContDist(oo), c2 + ContDist(oo), c3 + ContDist(oo)
+                    End If
+                  Next pp
+                Next oo
+            End If
+            Next p
+
+            resumo = resumo & vbCrLf & "Rolo " & Format(rolos(k) / 1000, "0.00") & " m: " & _
+                     m & " peça(s), " & nPlTot & " plano(s)"
+        End If
+    Next k
+
+    If naoCabem > 0 Then
+        resumo = resumo & vbCrLf & vbCrLf & naoCabem & _
+                 " peça(s) não cabem em nenhum rolo (os originais ficam na página 1)."
+    End If
+    PlanificarPecas = resumo
+End Function
+
+
+
+Public Sub TestePDF()
+    MsgBox "Pags=" & ActiveDocument.Pages.Count & vbCrLf & ExportarPDFPartes()
+End Sub
+
+
+' Grava em PDF a(s) página(s) da planificação (de página 2 até à última) no Ambiente de trabalho
+Public Function ExportarPDFPlanificacao() As String
+    On Error GoTo Erro
+    Dim n As Long: n = ActiveDocument.Pages.Count
+    If n < 2 Then Exit Function
+    Dim desk As String
+    desk = CreateObject("WScript.Shell").SpecialFolders("Desktop")
+    Dim nome As String
+    nome = ActiveDocument.Name
+    If InStrRev(nome, ".") > 0 Then nome = Left$(nome, InStrRev(nome, ".") - 1)
+    Dim ficheiro As String
+    ficheiro = desk & "\MUTOH_" & nome & "_" & Format(Now, "yyyymmdd_hhnnss") & ".pdf"
+    With ActiveDocument.PDFSettings
+        .PublishRange = pdfPageRange
+        .PageRange = "2-" & n
+    End With
+    PubPDF ActiveDocument, ficheiro
+    ExportarPDFPlanificacao = vbCrLf & vbCrLf & "PDF gravado em: " & ficheiro
+    Exit Function
+Erro:
+    ExportarPDFPlanificacao = vbCrLf & vbCrLf & "Não consegui gravar o PDF: " & Err.Description
+End Function
+
+
+' PDF não aceita páginas com mais de ~5 m: acima disso grava a escala reduzida (1:2, 1:3...)
+Public Function ExportarPDFEscala() As String
+    Dim n As Long, i As Long, fator As Long, escalou As Boolean
+    Dim maxH As Double, desk As String, nome As String, ficheiro As String, sufixo As String
+    Dim und As cdrUnit, msg As String
+    On Error GoTo Erro
+    n = ActiveDocument.Pages.Count
+    If n < 2 Then Exit Function
+    und = ActiveDocument.Unit
+    ActiveDocument.Unit = cdrMillimeter
+    For i = 2 To n
+        If ActiveDocument.Pages(i).SizeHeight > maxH Then maxH = ActiveDocument.Pages(i).SizeHeight
+    Next i
+    fator = 1
+    If maxH > 5000 Then fator = Int(maxH / 5000) + 1
+    desk = CreateObject("WScript.Shell").SpecialFolders("Desktop")
+    nome = ActiveDocument.Name
+    If InStrRev(nome, ".") > 0 Then nome = Left$(nome, InStrRev(nome, ".") - 1)
+    If fator > 1 Then sufixo = "_escala_1-" & fator
+    ficheiro = desk & "\MUTOH_" & nome & sufixo & "_" & Format(Now, "yyyymmdd_hhnnss") & ".pdf"
+    If fator > 1 Then
+        ActiveDocument.BeginCommandGroup "Easy Print escala PDF"
+        escalou = True
+        For i = 2 To n
+            EscalarPagina ActiveDocument.Pages(i), fator
+        Next i
+        ActiveDocument.EndCommandGroup
+    End If
+    With ActiveDocument.PDFSettings
+        .PublishRange = pdfPageRange
+        .PageRange = "2-" & n
+    End With
+    PubPDF ActiveDocument, ficheiro
+    If escalou Then ActiveDocument.Undo
+    ActiveDocument.Unit = und
+    ExportarPDFEscala = vbCrLf & vbCrLf & "PDF gravado em: " & ficheiro
+    If fator > 1 Then ExportarPDFEscala = ExportarPDFEscala & vbCrLf & "(escala 1:" & fator & " - o PDF não aceita páginas com mais de 5 m)"
+    Exit Function
+Erro:
+    msg = Err.Description
+    On Error Resume Next
+    If escalou Then ActiveDocument.Undo
+    ActiveDocument.Unit = und
+    ExportarPDFEscala = vbCrLf & vbCrLf & "Não consegui gravar o PDF: " & msg
+End Function
+
+' Objetos da página sem as guias (as guias são "shapes" enormes e estragavam a escala)
+Private Function ConteudoPagina(ByVal pg As Page) As ShapeRange
+    Dim r As New ShapeRange, lyr As Layer, s As Shape
+    For Each lyr In pg.Layers
+        For Each s In lyr.Shapes
+            If s.Type <> cdrGuidelineShape Then r.Add s
+        Next s
+    Next lyr
+    Set ConteudoPagina = r
+End Function
+
+Private Sub EscalarPagina(ByVal pg As Page, ByVal f As Long)
+    Dim sr As ShapeRange, g As Shape
+    Dim x As Double, y As Double, w As Double, h As Double
+    Dim x2 As Double, y2 As Double, w2 As Double, h2 As Double
+    Dim l0 As Double, t0 As Double, l1 As Double, t1 As Double
+    pg.Activate
+    Set sr = ConteudoPagina(pg)
+    l0 = pg.LeftX: t0 = pg.TopY
+    If sr.Count > 0 Then
+        Set g = sr.Group
+        g.GetBoundingBox x, y, w, h
+    End If
+    pg.SetSize pg.SizeWidth / f, pg.SizeHeight / f
+    l1 = pg.LeftX: t1 = pg.TopY
+    If Not g Is Nothing Then
+        g.SetSizeEx x + w / 2, y + h / 2, w / f, h / f
+        g.GetBoundingBox x2, y2, w2, h2
+        g.Move (l1 + (x - l0) / f) - x2, (t1 - (t0 - (y + h)) / f) - (y2 + h2)
+    End If
+End Sub
+
+
+' Objeto (1..n) a que pertence a pagina de impressao i (2..n): cada plano tem so um objeto
+Private Function ObjDaPagina(ByVal i As Long) As Long
+    Dim r As Long
+    On Error Resume Next
+    If Not mPlOk Then Exit Function
+    For r = 1 To mPlN
+        If mPlPg(r) = i - 1 Then ObjDaPagina = mPlObj(r): Exit Function
+    Next r
+End Function
+
+' Sufixo do nome do PDF da pagina i: _obj1, _obj2... (e _plano1, _plano2 se um objeto precisar de varias paginas)
+Private Function SufixoPagina(ByVal i As Long, ByVal n As Long) As String
+    Dim o As Long, j As Long, c As Long, seq As Long
+    o = ObjDaPagina(i)
+    If o = 0 Then SufixoPagina = "_pag" & i: Exit Function
+    For j = 2 To n
+        If ObjDaPagina(j) = o Then
+            c = c + 1
+            If j <= i Then seq = seq + 1
+        End If
+    Next j
+    SufixoPagina = "_obj" & o
+    If c > 1 Then SufixoPagina = SufixoPagina & "_plano" & seq
+End Function
+
+' Linha do resumo para o PDF da pagina i: quantos planos o RIP tem de imprimir desse objeto
+Private Function ResumoPlanosObj(ByVal i As Long) As String
+    Dim o As Long
+    o = ObjDaPagina(i)
+    If o = 0 Then Exit Function
+    ResumoPlanosObj = vbCrLf & "   -> Objeto " & o & ": " & PlanosDe(o) & IIf(PlanosDe(o) = 1, " plano", " planos") & " a imprimir no RIP (" & QPlano(o) & " por plano; quantidade pedida " & QtdDe(o) & ")"
+End Function
+
+' PDF do print: UM ficheiro para cada tipo de material (os planos desse material ficam todos no mesmo PDF, uma pagina por plano).
+' Plano com mais de 5 m (o PDF nao aceita paginas maiores): sai num ficheiro so dele, a escala, para o RIP imprimir ampliado.
+Public Function ExportarPDFPartes() As String
+    Dim n As Long, i As Long, j As Long, k As Long, ph As Double, g As Long, ng As Long
+    Dim desk As String, base As String, ficheiro As String, lista As String, msg As String
+    Dim und As cdrUnit, aberto As Boolean, esc As Long, rng As String, nP As Long, grande As Boolean
+    Dim suf As String, seq As Long
+    On Error GoTo Erro
+    n = ActiveDocument.Pages.Count
+    If n < 2 Then Exit Function
+    und = ActiveDocument.Unit
+    ActiveDocument.Unit = cdrMillimeter
+    desk = PastaCliente()
+    base = desk & "\" & NomeBase() & "_PRINT"
+    ng = mMatN
+    For g = 0 To ng                 ' um PDF por material (0 = paginas sem material escolhido)
+        rng = "": nP = 0: grande = False
+        For i = 2 To n
+            If MatDaPagina(i) = g Then
+                nP = nP + 1
+                If Len(rng) > 0 Then rng = rng & ","
+                rng = rng & CStr(i)
+                If ActiveDocument.Pages(i).SizeHeight > 5000 Then grande = True
+            End If
+        Next i
+        If nP > 0 Then
+            suf = ""
+            If g > 0 And ng > 1 Then suf = "_" & MatFich(g)
+            If Not grande Then
+                ficheiro = base & suf & ".pdf"
+                QualidadeMaxima
+                With ActiveDocument.PDFSettings
+                    .PublishRange = pdfPageRange
+                    .PageRange = rng
+                End With
+                PubPDF ActiveDocument, ficheiro
+                lista = lista & vbCrLf & ficheiro & ResumoMat(g, nP)
+            Else
+                seq = 0
+                For i = 2 To n
+                  If MatDaPagina(i) = g Then
+                    seq = seq + 1
+                    ph = ActiveDocument.Pages(i).SizeHeight
+                    k = -Int(-ph / 5000)
+                    If k < 1 Then k = 1
+                    esc = 1
+                    If PDF_LONGO_ESCALA And k > 1 Then esc = k: k = 1
+                    If esc > mEscala Then mEscala = esc
+                    For j = 1 To k
+                        ficheiro = base & suf
+                        If nP > 1 Then ficheiro = ficheiro & "_plano" & seq
+                        If k > 1 Then ficheiro = ficheiro & "_parte_" & j & "-de-" & k
+                        If esc > 1 Then ficheiro = ficheiro & "_ESCALA_1-" & esc & "_imprimir_a_" & (esc * 100) & "pc"
+                        ficheiro = ficheiro & ".pdf"
+                        If k > 1 Then
+                            ActiveDocument.BeginCommandGroup "Easy Print parte PDF"
+                            aberto = True
+                            MoverParte ActiveDocument.Pages(i), j, k
+                            ActiveDocument.EndCommandGroup
+                            aberto = False
+                        End If
+                        If esc > 1 Then
+                            ActiveDocument.BeginCommandGroup "Easy Print escala PDF"
+                            aberto = True
+                            EscalarPagina ActiveDocument.Pages(i), esc
+                            ActiveDocument.EndCommandGroup
+                            aberto = False
+                        End If
+                        QualidadeMaxima
+                        With ActiveDocument.PDFSettings
+                            .PublishRange = pdfPageRange
+                            .PageRange = CStr(i)
+                        End With
+                        PubPDF ActiveDocument, ficheiro
+                        If k > 1 Or esc > 1 Then ActiveDocument.Undo
+                        lista = lista & vbCrLf & ficheiro & ResumoPlanosObj(i)
+                        If esc > 1 Then lista = lista & vbCrLf & "   (escala 1:" & esc & ": no RIP imprimir a " & (esc * 100) & " %)"
+                    Next j
+                  End If
+                Next i
+            End If
+        End If
+    Next g
+    ActiveDocument.Unit = und
+    ExportarPDFPartes = vbCrLf & vbCrLf & "PDF gravado em:" & lista
+    Exit Function
+Erro:
+    msg = Err.Description
+    On Error Resume Next
+    If aberto Then ActiveDocument.EndCommandGroup
+    ActiveDocument.Unit = und
+    ExportarPDFPartes = vbCrLf & vbCrLf & "N" & ChrW(227) & "o consegui gravar o PDF: " & msg & lista
+End Function
+
+' Linha do resumo do PDF de um material: quantos planos o RIP tem de imprimir
+Private Function ResumoMat(ByVal g As Long, ByVal nP As Long) As String
+    If g < 1 Then
+        ResumoMat = vbCrLf & "   -> " & nP & IIf(nP = 1, " plano", " planos")
+    Else
+        ResumoMat = vbCrLf & "   -> " & MatNomeI(g) & ": " & MatPlanosI(g) & IIf(MatPlanosI(g) = 1, " plano", " planos") & _
+                    " a imprimir no RIP (" & nP & IIf(nP = 1, " p" & ChrW(225) & "gina", " p" & ChrW(225) & "ginas") & " no PDF)"
+    End If
+End Function
+
+' Metros quadrados de vinil/laminação, área de impressão e aproveitamento (para o menu e para o resumo)
+Private Sub InfoImpressao()
+    Dim k As Long, i As Long, wp As Double, hp As Double, tot As Double, areaP As Double
+    Dim rolo As Double, lg As Double, x As Double, y As Double, w As Double, h As Double
+    Dim und As cdrUnit
+    On Error Resume Next
+    mInfoImp = "": mApr = 0
+    und = ActiveDocument.Unit
+    ActiveDocument.Unit = cdrMillimeter
+    For k = 2 To ActiveDocument.Pages.Count
+        wp = ActiveDocument.Pages(k).SizeWidth / 1000: hp = ActiveDocument.Pages(k).SizeHeight / 1000
+        tot = tot + wp * hp
+        If k = 2 Then rolo = wp: lg = hp
+    Next k
+    If Not mOrig Is Nothing Then
+        For i = 1 To mOrig.Count
+            mOrig(i).GetBoundingBox x, y, w, h, False
+            areaP = areaP + (w / 1000) * (h / 1000) * QPlano(i)   ' so o plano unico
+        Next i
+    End If
+    ActiveDocument.Unit = und
+    If tot <= 0 Then Exit Sub
+    mApr = areaP / tot * 100
+    mResRolo = rolo: mResLg = lg: mResTot = tot: mResAreaP = areaP
+    mInfoImp = "Rolo de " & Format(rolo, "0.00") & " m x " & Format(lg, "0.00") & " m de comprimento" & vbCr & _
+               "Vinil: " & Format(tot, "0.00") & " m²        Laminação (se levar): " & Format(tot, "0.00") & " m²" & vbCr & _
+               "Área de impressão (peças): " & Format(areaP, "0.00") & " m²        Aproveitamento: " & Format(mApr, "0") & " %"
+    mInfoImp = mInfoImp & vbCr & "Planos a imprimir: " & PlanosAImprimir()
+    If mEscala > 1 Then mInfoImp = mInfoImp & vbCr & "PDF à escala 1:" & mEscala & "  (no RIP imprimir a " & (mEscala * 100) & " %)"
+End Sub
+
+' PDF sem reduzir a resolução das imagens (o que a versão do Corel aceitar)
+' PDF da folha de servico: so texto, caixas e miniaturas pequenas. Comprime as imagens (150 dpi, JPEG 75) para o ficheiro
+' ficar com poucas centenas de KB em vez de 3-4 MB. O texto continua texto (selecionavel) e com as fontes incluidas.
+Private Sub QualidadeFicha()
+    Dim o As Object
+    On Error Resume Next
+    Set o = ActiveDocument.PDFSettings
+    CallByName o, "DownsampleColor", VbLet, True
+    CallByName o, "DownsampleGray", VbLet, True
+    CallByName o, "DownsampleMono", VbLet, True
+    CallByName o, "ColorResolution", VbLet, 150
+    CallByName o, "GrayResolution", VbLet, 150
+    CallByName o, "MonoResolution", VbLet, 300
+    CallByName o, "JPEGQualityFactor", VbLet, 75
+    CallByName o, "SubsetFonts", VbLet, True               ' so as letras usadas (as fontes inteiras pesam centenas de KB)
+    CallByName o, "SubsetPct", VbLet, 100
+    CallByName o, "TextAsCurves", VbLet, False
+    CallByName o, "EmbedFonts", VbLet, True
+    ' sem escritas de cor: ver a nota em QualidadeMaxima (estragavam a separacao CutContour do PDF seguinte)
+End Sub
+
+Private Sub QualidadeMaxima()
+    Dim o As Object, nm As Variant
+    On Error Resume Next
+    Set o = ActiveDocument.PDFSettings
+    ' NAO carregar nenhum estilo aqui: as definicoes da janela "Publish to PDF" do Corel e que mandam.
+    ' 25/11/2026: estavam em PDF/X-1a:2001 com "Output color: CMYK" - o PDF/X-1a OBRIGA a CMYK e era isso
+    ' que achatava a cor direta CutContour. Passou a Acrobat 9.0 + "Output color: Native" na janela do Corel.
+    ' sem marcas de corte/registo/barras: o plano vai inteiro para o rolo
+    For Each nm In Array("CropMarks", "RegistrationMarks", "DensitometerScales", "ColorBars", "BleedMarks")
+        CallByName o, CStr(nm), VbLet, False
+    Next nm
+    Err.Clear
+    For Each nm In Array("DownsampleColor", "DownsampleGray", "DownsampleMono")
+        CallByName o, CStr(nm), VbLet, False
+    Next nm
+    CallByName o, "JPEGQualityFactor", VbLet, 100
+    ' PDF editavel: o texto fica texto (nao vira curvas) e as fontes vao incluidas
+    CallByName o, "TextAsCurves", VbLet, False
+    CallByName o, "EmbedFonts", VbLet, True
+    ' NAO escrever NADA da cor aqui (ColorMode / ConvertSpotColors / UseColorProfile).
+    ' 25/11/2026: bastava escrever uma dessas propriedades pelo VBA para o Corel voltar a ligar o perfil de cor
+    ' e a linha CutContour sair achatada em CMYK (0,0353 0,9412 0 0 K) em vez da separacao "CutContour".
+    ' Sem essas escritas, valem as definicoes da janela "Publish to PDF" do Corel, que ficaram assim:
+    ' Compatibility = Acrobat 9.0 (o PDF/X-1a obriga a CMYK), Output color = Native, Embed color profile = desligado.
+    DiagSpotPDF o
+End Sub
+
+' Diagnostico (vai para servico.log): le as opcoes de cor do PDF para descobrir qual mantem o CutContour como cor direta
+Private Sub DiagSpotPDF(ByVal o As Object)
+    Dim nm As Variant, v As Variant, r As String
+    On Error Resume Next
+    For Each nm In Array("ConvertSpotColors", "PreserveSpotColors", "SpotColors", "ColorMode", "UseColorProfile", "ColorProfile", "ProofSettings", "UseDocColorSettings", "OutputColor", "PDFVersion", "Overprints", "PreserveOverprint")
+        Err.Clear: v = Empty
+        v = CallByName(o, CStr(nm), VbGet)
+        If Err.Number <> 0 Then
+            r = r & nm & "=ERR" & Err.Number & " "
+        Else
+            r = r & nm & "=" & CStr(v) & " "
+        End If
+    Next nm
+    LogServico "PDFSettings: " & r
+End Sub
+
+Private Sub MoverParte(ByVal pg As Page, ByVal j As Long, ByVal k As Long)
+    Dim sr As ShapeRange, g As Shape
+    Dim l0 As Double, t0 As Double, l1 As Double, t1 As Double, partH As Double
+    pg.Activate
+    partH = pg.SizeHeight / k
+    l0 = pg.LeftX: t0 = pg.TopY
+    Set sr = ConteudoPagina(pg)
+    If sr.Count > 0 Then Set g = sr.Group
+    pg.SetSize pg.SizeWidth, partH
+    l1 = pg.LeftX: t1 = pg.TopY
+    If Not g Is Nothing Then g.Move l1 - l0, (t1 - t0) + (j - 1) * partH
+End Sub
+
+
+'------------------------------------------------------- Folha de obra ---
+' Número sequencial do trabalho: dado pelo servidor EasyPrint (no PRODUÇÃO), igual para todos os PCs.
+' gravar=False: só mostra o próximo número (pré-visualização), não gasta nada.
+' gravar=True : o servidor reserva o número (um pedido de cada vez, nunca repete) e cria logo a ficha.
+' Sem servidor NÃO inventa número: avisa e devolve "" (quem chama cancela a ficha).
+Private Function ProximoNumero(Optional ByVal gravar As Boolean = True) As String
+    Dim r As String, n As Long
+    If Len(mEditNum) > 0 Then ProximoNumero = Format(Val(mEditNum), "0000"): Exit Function   ' editar ficha antiga: mantem o numero e nao gasta o contador
+    If Not gravar Then
+        r = HttpGetTxt(UrlEasyPrint() & "/api/numero/proximo")
+        n = Val(r)
+        If n > 0 Then ProximoNumero = Format(n, "0000") Else ProximoNumero = "----"
+        Exit Function
+    End If
+    Do
+        r = HttpPostTxt(UrlEasyPrint() & "/api/numero/reservar", "cliente=" & KvV(mCli) & vbLf & "descricao=" & KvV(mDescT) & vbLf & "pc=" & Environ("COMPUTERNAME") & vbLf)
+        n = Val(r)
+        If n > 0 Then ProximoNumero = Format(n, "0000"): Exit Function
+        LogServico "numero: servidor sem resposta (" & UrlEasyPrint() & ")"
+        If MsgBox("N" & ChrW(227) & "o consegui obter o n" & ChrW(250) & "mero da ficha do servidor EasyPrint." & vbCrLf & _
+                  "Endere" & ChrW(231) & "o: " & UrlEasyPrint() & vbCrLf & vbCrLf & _
+                  "Confirme que o PC PRODU" & ChrW(199) & ChrW(195) & "O est" & ChrW(225) & " ligado e o Tailscale ativo neste PC." & vbCrLf & _
+                  "Tentar de novo?  (Cancelar = n" & ChrW(227) & "o cria a ficha)", vbRetryCancel + vbExclamation, TITULO) = vbCancel Then
+            ProximoNumero = "": Exit Function
+        End If
+        mUrlEP = ""   ' volta a procurar o servidor
+    Loop
+End Function
+
+Private Function HttpPostTxt(ByVal url As String, ByVal corpo As String) As String
+    Dim http As Object, st As Object, bin As Variant
+    On Error GoTo Fim
+    Set st = CreateObject("ADODB.Stream")
+    st.Type = 2: st.Charset = "utf-8": st.Open: st.WriteText corpo
+    st.Position = 0: st.Type = 1: st.Position = 3: bin = st.Read: st.Close   ' sem BOM
+    Set http = CreateObject("MSXML2.ServerXMLHTTP.6.0")
+    http.setTimeouts 2000, 2000, 4000, 8000
+    http.Open "POST", url, False
+    http.setRequestHeader "Content-Type", "text/plain; charset=utf-8"
+    http.setRequestHeader "X-Utilizador", IIf(Len(mResp) > 0, mResp, Environ("USERNAME"))
+    If Len(mPinEP) > 0 Then http.setRequestHeader "X-Pin", mPinEP
+    http.send bin
+    If http.Status <> 200 And http.Status <> 201 Then Exit Function
+    HttpPostTxt = http.responseText
+    Exit Function
+Fim:
+    ' o Corel nao chegou ao servidor (ex.: bloqueado na firewall de proposito): tenta por curl.exe, que e outro programa
+    LogServico "HttpPostTxt " & url & ": erro " & Err.Number & " - a tentar curl"
+    HttpPostTxt = CurlPostBin(url, bin)
+End Function
+
+' Imagem da página do rolo (para o menu e para a folha de obra)
+Private Function GerarPreviewRolo() As String
+    Dim pg As Page, p As String, ef As ExportFilter
+    Dim w As Double, h As Double, pw As Long, ph As Long
+    On Error Resume Next
+    p = Environ("TEMP") & "\mutoh_rolo.jpg"
+    Kill p
+    Set pg = ActiveDocument.Pages(ActiveDocument.Pages.Count)
+    pg.Activate
+    w = pg.SizeWidth: h = pg.SizeHeight
+    If w <= 0 Or h <= 0 Then Exit Function
+    If h >= w Then
+        ph = PX_PREV_ROLO: pw = CLng(PX_PREV_ROLO * w / h)
+    Else
+        pw = PX_PREV_ROLO: ph = CLng(PX_PREV_ROLO * h / w)
+    End If
+    If pw < 2 Then pw = 2
+    If ph < 2 Then ph = 2
+    Set ef = ActiveDocument.ExportBitmap(p, cdrJPEG, cdrCurrentPage, cdrRGBColorImage, pw, ph, 96, 96)
+    ef.Finish
+    If Len(Dir(p)) > 0 Then GerarPreviewRolo = p
+End Function
+
+' Caixa de opção desenhada: quadrado cheio com a cor do material quando escolhida, vazio e cinzento quando não
+Private Function Sel(ByVal mat As String, ByVal texto As String) As Boolean
+    Sel = InStr(1, vbLf & mat & vbLf, vbLf & texto & vbLf) > 0
+End Function
+
+Private Sub Opcao(ByVal lyr As Layer, ByVal L As Double, ByVal T As Double, ByVal x As Double, ByVal y As Double, _
+                  ByVal marcado As Boolean, ByVal texto As String, ByVal r As Long, ByVal g As Long, ByVal bl As Long, _
+                  Optional ByVal tam As Double = 8.5)
+    Dim q As Double: q = tam * 0.38
+    If marcado Then
+        Retang lyr, L, T, x, y + 0.2, q, q, r, g, bl, r, g, bl
+        Retang lyr, L, T, x + q * 0.28, y + 0.2 + q * 0.28, q * 0.44, q * 0.44, 255, 255, 255, 255, 255, 255
+        TxtC lyr, L, T, x + q + 1.6, y - 0.2, 40, q + 1, texto, tam, True, 25, 35, 60
+    Else
+        Retang lyr, L, T, x, y + 0.2, q, q, 255, 255, 255, 170, 175, 185
+        TxtC lyr, L, T, x + q + 1.6, y - 0.2, 40, q + 1, texto, tam, False, 150, 155, 165
+    End If
+End Sub
+
+Private Function Marca(ByVal mat As String, ByVal texto As String) As String
+    If InStr(1, vbLf & mat & vbLf, vbLf & texto & vbLf) > 0 Then Marca = "[X] " Else Marca = "[  ] "
+End Function
+
+Private Function Txt(ByVal lyr As Layer, ByVal L As Double, ByVal T As Double, _
+                     ByVal x As Double, ByVal y As Double, ByVal w As Double, ByVal h As Double, _
+                     ByVal s As String, ByVal tam As Double, ByVal negrito As Boolean) As Shape
+    Dim sh As Shape
+    Set sh = lyr.CreateParagraphText(L + x, T - y, L + x + w, T - y - h, s)
+    sh.Text.Story.Font = "Arial"
+    sh.Text.Story.Size = tam
+    sh.Text.Story.Bold = negrito
+    Set Txt = sh
+End Function
+
+' Imagem do que vai ser impresso (só os objetos da página do rolo)
+' Exporta o que está em "sr" como JPG; o lado maior fica com cerca de maxpx pixéis
+' (só se indica a resolução, para a imagem nunca ficar deformada)
+Private Function ExportarSel(ByVal sr As ShapeRange, ByVal p As String, ByVal maxpx As Long) As String
+    Dim x As Double, y As Double, w As Double, h As Double, m As Double, dpi As Double
+    Dim ef As ExportFilter, und As cdrUnit
+    On Error Resume Next
+    Kill p
+    und = ActiveDocument.Unit
+    ActiveDocument.Unit = cdrMillimeter
+    sr.GetBoundingBox x, y, w, h
+    ActiveDocument.Unit = und
+    If w <= 0 Or h <= 0 Then Exit Function
+    If w > h Then m = w Else m = h
+    dpi = maxpx / (m / 25.4)
+    If dpi < 10 Then dpi = 10
+    If dpi > 150 Then dpi = 150
+    sr.CreateSelection
+    Set ef = ActiveDocument.ExportBitmap(p, cdrJPEG, cdrSelection, cdrRGBColorImage, 0, 0, dpi, dpi)
+    ef.Finish
+    If Len(Dir(p)) > 0 Then ExportarSel = p
+End Function
+
+Private Function GerarPreviewConteudo() As String
+    Dim pg As Page, sr As ShapeRange
+    On Error Resume Next
+    Set pg = ActiveDocument.Pages(ActiveDocument.Pages.Count)
+    pg.Activate
+    Set sr = ConteudoPagina(pg)
+    If sr.Count = 0 Then Exit Function
+    ' no preview as linhas de corte vao mais grossas para se verem (largura em mm, seja qual for a unidade do documento)
+    Dim ic As Long, undP As cdrUnit
+    undP = ActiveDocument.Unit: ActiveDocument.Unit = cdrMillimeter
+    For ic = 1 To sr.Count
+        If sr(ic).Name = "CutContour" Then sr(ic).Outline.SetProperties 0.4
+    Next ic
+    ActiveDocument.Unit = undP
+    GerarPreviewConteudo = ExportarSel(sr, Environ("TEMP") & "\mutoh_rolo.jpg", PX_PREV_ROLO)
+    ActiveDocument.Unit = cdrMillimeter
+    For ic = 1 To sr.Count
+        If sr(ic).Name = "CutContour" Then sr(ic).Outline.SetProperties LARG_CORTE
+    Next ic
+    ActiveDocument.Unit = undP
+End Function
+
+' Um preview por plano (paginas "Rolo ... plano k"), para a ficha mostrar todos os planos e nao so o ultimo
+Private Sub GerarPreviewsPlanos()
+    Dim k As Long, sr As ShapeRange, ic As Long, und As cdrUnit, p As String
+    On Error Resume Next
+    mPrevPagN = 0
+    If Not PLANOS_SEPARADOS Or mPlNPag < 2 Then Exit Sub
+    ReDim mPrevPag(1 To mPlNPag)
+    und = ActiveDocument.Unit: ActiveDocument.Unit = cdrMillimeter
+    For k = 1 To mPlNPag
+        If Not mPlPagina(k) Is Nothing Then
+            mPlPagina(k).Activate
+            Set sr = ConteudoPagina(mPlPagina(k))
+            If sr.Count > 0 Then
+                For ic = 1 To sr.Count
+                    If sr(ic).Name = "CutContour" Then sr(ic).Outline.SetProperties 0.4
+                Next ic
+                p = ExportarSel(sr, Environ("TEMP") & "\mutoh_rolo_" & k & ".jpg", 500)
+                For ic = 1 To sr.Count
+                    If sr(ic).Name = "CutContour" Then sr(ic).Outline.SetProperties LARG_CORTE
+                Next ic
+                mPrevPag(k) = p
+            End If
+        End If
+    Next k
+    mPrevPagN = mPlNPag
+    ActiveDocument.Pages(ActiveDocument.Pages.Count).Activate
+    ActiveDocument.Unit = und
+End Sub
+
+' Preview da ficha: um plano = a imagem do rolo; varios planos = todos empilhados na caixa (cada um com a sua altura)
+Private Sub PreviewFicha(ByVal lyr As Layer, ByVal L As Double, ByVal T As Double)
+    Dim k As Long, n As Long, hh As Double
+    On Error Resume Next
+    n = mPrevPagN
+    If n < 2 Then
+        Colocar lyr, L, T, mPrev, 140, 163, 53, 40
+        Exit Sub
+    End If
+    hh = 40 / n
+    For k = 1 To n
+        If Len(mPrevPag(k)) > 0 Then Colocar lyr, L, T, mPrevPag(k), 140, 163 + (k - 1) * hh, 53, hh - 0.6
+    Next k
+End Sub
+
+' Imagem de um grupo original (página 1), para a folha de obra
+Private Function GerarThumb(ByVal i As Long) As String
+    Dim sr As New ShapeRange
+    On Error Resume Next
+    mOrig(i).Page.Activate
+    sr.Add mOrig(i)
+    GerarThumb = ExportarSel(sr, Environ("TEMP") & "\mutoh_p" & i & ".jpg", PX_THUMB_FICHA)
+End Function
+
+' Primeira placa escolhida na janela do bleed (para vir já preenchida nos materiais)
+Private Function PrimeiraPlaca() As String
+    Dim i As Long
+    On Error Resume Next
+    For i = 1 To UBound(mPlacas)
+        If Len(mPlacas(i)) > 0 Then
+            PrimeiraPlaca = mPlacas(i)
+            Exit Function
+        End If
+    Next i
+End Function
+
+' Importa a imagem e põe-na centrada numa caixa (x0,y0 = canto sup. esquerdo, em mm
+' a partir do canto sup. esquerdo da página), sempre proporcional
+Private Sub Colocar(ByVal lyr As Layer, ByVal L As Double, ByVal T As Double, ByVal caminho As String, _
+                    ByVal x0 As Double, ByVal y0 As Double, ByVal mw As Double, ByVal mh As Double)
+    Dim pic As Shape, x As Double, y As Double, w As Double, h As Double, fz As Double
+    If Len(caminho) = 0 Then Exit Sub
+    ' a imagem importada e a que ficou NOVA no topo da camada (antes usava ActiveShape, que podia ainda ser a imagem anterior:
+    ' a anterior era redimensionada outra vez e a nova ficava enorme por cima da folha)
+    Dim n0 As Long, k As Long, tmr As Single, okImp As Boolean
+    On Error Resume Next
+    n0 = lyr.Shapes.Count
+    lyr.Import caminho
+    DoEvents
+    tmr = Timer
+    Do
+        If lyr.Shapes.Count > n0 Then
+            For k = 1 To lyr.Shapes.Count - n0
+                If lyr.Shapes(k).Type = cdrBitmapShape Then Set pic = lyr.Shapes(k): okImp = True: Exit For
+            Next k
+        End If
+        If okImp Then Exit Do
+        DoEvents
+    Loop While Abs(Timer - tmr) < 6
+    On Error GoTo 0
+    If Not okImp Then Exit Sub
+    pic.GetBoundingBox x, y, w, h
+    If w <= 0 Or h <= 0 Then Exit Sub
+    fz = mw / w
+    If mh / h < fz Then fz = mh / h
+    pic.SetSize w * fz, h * fz
+    pic.GetBoundingBox x, y, w, h
+    pic.Move (L + x0 + (mw - w) / 2) - x, (T - y0) - (y + h)
+    mLogoDir = x0 + (mw + w) / 2
+End Sub
+
+' Rectângulo com preenchimento (fr,fg,fb) e contorno (cr,cg,cb); x,y = canto sup. esq. em mm
+Private Function Retang(ByVal lyr As Layer, ByVal L As Double, ByVal T As Double, _
+                        ByVal x As Double, ByVal y As Double, ByVal w As Double, ByVal h As Double, _
+                        ByVal fr As Long, ByVal fg As Long, ByVal fb As Long, _
+                        ByVal cr As Long, ByVal cg As Long, ByVal cb As Long) As Shape
+    Dim sh As Shape, s2 As Shape, r As Double
+    If mArredondar And x > 0.5 And w >= 3 And h >= 3 Then
+        ' cantos um pouco arredondados e sombra leve nos cartoes grandes
+        r = 1.2
+        If r > h / 4 Then r = h / 4
+        If r > w / 4 Then r = w / 4
+        If w >= 15 And h >= 12 Then
+            Set s2 = lyr.CreateRectangle2(L + x + 0.7, T - y - h - 0.7, w, h, r, r, r, r)
+            s2.Fill.UniformColor.RGBAssign 205, 205, 210
+            s2.Outline.SetNoOutline
+        End If
+        Set sh = lyr.CreateRectangle2(L + x, T - y - h, w, h, r, r, r, r)
+    Else
+        Set sh = lyr.CreateRectangle(L + x, T - y, L + x + w, T - y - h)
+    End If
+    sh.Fill.UniformColor.RGBAssign fr, fg, fb
+    sh.Outline.Width = 0.3
+    sh.Outline.Color.RGBAssign cr, cg, cb
+    Set Retang = sh
+End Function
+
+' Uma linha do bloco Folha de trabalho: rotulo a branco a esquerda e valor numa faixa branca fina (4,8 mm)
+Private Sub LinhaFolha(ByVal lyr As Layer, ByVal L As Double, ByVal T As Double, ByVal y As Double, _
+                       ByVal xv As Double, ByVal wv As Double, ByVal rotulo As String, ByVal valor As String, _
+                       ByVal tam As Double, ByVal negrito As Boolean)
+    TxtMeio lyr, L, T, 17, y, 26, 4, rotulo, 7, True, 255, 255, 255
+    Retang lyr, L, T, xv, y, wv, 4, 255, 255, 255, 255, 255, 255
+    TxtMeio lyr, L, T, xv, y, wv, 4, valor, tam, negrito, 0, 0, 0, (wv < 40)
+End Sub
+
+' Texto numa linha, centrado na altura da caixa (x,y,w,h em mm a partir do canto sup. esq.);
+' encolhe se nao couber na largura; centrarX = centrado tambem na largura
+Private Sub TxtMeio(ByVal lyr As Layer, ByVal L As Double, ByVal T As Double, _
+                    ByVal x As Double, ByVal y As Double, ByVal w As Double, ByVal h As Double, _
+                    ByVal s As String, ByVal tam As Double, ByVal negrito As Boolean, _
+                    ByVal r As Long, ByVal g As Long, ByVal b As Long, Optional ByVal centrarX As Boolean = False)
+    Dim sh As Shape, bx As Double, by As Double, bw As Double, bh As Double, pad As Double
+    On Error Resume Next
+    If Len(s) = 0 Then Exit Sub
+    pad = 1.2
+    Set sh = lyr.CreateArtisticText(L + x + pad, T - y - h / 2, s)
+    sh.Text.Story.Font = "Arial"
+    sh.Text.Story.Size = tam
+    sh.Text.Story.Bold = negrito
+    sh.Text.Story.Fill.UniformColor.RGBAssign r, g, b
+    sh.GetBoundingBox bx, by, bw, bh
+    If bw > w - 2 * pad And bw > 0 Then
+        sh.SetSize (w - 2 * pad), bh * (w - 2 * pad) / bw
+        sh.GetBoundingBox bx, by, bw, bh
+    End If
+    If centrarX Then
+        sh.Move (L + x + (w - bw) / 2) - bx, (T - y - h / 2) - (by + bh / 2)
+    Else
+        sh.Move (L + x + pad) - bx, (T - y - h / 2) - (by + bh / 2)
+    End If
+End Sub
+
+' Texto com cor
+Private Sub TxtC(ByVal lyr As Layer, ByVal L As Double, ByVal T As Double, _
+                 ByVal x As Double, ByVal y As Double, ByVal w As Double, ByVal h As Double, _
+                 ByVal s As String, ByVal tam As Double, ByVal negrito As Boolean, _
+                 ByVal r As Long, ByVal g As Long, ByVal b As Long)
+    Dim sh As Shape
+    Set sh = Txt(lyr, L, T, x, y, w, h, s, tam, negrito)
+    On Error Resume Next
+    sh.Text.Story.Fill.UniformColor.RGBAssign r, g, b
+End Sub
+
+' Caixa com faixa de título colorida
+Private Sub Caixa(ByVal lyr As Layer, ByVal L As Double, ByVal T As Double, _
+                  ByVal x As Double, ByVal y As Double, ByVal w As Double, ByVal h As Double, _
+                  ByVal r As Long, ByVal g As Long, ByVal b As Long, ByVal titulo As String)
+    Retang lyr, L, T, x, y, w, h, 248, 248, 250, r, g, b
+    Retang lyr, L, T, x, y, w, 6.5, r, g, b, r, g, b
+    TxtC lyr, L, T, x + 2, y + 0.8, w - 4, 5, titulo, 8.5, True, 255, 255, 255
+End Sub
+
+' Escala que o PDF de impressao vai levar (paginas com mais de 5 m saem a 1:N)
+Private Function CalcEscala() As Long
+    Dim k As Long, kk As Long, und As cdrUnit
+    On Error Resume Next
+    CalcEscala = 1
+    und = ActiveDocument.Unit
+    ActiveDocument.Unit = cdrMillimeter
+    For k = 2 To ActiveDocument.Pages.Count
+        kk = -Int(-ActiveDocument.Pages(k).SizeHeight / 5000)
+        If PDF_LONGO_ESCALA And kk > CalcEscala Then CalcEscala = kk
+    Next k
+    ActiveDocument.Unit = und
+End Function
+
+' Mostra a janela Folha de trabalho / Materiais e guarda as respostas
+Private Sub PerguntarFolha()
+    Dim f As frmMateriais, lb As MSForms.Label
+    mVoltarFolha = False: mImprimir = False: mMsgImp = ""
+    mFolhaOk = False: mCli = "": mDescT = "": mDEntrega = "": mMatSel = "": mObsSel = "": mResp = ""
+    mDFicha = Now
+    Set f = New frmMateriais
+    f.Preparar mPrev, "Servi" & ChrW(231) & "o n.º " & mNumero
+    If Len(mInfoImp) > 0 Then f.DefinirResumo mResRolo, mResLg, mResTot, mResTot, mResAreaP, mApr, CLng(mEscala): f.DefinirPlacasM2 ListaPlacasM2()
+    If mTemCache Then f.Restaurar mcMat, mcCli, mcDesc, mcEnt, mcResp, mcObs
+    f.ImpObjetos = ImpObjetosTxt()       ' a impressao (vinil/laminacao) ja foi escolhida objeto a objeto
+    Do
+        f.PedirVer = False
+        f.Show
+        If f.PedirVer Then
+            EditarPreviewCorel True
+            mPrev = GerarPreviewConteudo()       ' o desenho mudou: refaz a imagem do preview da ficha
+            GerarPreviewsPlanos: CalcularMateriais      ' e os previews de cada plano/material
+            f.AtualizarPreview mPrev
+        End If
+    Loop While f.PedirVer
+    mVoltarFolha = f.Voltar
+    If mVoltarFolha Then mcMat = f.Materiais: mcCli = f.Cliente: mcDesc = f.DescTrabalho: mcEnt = f.DataEntrega: mcResp = f.Responsavel: mcObs = f.obs: mTemCache = True
+    If Not f.Cancelado Then
+        mFolhaOk = True
+        mImprimir = f.Imprimir
+        mMatSel = JuntarMat(f.Materiais, ImpObjetosTxt()): mObsSel = f.obs
+        mCli = f.Cliente: mDescT = f.DescTrabalho: mDFicha = f.DataFicha: mDEntrega = f.DataEntrega: mResp = f.Responsavel
+    End If
+    Unload f
+End Sub
+
+' Nome dos ficheiros: CLIENTE_NUMERO_DESCRICAO (sem caracteres invalidos)
+Private Function NomeBase() As String
+    Dim c As String, d As String
+    c = NomeLimpo(mCli, 40)
+    If Len(c) = 0 Then
+        c = ActiveDocument.Name
+        If InStrRev(c, ".") > 0 Then c = Left$(c, InStrRev(c, ".") - 1)
+        c = NomeLimpo(c, 40)
+    End If
+    NomeBase = c & "_" & mNumero
+    d = NomeLimpo(mDescT, 50)
+    If Len(d) > 0 Then NomeBase = NomeBase & "_" & d
+End Function
+
+Private Function NomeLimpo(ByVal s As String, ByVal maxLen As Long) As String
+    Dim i As Long, ch As String, r As String
+    s = Trim$(s)
+    For i = 1 To Len(s)
+        ch = Mid$(s, i, 1)
+        If InStr("\/:*?""<>|", ch) > 0 Or AscW(ch) < 32 Then
+            r = r & "-"
+        ElseIf ch = " " Then
+            r = r & "_"
+        Else
+            r = r & ch
+        End If
+    Next i
+    Do While InStr(r, "__") > 0: r = Replace(r, "__", "_"): Loop
+    If Len(r) > maxLen Then r = Left$(r, maxLen)
+    Do While Right$(r, 1) = "_" Or Right$(r, 1) = "." Or Right$(r, 1) = "-"
+        r = Left$(r, Len(r) - 1)
+    Loop
+    NomeLimpo = r
+End Function
+
+' Botao Print da folha final. A impressora vem de impressora.txt (1.a linha), na pasta do plugin:
+'   - vazio / sem ficheiro = impressora predefinida do Windows
+'   - o nome de uma impressora (como aparece no Windows)
+'   - PDF = nao imprime: copia a folha de obra (PDF) para o Ambiente de trabalho (para testar sem impressora)
+Private Sub ImprimirFolha(ByVal doc As Document, ByVal pg As Long, ByVal pdf As String)
+    Dim nome As String, f As Integer, desk As String, dest As String, i As Long
+    On Error GoTo Erro
+    mMsgImp = ""
+    If Len(Dir(PB() & "\impressora.txt")) > 0 Then
+        f = FreeFile
+        Open PB() & "\impressora.txt" For Input As #f
+        If Not EOF(f) Then Line Input #f, nome
+        Close #f
+    End If
+    nome = Trim$(nome)
+    If UCase$(nome) = "PDF" Then
+        desk = CreateObject("WScript.Shell").SpecialFolders("Desktop")
+        dest = desk & "\" & Mid$(pdf, InStrRev(pdf, "\") + 1)
+        FileCopy pdf, dest
+        mMsgImp = vbCrLf & "Print: PDF copiado para o Ambiente de trabalho (" & dest & ")"
+        Exit Sub
+    End If
+    If Len(nome) > 0 Then
+        For i = 1 To Application.Printers.Count
+            If StrComp(Application.Printers(i).Name, nome, vbTextCompare) = 0 Then
+                CallByName doc.PrintSettings, "Printer", VbSet, Application.Printers(i)
+                Exit For
+            End If
+        Next i
+        If i > Application.Printers.Count Then Err.Raise 5, , "impressora '" & nome & "' n" & ChrW(227) & "o encontrada"
+    End If
+    With doc.PrintSettings
+        .PrintRange = prnPageRange
+        .PageRange = CStr(pg)
+        .Copies = 1
+    End With
+    doc.PrintOut
+    mMsgImp = vbCrLf & "Print: folha de obra enviada para " & IIf(Len(nome) > 0, nome, "a impressora predefinida")
+    Exit Sub
+Erro:
+    mMsgImp = vbCrLf & "Print: n" & ChrW(227) & "o consegui imprimir (" & Err.Description & ")"
+End Sub
+
+' Torna a folha de obra preenchivel (caixas de marcar + data automatica) com o MutohPdfForm.ps1.
+' Se o script nao existir ou falhar, a folha fica como foi gravada.
+Private Sub CamposPdf(ByVal pdf As String)
+    Dim ps As String, cmd As String
+    On Error Resume Next
+    ps = PB() & "\MutohPdfForm.ps1"
+    If Len(Dir(ps)) = 0 Or Len(mSpecPdf) = 0 Then Exit Sub
+    cmd = "powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File """ & ps & """ -Pdf """ & pdf & """ -Spec """ & mSpecPdf & """"
+    CreateObject("WScript.Shell").Run cmd, 0, True
+End Sub
+' Cartoes das pecas da ficha. soCncLaser = True: so as pecas que vao para CNC ou LASER (ficha da pasta CNC LASER).
+' Devolve as formas desenhadas (para a ficha CNC LASER as apagar e redesenhar so com as pecas dela).
+Private Function DesenharPecasFicha(ByVal lyr As Layer, ByVal L As Double, ByVal T As Double, ByVal n As Long, ByVal soCncLaser As Boolean) As Collection
+    Dim col As New Collection, antes As Long, depois As Long, j As Long
+    Dim idx() As Long, m As Long, i As Long, k As Long, x As Double, y As Double, c As String, pl As String
+    Dim pcN As Long, pcCols As Long, pcRows As Long, pcW As Double, pcH As Double, pcCw As Double, pcCh As Double, pcFs As Double
+    On Error Resume Next
+    antes = lyr.Shapes.Count
+    ReDim idx(1 To n + 1)
+    For i = 1 To n
+        If Not soCncLaser Then
+            m = m + 1: idx(m) = i
+        ElseIf Entra(i, "CNC") Or Entra(i, "LASER") Then
+            m = m + 1: idx(m) = i
+        End If
+    Next i
+    ' as pecas ocupam a janela toda: 1 peca = janela inteira; 2 = uma por cima da outra; 3-4 = 2x2; 5-6 = 2x3
+    pcN = m: If pcN > 6 Then pcN = 6
+    If pcN <= 1 Then
+        pcCols = 1: pcRows = 1
+    ElseIf pcN = 2 Then
+        pcCols = 1: pcRows = 2
+    Else
+        pcCols = 2: pcRows = (pcN + 1) \ 2
+    End If
+    pcW = 114: pcH = 110: If m > 6 Then pcH = 105
+    pcCw = (pcW - (pcCols - 1) * 2) / pcCols
+    pcCh = (pcH - (pcRows - 1) * 2) / pcRows
+    pcFs = 7: If pcN = 1 Then pcFs = 9
+    For k = 1 To pcN
+        i = idx(k)
+        x = 17 + ((k - 1) Mod pcCols) * (pcCw + 2)
+        y = 163 + ((k - 1) \ pcCols) * (pcCh + 2)
+        Retang lyr, L, T, x, y, pcCw, pcCh - 15.5, 255, 255, 255, 190, 190, 190
+        Colocar lyr, L, T, mFcThumb(i), x + 1, y + 1, pcCw - 2, pcCh - 17.5
+        If Len(mPlacas(i)) > 0 Then pl = mPlacas(i) Else pl = "sem placa"
+        c = mFcDim(i) & "   (bleed " & mLista(i) & " mm)" & vbCr & PlanosDe(i) & IIf(PlanosDe(i) = 1, " plano", " planos") & " (" & QPlano(i) & " por plano)" & vbCr & "Material: " & mFcMat & vbCr & "Placa: " & pl & "   Qtd: " & QtdDe(i)
+        If Len(mDescs(i)) > 0 Then c = c & vbCr & mDescs(i)
+        TxtC lyr, L, T, x, y + pcCh - 14.5, pcCw, 14.5, c, pcFs, False, 30, 30, 30
+        ' selo no canto inferior direito da imagem: o numero de planos em grande e a palavra "planos" por baixo
+        Dim sw As Double, shh As Double, sx2 As Double, sy2 As Double
+        sw = 17: shh = 13
+        sx2 = x + pcCw - 2 - sw
+        sy2 = y + pcCh - 18.5 - shh
+        If sy2 < y + 1 Then sy2 = y + 1
+        Retang lyr, L, T, sx2, sy2, sw, shh, 255, 230, 0, 30, 30, 30
+        TxtC lyr, L, T, sx2, sy2 + 0.6, sw, 8, CStr(PlanosDe(i)), 12, True, 20, 20, 20
+        TxtC lyr, L, T, sx2, sy2 + 8.6, sw, 4, IIf(PlanosDe(i) = 1, "plano", "planos"), 5, True, 20, 20, 20
+    Next k
+    If m > 6 Then TxtC lyr, L, T, 17, 269, 114, 4, "... e mais " & (m - 6) & " pe" & ChrW(231) & "a(s) (ver PDF de impress" & ChrW(227) & "o)", 7, False, 90, 100, 120
+    depois = lyr.Shapes.Count
+    For j = 1 To depois - antes          ' as formas novas ficam por cima (indices 1..)
+        col.Add lyr.Shapes(j)
+    Next j
+    Set DesenharPecasFicha = col
+End Function
+
+' Ficha de obra para a pasta CNC LASER: igual (mesmo numero), so muda a palavra por baixo da data de entrada
+Private Sub FichaCncLaser(ByVal orig As Document, ByVal lyr As Layer, ByVal L As Double, ByVal T As Double, ByVal n As Long, _
+                          ByVal hdBox As Shape, ByVal hdTx As Shape, ByVal hdX As Double, ByVal hdW As Double, ByVal hdArr As Boolean)
+    Dim i As Long, temCL As Boolean, q As String, fic As String, bw As Double, salvaArr As Boolean, grupo As Boolean
+    On Error Resume Next
+    For i = 1 To UBound(mDests)
+        If TemCorte(i) Then
+            If Entra(i, "CNC") Or Entra(i, "LASER") Then temCL = True
+        End If
+    Next i
+    If Not temCL Then Exit Sub
+    q = PastaCncLaser()
+    If Len(q) = 0 Then Exit Sub
+    fic = q & "\" & NomeBase() & "_SERVICO.pdf"
+    mCncLaserCli = mCli
+    orig.BeginCommandGroup "Ficha CNC LASER"
+    grupo = True
+    hdBox.Delete
+    hdTx.Delete
+    ' cabecalho verde (em vez do azul) nas fichas de CNC / LASER
+    mHdBar.Fill.UniformColor.RGBAssign 22, 128, 72
+    mHdBar.Outline.Color.RGBAssign 22, 128, 72
+    ' so as pecas que vao para CNC ou LASER
+    If Not mPcShp Is Nothing Then
+        For i = mPcShp.Count To 1 Step -1
+            mPcShp(i).Delete
+        Next i
+        Set mPcShp = DesenharPecasFicha(lyr, L, T, mFcN, True)
+    End If
+    bw = Len("CNC LASER") * 2.4 + 9
+    salvaArr = mArredondar
+    mArredondar = hdArr
+    Retang lyr, L, T, hdX + hdW / 2 - bw / 2, 21.4, bw, 6, 255, 255, 255, 255, 255, 255
+    TxtMeio lyr, L, T, hdX + hdW / 2 - bw / 2, 21.8, bw, 5.2, "CNC LASER", 10, True, 25, 35, 60, True
+    mArredondar = salvaArr
+    orig.EndCommandGroup
+    With orig.PDFSettings
+        .PublishRange = pdfPageRange
+        .PageRange = CStr(n)
+    End With
+    QualidadeFicha
+    PubPDF orig, fic
+    CamposPdf fic
+    If grupo Then orig.Undo
+End Sub
+
+' Grava a folha de obra em PDF (com as respostas de PerguntarFolha)
+' (usa uma página temporária no próprio documento, que é desfeita no fim)
+Private Function FolhaDeObra(ByVal resumo As String) As String
+    Dim f As frmMateriais, orig As Document, lyr As Layer, pg As Page, und As cdrUnit
+    Dim mat As String, obs As String, msg As String, matTxt As String, m2txt As String, nm As String
+    Dim nome As String, ficheiro As String, L As Double, T As Double
+    Dim a As String, b As String, c As String, i As Long, k As Long, n As Long, linhas() As String
+    Dim x As Double, y As Double, w As Double, h As Double
+    Dim wp As Double, hp As Double, tot As Double, areaP As Double, rolTxt As String
+    Dim thumbs(1 To 6) As String, dimTxt(1 To 6) As String, pl As String
+    Dim aberto As Boolean, rolo1 As Double, pastaProd As String
+    On Error GoTo Erro
+    ' a janela dos materiais ja foi mostrada antes (PerguntarFolha), para os nomes dos PDFs levarem o cliente
+    If Not mFolhaOk Then
+        mPecasTxt = ""
+        Exit Function
+    End If
+    mat = mMatSel: obs = mObsSel
+    Dim cli As String, descT As String, dFicha As Date, dEntrega As String
+    cli = mCli: descT = mDescT: dFicha = mDFicha: dEntrega = mDEntrega
+
+    Set orig = ActiveDocument
+    und = orig.Unit
+    orig.Unit = cdrMillimeter
+    nome = orig.Name
+    If InStrRev(nome, ".") > 0 Then nome = Left$(nome, InStrRev(nome, ".") - 1)
+    pastaProd = PastaCliente()
+    ficheiro = pastaProd & "\" & NomeBase() & "_SERVICO.pdf"
+
+    ' Material escolhido (as placas vêm da janela do bleed, objeto a objeto)
+    linhas = Split(mat, vbLf)
+    For i = 0 To UBound(linhas)
+        If Len(linhas(i)) > 0 And Not (linhas(i) = "Lonas" And InStr(mat, "Lonas ") > 0) Then
+            If Len(matTxt) > 0 Then matTxt = matTxt & ", "
+            matTxt = matTxt & linhas(i)
+        End If
+    Next i
+    If Len(matTxt) = 0 Then matTxt = "-"
+
+    ' Rolo(s) usado(s) e metros quadrados gastos (largura do rolo x comprimento da página)
+    For k = 2 To orig.Pages.Count
+        wp = orig.Pages(k).SizeWidth / 1000: hp = orig.Pages(k).SizeHeight / 1000
+        rolTxt = rolTxt & "Vinil de " & Format(wp, "0.00") & " m de largura: " & Format(hp, "0.00") & _
+                 " m de comprimento = " & Format(wp * hp, "0.00") & " m²" & vbCr
+        tot = tot + wp * hp
+    Next k
+    If orig.Pages.Count >= 2 Then rolo1 = orig.Pages(2).SizeWidth / 1000
+    Dim escF As Long, kkF As Long, compTot As Double
+    escF = 1
+    For k = 2 To orig.Pages.Count
+        compTot = compTot + orig.Pages(k).SizeHeight / 1000
+        kkF = -Int(-orig.Pages(k).SizeHeight / 5000)
+        If kkF > escF Then escF = kkF
+    Next k
+    If PDF_LONGO_ESCALA And escF > mEscala Then mEscala = escF
+    If orig.Pages.Count > 2 Then rolTxt = rolTxt & "Total gasto: " & Format(tot, "0.00") & " m²" & vbCr
+
+    ' Medida real de cada grupo e imagem de cada um (página 1)
+    n = 0
+    If Not mOrig Is Nothing Then n = mOrig.Count
+    ReDim mFcThumb(0 To n + 1): ReDim mFcDim(0 To n + 1): mFcMat = matTxt: mFcN = n
+    For i = 1 To n
+        mOrig(i).GetBoundingBox x, y, w, h, False
+        areaP = areaP + (w / 1000) * (h / 1000) * QPlano(i)   ' so o plano unico
+        mFcDim(i) = Format(w, "0") & " x " & Format(h, "0") & " mm"
+        mFcThumb(i) = GerarThumb(i)
+    Next i
+    If n > 0 Then rolTxt = rolTxt & "Área das peças (medida real): " & Format(areaP, "0.00") & " m²"
+    ' Medida real impressa (limites do que está nas páginas do rolo, sem guias): X = maior largura, Y = soma das alturas
+    Dim xReal As Double, yReal As Double, pg2 As Page, lyr2 As Layer, sh2 As Shape
+    Dim x0 As Double, y0 As Double, x1 As Double, y1 As Double, temSh As Boolean
+    For k = 2 To orig.Pages.Count
+        Set pg2 = orig.Pages(k)
+        temSh = False
+        For Each lyr2 In pg2.Layers
+            If Not lyr2.IsSpecialLayer Then
+                For Each sh2 In lyr2.Shapes
+                    sh2.GetBoundingBox x, y, w, h, False
+                    If Not temSh Then
+                        x0 = x: y0 = y: x1 = x + w: y1 = y + h: temSh = True
+                    Else
+                        If x < x0 Then x0 = x
+                        If y < y0 Then y0 = y
+                        If x + w > x1 Then x1 = x + w
+                        If y + h > y1 Then y1 = y + h
+                    End If
+                Next sh2
+            End If
+        Next lyr2
+        If temSh Then
+            If (x1 - x0) / 1000 > xReal Then xReal = (x1 - x0) / 1000
+            yReal = yReal + (y1 - y0) / 1000
+        End If
+    Next k
+    orig.Pages(orig.Pages.Count).Activate
+
+    orig.BeginCommandGroup "Easy Print folha de obra"
+    aberto = True
+    Set pg = orig.AddPagesEx(1, 210, 297)
+    pg.Activate
+    mArredondar = True
+    Set lyr = pg.ActiveLayer
+    L = pg.LeftX: T = pg.TopY
+
+    ' ---------- Cabeçalho ----------
+    Dim logo As String, pastaM As String
+    pastaM = PB() & "\Macro MUTOH"
+    ' logotipo Point Pear (branco, para fundo escuro): C:\MUTOH\logo.png
+    logo = PB() & "\logo.png"
+    If Len(Dir(logo)) = 0 Then logo = pastaM & "\logo_pointpear.png"
+    mLogoDir = 60
+    Set mHdBar = Retang(lyr, L, T, 0, 0, 210, 30, 25, 35, 60, 25, 35, 60)
+    If Len(Dir(logo)) > 0 Then
+        Colocar lyr, L, T, logo, 10, 3, 50, 24
+    Else
+        Retang lyr, L, T, 10, 5, 50, 20, 255, 255, 255, 255, 255, 255
+        TxtC lyr, L, T, 12, 8, 46, 8, "POINT PEAR", 15, True, 25, 35, 60
+        TxtC lyr, L, T, 12, 17, 46, 6, "Gráfica · Amora", 8, False, 90, 100, 120
+    End If
+    ' titulo so "SERVICO", centrado entre o fim REAL do logotipo e o retangulo do numero (comeca a 164 mm)
+    ' (titulo e data um pouco para a esquerda; por baixo, MUTOH numa caixa branca com letras azuis)
+    Dim hdW As Double, hdX As Double
+    hdW = 164 - mLogoDir - 10: hdX = mLogoDir
+    TxtMeio lyr, L, T, hdX, 3.5, hdW, 12, "SERVI" & ChrW(199) & "O", 24, True, 255, 255, 255, True
+    TxtMeio lyr, L, T, hdX, 14.6, hdW, 6, "Entrada: " & Format(dFicha, "dd/mm/yyyy"), 10, False, 200, 210, 230, True
+    Dim hdTxt As String, hdBw As Double, hdBox As Shape, hdTx As Shape, hdArr As Boolean
+    hdTxt = "MUTOH"
+    hdBw = Len(hdTxt) * 2.4 + 9      ' a caixa branca ajusta-se ao tamanho da palavra
+    hdArr = mArredondar
+    Set hdBox = Retang(lyr, L, T, hdX + hdW / 2 - hdBw / 2, 21.4, hdBw, 6, 255, 255, 255, 255, 255, 255)
+    TxtMeio lyr, L, T, hdX + hdW / 2 - hdBw / 2, 21.8, hdBw, 5.2, hdTxt, 10, True, 25, 35, 60, True
+    Dim hdS As Shape
+    On Error Resume Next
+    For Each hdS In lyr.Shapes
+        If hdS.Type = cdrTextShape Then
+            If hdS.Text.Story.Text = hdTxt Then Set hdTx = hdS: Exit For
+        End If
+    Next hdS
+    On Error GoTo Erro
+    ' retangulo laranja: N.o, numero e, por baixo, a previsao de entrega
+    Retang lyr, L, T, 164, 3, 36, 24, 242, 140, 0, 242, 140, 0
+    TxtMeio lyr, L, T, 164, 3.8, 36, 3.6, "N.º", 7, False, 255, 255, 255, True
+    TxtMeio lyr, L, T, 164, 7.4, 36, 9, mNumero, 17, True, 255, 255, 255, True
+    TxtMeio lyr, L, T, 164, 17, 36, 3.6, "PREVIS" & ChrW(195) & "O DE ENTREGA", 6, False, 255, 255, 255, True
+    TxtMeio lyr, L, T, 164, 20.8, 36, 5, IIf(Len(dEntrega) > 0, dEntrega, "-"), 10, True, 255, 255, 255, True
+
+
+    ' ---------- Folha de trabalho (caixa preta, rótulos a branco, valores em retângulos brancos) ----------
+    ' bloco azul-escuro (como o cabecalho); rotulos a branco e valores em faixas brancas finas, texto centrado na altura
+    Retang lyr, L, T, 15, 35, 118, 34, 25, 35, 60, 25, 35, 60
+    TxtMeio lyr, L, T, 17, 35.6, 114, 5, "FOLHA DE TRABALHO", 9, True, 255, 255, 255
+    LinhaFolha lyr, L, T, 44, 46, 83, "CLIENTE", IIf(Len(cli) > 0, cli, "-"), 9, True
+    LinhaFolha lyr, L, T, 52, 46, 83, "DESCRIÇÃO", IIf(Len(descT) > 0, descT, "-"), 8.5, False
+    ' (data da ficha e entrega sairam daqui: estao no cabecalho)
+    LinhaFolha lyr, L, T, 60, 46, 83, "RESPONSÁVEL", IIf(Len(mResp) > 0, mResp, "-"), 7.5, False
+    ' ---------- Escala (com % para o RIP), rolo e medida real do trabalho ----------
+    Retang lyr, L, T, 138, 35, 57, 34, 25, 35, 60, 25, 35, 60
+    TxtC lyr, L, T, 140, 35.8, 53, 4, "ESCALA DO PDF", 7, True, 200, 210, 230
+    TxtC lyr, L, T, 140, 39.3, 26, 7.5, "1:" & mEscala, 18, True, 242, 140, 0
+    TxtMeio lyr, L, T, 166, 35.8, 27, 4, "PLANOS A IMPRIMIR", 6, True, 200, 210, 230, True
+    TxtMeio lyr, L, T, 166, 39.3, 27, 7.5, CStr(PlanosAImprimir()), 18, True, 255, 255, 255, True
+    TxtC lyr, L, T, 140, 46.6, 53, 4, "imprimir no RIP a " & (mEscala * 100) & " %", 8, True, 242, 140, 0
+    TxtC lyr, L, T, 140, 51.2, 53, 5.5, "ROLO " & Format(rolo1, "0.00") & " m", 12, True, 255, 255, 255
+    TxtC lyr, L, T, 140, 57.2, 53, 3.5, "MEDIDA REAL  X (largura) x Y (comprimento)", 6, True, 200, 210, 230
+    TxtC lyr, L, T, 140, 60, 53, 7.5, Format(xReal * 1000, "0") & " x " & Format(compTot * 1000, "0") & " mm", 15, True, 242, 140, 0
+    ' ---------- Materiais (uma caixa por tipo) ----------
+    ' m² de vinil e laminação (caixa Impressão) e de lonas/tecido/roll-ups (caixa ao lado)
+    m2txt = "Vinil: " & IIf(InStr(mat, "Vinil") > 0, Format(tot, "0.00") & " m²", "-") & _
+            "     Laminação: " & IIf(InStr(mat, "Laminação") > 0, Format(tot, "0.00") & " m²", "-")
+    nm = ""
+    If InStr(mat, "Lonas") > 0 Then nm = "Lonas"
+    If InStr(mat, "Tecido") > 0 Then nm = nm & IIf(Len(nm) > 0, " + ", "") & "Tecido"
+    If InStr(mat, "Roll-ups") > 0 Then nm = nm & IIf(Len(nm) > 0, " + ", "") & "Roll-ups"
+    If Len(nm) > 0 Then nm = nm & ": " & Format(tot, "0.00") & " m²" Else nm = "-"
+
+    Caixa lyr, L, T, 15, 73, 120, 46, 0, 114, 188, "IMPRESSÃO  (vinil e laminação)"
+    Opcao lyr, L, T, 17, 80.8, Sel(mat, "Vinil monomérico"), "Monomérico", 0, 114, 188
+    Opcao lyr, L, T, 17, 85.4, Sel(mat, "Vinil polimérico"), "Polimérico", 0, 114, 188
+    Opcao lyr, L, T, 17, 90, Sel(mat, "Vinil cast"), "Cast", 0, 114, 188
+    Opcao lyr, L, T, 17, 94.6, Sel(mat, "Vinil fosco"), "Fosco", 0, 114, 188
+    Opcao lyr, L, T, 17, 99.2, InStr(mat, "Vinil transparente") > 0, "Transparente", 0, 114, 188
+    Opcao lyr, L, T, 23, 103.8, InStr(mat, "(espelhado)") > 0, "Espelhado", 0, 114, 188
+    TxtC lyr, L, T, 78, 80.8, 55, 4, "LAMINAÇÃO", 8.5, True, 0, 70, 130
+    Opcao lyr, L, T, 78, 85.4, Sel(mat, "Laminação brilho"), "Brilho", 0, 114, 188
+    Opcao lyr, L, T, 78, 90, Sel(mat, "Laminação mate"), "Mate", 0, 114, 188
+    Retang lyr, L, T, 17, 111, 116, 6, 232, 240, 250, 0, 114, 188
+    TxtC lyr, L, T, 19, 111.3, 112, 5, m2txt, 8.5, True, 0, 70, 130
+    Caixa lyr, L, T, 139, 73, 56, 46, 0, 150, 136, "LONAS / TECIDO / ROLL-UPS"
+    Opcao lyr, L, T, 141, 80.8, Sel(mat, "Lonas"), "Lonas", 0, 150, 136, 9
+    Opcao lyr, L, T, 148, 86.2, Sel(mat, "Lonas vulcanizada"), "Vulcanizada", 0, 150, 136, 8
+    Opcao lyr, L, T, 148, 91.2, Sel(mat, "Lonas com ilhós"), "Com ilhós", 0, 150, 136, 8
+    Opcao lyr, L, T, 141, 96.5, Sel(mat, "Tecido"), "Tecido", 0, 150, 136, 9
+    Opcao lyr, L, T, 141, 103.5, Sel(mat, "Roll-ups"), "Roll-ups", 0, 150, 136, 9
+    Retang lyr, L, T, 141, 111, 52, 6, 230, 245, 242, 0, 150, 136
+    TxtC lyr, L, T, 142, 111.3, 50, 5, nm, 7.5, True, 0, 100, 90
+
+    ' ---------- Impressão ----------
+    ' metade esquerda: o rolo (com a largura no titulo); metade direita: as placas
+    Caixa lyr, L, T, 15, 123, 88, 28, 60, 60, 60, "ROLO  " & Format(rolo1, "0.00") & " m"
+    c = resumo
+    If InStr(c, vbCrLf) > 0 Then c = Mid$(c, InStr(c, vbCrLf) + 2)
+    c = Replace(Trim(c), vbCrLf, vbCr) & vbCr & rolTxt & vbCr & "PLANOS A IMPRIMIR: " & PlanosAImprimir() & vbCr & "Quantidade total de pecas: " & QtdTotal() & vbCr & "Aproveitamento: " & Format(mApr, "0") & " %"
+    TxtC lyr, L, T, 17, 131, 84, 19, c, 6.5, False, 30, 30, 30
+    Caixa lyr, L, T, 107, 123, 88, 28, 60, 60, 60, "PLACAS"
+    TxtC lyr, L, T, 109, 131, 84, 19, TextoPlacas(), 7.5, False, 30, 30, 30
+
+    ' ---------- Peças (medida real, material e placa) ----------
+    Caixa lyr, L, T, 15, 155, 118, 119, 60, 60, 60, "PEÇAS  (medida real, sem bleed)"
+    ' as pecas ocupam a janela toda: 1 peca = janela inteira; 2 = uma por cima da outra; 3-4 = 2x2; 5-6 = 2x3
+    Set mPcShp = DesenharPecasFicha(lyr, L, T, n, False)
+
+    ' ---------- Preview do rolo ----------
+    Caixa lyr, L, T, 138, 155, 57, 50, 25, 35, 60, "PREVIEW"
+    PreviewFicha lyr, L, T
+    ' ---------- AREAS: nome, caixinha de marcar e data (o PDF fica preenchivel: ao marcar, aparece a data) ----------
+    ' So aparecem as areas que este servico pede: MUTOH sempre; CNC, LASER e PLOT se houver corte para la.
+    ' (UV, DTF e XEROX ainda nao tem trabalho no plugin: ficam escondidas.) Titulo ÁREAS centrado na faixa.
+    Caixa lyr, L, T, 138, 207, 57, 67, 25, 35, 60, ""
+    TxtMeio lyr, L, T, 138, 207.6, 57, 5, ChrW(193) & "REAS", 8.5, True, 255, 255, 255, True
+    Dim fsN As Variant, fsJ As Long, fsY As Double, fsS As Shape, fsK As Long, fsI As Long, fsPasso As Double
+    Dim fsUsa(0 To 6) As Boolean
+    fsN = Array("MUTOH", "UV", "DTF", "CNC", "LASER", "CUT", "XEROX", "PRONTO PARA ENTREGA")
+    fsUsa(0) = True
+    If Not mOrig Is Nothing Then
+        For fsI = 1 To mOrig.Count
+            If Entra(fsI, "CNC") Then fsUsa(3) = True
+            If Entra(fsI, "LASER") Then fsUsa(4) = True
+            If Entra(fsI, "PLOT") Then fsUsa(5) = True
+        Next fsI
+    End If
+    For fsJ = 0 To 6
+        If fsUsa(fsJ) Then fsK = fsK + 1
+    Next fsJ
+    mSpecPdf = ""
+    ' linhas a partir do topo da caixa (215 mm); cabem ate 252 mm
+    fsPasso = 6.4
+    If fsK > 1 And (fsK - 1) * fsPasso + 4.6 > 30.5 Then fsPasso = (30.5 - 4.6) / (fsK - 1)
+    fsY = 215
+    For fsJ = 0 To 6
+        If fsUsa(fsJ) Then
+            TxtMeio lyr, L, T, 140, fsY, 27, 4.6, CStr(fsN(fsJ)), 8, True, 30, 30, 30
+            Set fsS = Retang(lyr, L, T, 168, fsY, 4.6, 4.6, 255, 255, 255, 30, 30, 30)
+            fsS.Name = "AREA_" & fsJ + 1
+            Set fsS = Retang(lyr, L, T, 175, fsY, 18, 4.6, 255, 255, 255, 150, 150, 150)
+            mSpecPdf = mSpecPdf & "C|A" & (fsJ + 1) & "|168|" & Format(fsY, "0.0") & "|4.6|4.6;D|A" & (fsJ + 1) & "|175|" & Format(fsY, "0.0") & "|18|4.6;"
+            fsY = fsY + fsPasso
+        End If
+    Next fsJ
+    ' ACABAMENTO: em todos os servicos, logo acima da linha do PRONTO PARA ENTREGA
+    TxtMeio lyr, L, T, 140, 246.8, 27, 4.6, "ACABAMENTO", 8, True, 30, 30, 30
+    Set fsS = Retang(lyr, L, T, 168, 246.8, 4.6, 4.6, 255, 255, 255, 30, 30, 30)
+    fsS.Name = "AREA_9"
+    Set fsS = Retang(lyr, L, T, 175, 246.8, 18, 4.6, 255, 255, 255, 150, 150, 150)
+    mSpecPdf = mSpecPdf & "C|A9|168|246.8|4.6|4.6;D|A9|175|246.8|18|4.6;"
+    ' PRONTO PARA ENTREGA: a frase de um lado ao outro; por baixo, o quadrado e a data (centrados)
+    Retang lyr, L, T, 140, 253, 53, 0.4, 25, 35, 60, 25, 35, 60
+    TxtMeio lyr, L, T, 140, 255, 53, 7, CStr(fsN(7)), 13, True, 25, 35, 60, True
+    Set fsS = Retang(lyr, L, T, 148, 263.5, 7, 7, 255, 255, 255, 30, 30, 30)
+    fsS.Name = "AREA_8"
+    Set fsS = Retang(lyr, L, T, 157, 263.5, 28, 7, 255, 255, 255, 150, 150, 150)
+    mSpecPdf = mSpecPdf & "C|A8|148.0|263.5|7|7;D|A8|157.0|263.5|28|7;"
+    mSpecPdf = Replace(mSpecPdf, ",", ".")
+    ' ---------- Observações ----------
+    Caixa lyr, L, T, 15, 278, 180, 16, 90, 100, 120, "OBSERVAÇÕES"
+    TxtC lyr, L, T, 17, 285, 176, 8.5, obs, 8, False, 30, 30, 30
+    mArredondar = False
+    orig.EndCommandGroup
+    aberto = False
+
+    n = orig.Pages.Count
+    With orig.PDFSettings
+        .PublishRange = pdfPageRange
+        .PageRange = CStr(n)
+    End With
+    QualidadeFicha
+    PubPDF orig, ficheiro
+    CamposPdf ficheiro
+    EnviarParaEasyPrint orig, mat, obs, ficheiro, areaP, rolo1, compTot
+    If mEditar Or Len(mEditNum) > 0 Then mEditOk = True
+    If mImprimir Then ImprimirFolha orig, n, ficheiro
+    ' trabalho de CNC / Laser: a mesma ficha (mesmo numero) vai para a pasta CNC LASER, com "CNC LASER" em vez de "MUTOH"
+    FichaCncLaser orig, lyr, L, T, n, hdBox, hdTx, hdX, hdW, hdArr
+    orig.Undo
+    orig.Unit = und
+    mPecasTxt = ""
+    FolhaDeObra = vbCrLf & vbCrLf & "Servi" & ChrW(231) & "o: " & ficheiro & mMsgImp
+    Exit Function
+Erro:
+    msg = Err.Description
+    On Error Resume Next
+    If aberto Then
+        orig.EndCommandGroup
+        orig.Undo
+    End If
+    orig.Unit = und
+    mPecasTxt = ""
+    mArredondar = False
+    FolhaDeObra = vbCrLf & vbCrLf & "Não consegui criar a folha de obra: " & msg
+End Function
+
+' ================= EasyPrint: envia a ficha (base de dados na rede) =================
+' O endereco do servidor vem da 1.a linha de easyprint.txt (na pasta Claude Point Pear), ex.: http://192.168.1.10:3000
+' Sem o ficheiro usa http://localhost:3000. Se o servidor estiver desligado nao acontece nada (o PDF fica gravado na mesma).
+Private Function EpResponde(ByVal u As String) As Boolean
+    Dim h As Object
+    On Error GoTo Nao
+    Set h = CreateObject("MSXML2.ServerXMLHTTP.6.0")
+    h.setTimeouts 800, 800, 1500, 2500
+    h.Open "GET", u & "/api/info", False
+    h.send
+    EpResponde = (h.Status = 200)
+    Exit Function
+Nao:
+    EpResponde = EpRespondeCurl(u)
+End Function
+
+' Plano B do EpResponde: o mesmo pedido por curl.exe (o Corel pode estar bloqueado na firewall de proposito)
+Private Function EpRespondeCurl(ByVal u As String) As Boolean
+    If CurlRun("""" & u & "/api/info""", Environ("TEMP") & "\ep_curl_info.txt") Then
+        LogServico "EpResponde " & u & ": ligou por curl (o Corel esta bloqueado)"
+        EpRespondeCurl = True
+    End If
+End Function
+
+' Endereco do servidor EasyPrint: 1) easyprint.txt (linha 1 = endereco, linha 2 = PIN); 2) tenta localhost, o IP e o nome do PC do servidor
+Private Function UrlEasyPrint() As String
+    Dim p As String, s As String, ff As Integer, c As Variant, ok As Boolean
+    On Error Resume Next
+    If Len(mUrlEP) > 0 Then UrlEasyPrint = mUrlEP: Exit Function
+    s = ""
+    p = PB() & "\easyprint.txt"
+    If Len(Dir(p)) > 0 Then
+        ff = FreeFile
+        Open p For Input As #ff
+        Line Input #ff, s
+        If Not EOF(ff) Then Line Input #ff, mPinEP
+        Close #ff
+        mPinEP = Trim$(mPinEP)
+        s = Trim$(s)
+        If Right$(s, 1) = "/" Then s = Left$(s, Len(s) - 1)
+    End If
+    If Len(s) > 0 Then
+        If EpResponde(s) Then mUrlEP = s: UrlEasyPrint = s: Exit Function
+    End If
+    ' o servidor verdadeiro (PRODUCAO, SERVIDOR_EP) primeiro; GRAPHICPRODUCER serve de ponte para o HP em casa; o localhost so serve no proprio GRAPHICPRODUCER e nunca fica guardado (um PC com um EasyPrint de exemplo nao o apanha por engano)
+    For Each c In Array(SERVIDOR_EP, SERVIDOR_TS, "http://GRAPHICPRODUCER:3000", "http://localhost:3000")
+        If EpResponde(CStr(c)) Then
+            UrlEasyPrint = CStr(c)
+            If InStr(1, CStr(c), "localhost", vbTextCompare) = 0 Then mUrlEP = CStr(c)
+            Exit Function
+        End If
+    Next c
+    UrlEasyPrint = IIf(Len(s) > 0, s, "http://localhost:3000")
+End Function
+
+Private Function KvV(ByVal s As String) As String
+    s = Replace(s, "\", "\\")
+    s = Replace(s, vbCrLf, "\n")
+    s = Replace(s, vbCr, "\n")
+    s = Replace(s, vbLf, "\n")
+    KvV = s
+End Function
+
+Private Function KvN(ByVal v As Double) As String
+    KvN = Replace(Format(v, "0.###"), ",", ".")
+    If Right$(KvN, 1) = "." Then KvN = Left$(KvN, Len(KvN) - 1)
+End Function
+
+Private Sub EnviarParaEasyPrint(ByVal orig As Document, ByVal mat As String, ByVal obs As String, ByVal pdf As String, _
+                                ByVal areaP As Double, ByVal rolo1 As Double, ByVal compTot As Double)
+    Dim kv As String, i As Long, n As Long, x As Double, y As Double, w As Double, h As Double
+    Dim num As String, d As String, p As String, pr As String, o As String, http As Object, st As Object, bin As Variant, ok As String
+    On Error Resume Next
+    num = CStr(CLng(Val(mNumero)))
+    If num = "0" Or Len(num) = 0 Then Exit Sub
+    kv = "numero=" & num & vbLf
+    kv = kv & "cliente=" & KvV(mCli) & vbLf & "descricao=" & KvV(mDescT) & vbLf & "responsavel=" & KvV(mResp) & vbLf
+    d = ""
+    d = Format(CDate(mDEntrega), "yyyy-mm-dd")
+    If Len(d) > 0 Then kv = kv & "prazo=" & d & vbLf
+    If InStr(mat, "Vinil monom") > 0 Then kv = kv & "vinil=Monom" & ChrW(233) & "rico" & vbLf
+    If InStr(mat, "Vinil polim") > 0 Then kv = kv & "vinil=Polim" & ChrW(233) & "rico" & vbLf
+    If InStr(mat, "Vinil cast") > 0 Then kv = kv & "vinil=Cast" & vbLf
+    If InStr(mat, "Vinil fosco") > 0 Then kv = kv & "vinil=Fosco" & vbLf
+    If InStr(mat, "Vinil transparente") > 0 Then kv = kv & "vinil=Transparente" & vbLf
+    If InStr(mat, "Vinil microperfurado") > 0 Then kv = kv & "vinil=Microperfurado" & vbLf
+    If InStr(mat, "(espelhado)") > 0 Then kv = kv & "vinil_espelhado=Sim" & vbLf
+    If InStr(mat, "Lonas") > 0 Then kv = kv & "lonas=Sim" & vbLf
+    If InStr(mat, "Lonas vulcanizada") > 0 Then kv = kv & "lonas_vulc=Sim" & vbLf
+    If InStr(mat, "Lonas com ilh") > 0 Then kv = kv & "lonas_ilhos=Sim" & vbLf
+    If InStr(mat, "Tecido") > 0 Then kv = kv & "tecido=Sim" & vbLf
+    If InStr(mat, "Roll-ups") > 0 Then kv = kv & "rollup=Sim" & vbLf
+    If InStr(mat, "Lamina" & ChrW(231) & ChrW(227) & "o brilho") > 0 Then kv = kv & "laminacao=Brilho" & vbLf
+    If InStr(mat, "Lamina" & ChrW(231) & ChrW(227) & "o mate") > 0 Then kv = kv & "laminacao=Mate" & vbLf
+    kv = kv & "observacoes=" & KvV(obs) & vbLf
+    kv = kv & "planos=" & PlanosAImprimir() & vbLf
+    If rolo1 > 0 Then kv = kv & "rolo_m=" & KvN(rolo1) & vbLf
+    If compTot > 0 Then kv = kv & "comprimento_m=" & KvN(compTot) & vbLf
+    If areaP > 0 Then kv = kv & "area_m2=" & KvN(areaP) & vbLf
+    If mApr > 0 Then kv = kv & "aproveitamento=" & KvN(mApr) & vbLf
+    kv = kv & "ficheiro_pdf=" & KvV(pdf) & vbLf
+    If Len(mCorelNovo) > 0 Then
+        kv = kv & "ficheiro_corel=" & KvV(mCorelNovo) & vbLf
+    Else
+        kv = kv & "ficheiro_corel=" & KvV(orig.FullFileName) & vbLf
+    End If
+    If Not mOrig Is Nothing Then n = mOrig.Count
+    For i = 1 To n
+        mOrig(i).GetBoundingBox x, y, w, h, False
+        o = "obj" & i & "."
+        kv = kv & o & "largura_mm=" & KvN(w) & vbLf & o & "altura_mm=" & KvN(h) & vbLf & o & "quantidade=" & QtdDe(i) & vbLf
+        If Abs(mLista(i) - SANGRIA_NORMAL) < 0.01 Then
+            kv = kv & o & "bleed=Normal (3 mm)" & vbLf
+        ElseIf Abs(mLista(i) - SANGRIA_DOBRAR) < 0.01 Then
+            kv = kv & o & "bleed=Dobrar para dentro (25 mm)" & vbLf
+        Else
+            kv = kv & o & "bleed=Personalizado" & vbLf & o & "bleed_mm=" & KvN(mLista(i)) & vbLf
+        End If
+        If mSemM(i) Then kv = kv & o & "sem_miras=Sim" & vbLf
+        kv = kv & o & "afast_x=" & KvN(AfastX()) & vbLf & o & "afast_y=" & KvN(AfastY()) & vbLf
+        p = mPlacas(i)
+        If Len(p) > 0 Then
+            pr = p
+            If Left$(p, 8) = "Alveolar" Then pr = "Alveolar": kv = kv & o & "placa_mm=" & Val(Mid$(p, 9)) & vbLf
+            If Left$(p, 3) = "ACR" Then pr = "Acr" & ChrW(237) & "lico": kv = kv & o & "placa_mm=" & Val(Mid$(p, 8)) & vbLf
+            If Left$(p, 7) = "MADEIRA" Then pr = "Madeira": kv = kv & o & "placa_mm=" & Val(Mid$(p, 8)) & vbLf
+            kv = kv & o & "placa=" & pr & vbLf
+            If Len(mCores(i)) > 0 Then kv = kv & o & "cor_placa=" & KvV(mCores(i)) & vbLf
+        End If
+        If TemCorte(i) Then
+            If CorteDe(i) = "C" Then kv = kv & o & "corte=Contorno" & vbLf Else kv = kv & o & "corte=Ret" & ChrW(226) & "ngulo" & vbLf
+            If Entra(i, "LASER") Then
+                kv = kv & o & "maquina=Laser" & vbLf
+            ElseIf Entra(i, "PLOT") Then
+                kv = kv & o & "maquina=Cut" & vbLf
+            Else
+                kv = kv & o & "maquina=CNC" & vbLf
+            End If
+        End If
+        If mCortes(i) = "C" Then kv = kv & o & "lead=" & KvN(mLeads(i)) & vbLf
+        If mContP(i) Then kv = kv & o & "contorno_plano=Sim" & vbLf & o & "dist_contorno=" & KvN(mContD(i)) & vbLf
+        If Len(mDescs(i)) > 0 Then kv = kv & o & "desc_obj=" & KvV(mDescs(i)) & vbLf
+        If Len(VinDe(i)) > 0 Then kv = kv & o & "vinil=" & KvV(VinDe(i)) & vbLf
+        If Len(LamDe(i)) > 0 Then kv = kv & o & "laminacao=" & KvV(LamDe(i)) & vbLf
+    Next i
+    ' UTF-8 sem BOM
+    Set st = CreateObject("ADODB.Stream")
+    st.Type = 2: st.Charset = "utf-8": st.Open
+    st.WriteText kv
+    st.Position = 0: st.Type = 1: st.Position = 3
+    bin = st.Read
+    st.Close
+    Set http = CreateObject("MSXML2.ServerXMLHTTP.6.0")
+    http.setTimeouts 1500, 1500, 4000, 6000
+    http.Open "POST", UrlEasyPrint() & "/api/fichas/" & num & "/kv", False
+    http.setRequestHeader "Content-Type", "text/plain; charset=utf-8"
+    http.setRequestHeader "X-Utilizador", mResp
+    If Len(mPinEP) > 0 Then http.setRequestHeader "X-Pin", mPinEP
+    http.send bin
+    If Err.Number <> 0 Then     ' o Corel nao chegou ao servidor (firewall?): envia por curl.exe
+        Err.Clear
+        If CurlPostOk(UrlEasyPrint() & "/api/fichas/" & num & "/kv", bin) Then
+            mMsgImp = mMsgImp & vbCrLf & "EasyPrint: ficha " & num & " enviada para a base de dados (via curl)"
+            EnviarPreviews orig, num
+        Else
+            mMsgImp = mMsgImp & vbCrLf & "EasyPrint: n" & ChrW(227) & "o consegui enviar a ficha (servidor desligado?)"
+        End If
+        Exit Sub
+    End If
+    If Err.Number <> 0 Or http.Status >= 300 Then
+        mMsgImp = mMsgImp & vbCrLf & "EasyPrint: n" & ChrW(227) & "o consegui enviar a ficha (servidor desligado?)"
+    Else
+        mMsgImp = mMsgImp & vbCrLf & "EasyPrint: ficha " & num & " enviada para a base de dados"
+        EnviarPreviews orig, num
+    End If
+End Sub
+
+' Envia para a ficha da EasyPrint as imagens de pre-visualizacao: conjunto, cada objeto (a cores), print (rolos) e corte
+Private Sub PostPreview(ByVal ficheiro As String, ByVal nome As String, ByVal num As String, ByVal limpar As Boolean)
+    Dim st As Object, http As Object
+    On Error Resume Next
+    If Len(Dir(ficheiro)) = 0 Then Exit Sub
+    Set st = CreateObject("ADODB.Stream")
+    st.Type = 1: st.Open: st.LoadFromFile ficheiro
+    Set http = CreateObject("MSXML2.ServerXMLHTTP.6.0")
+    http.setTimeouts 1500, 1500, 5000, 30000
+    http.Open "POST", UrlEasyPrint() & "/api/anexo?ficha=" & num & "&tipo=Preview&nome=" & nome & IIf(limpar, "&limpar=1", ""), False
+    http.setRequestHeader "Content-Type", "application/octet-stream"
+    http.setRequestHeader "X-Utilizador", "Corel"
+    If Len(mPinEP) > 0 Then http.setRequestHeader "X-Pin", mPinEP
+    http.send st.Read
+    st.Close
+    Kill ficheiro
+End Sub
+
+Private Sub EnviarPreviews(ByVal orig As Document, ByVal num As String)
+    Dim sr As ShapeRange, p As String, i As Long, n As Long, pg As Page, nom As String, kP As Long, kC As Long, primeiro As Boolean, und As cdrUnit
+    On Error Resume Next
+    primeiro = True
+    p = Environ("TEMP") & "\ep_prev.jpg"
+    ' conjunto: todos os objetos originais
+    If Not mOrig Is Nothing Then
+        Set sr = New ShapeRange
+        For i = 1 To mOrig.Count
+            sr.Add mOrig(i)
+        Next i
+        If mOrig.Count > 1 Then
+            If ExportarSel(sr, p, 700) <> "" Then PostPreview p, "Conjunto.jpg", num, primeiro: primeiro = False
+        End If
+        ' cada objeto em separado, uma unidade (a cores)
+        If mOrig.Count > 0 Then
+            For i = 1 To mOrig.Count
+                Set sr = New ShapeRange
+                sr.Add mOrig(i)
+                If ExportarSel(sr, p, 500) <> "" Then PostPreview p, "Objeto " & i & ".jpg", num, primeiro: primeiro = False
+            Next i
+        End If
+    End If
+    ' paginas de print (rolos) e de corte, sem a folha de servico (ultima pagina)
+    n = orig.Pages.Count
+    For i = 2 To n - 1
+        Set pg = orig.Pages(i)
+        nom = LCase$(pg.Name)
+        pg.Activate
+        Set sr = ConteudoPagina(pg)
+        If Not sr Is Nothing Then
+            If sr.Count > 0 Then
+                If InStr(nom, "corte") > 0 Then
+                    kC = kC + 1
+                    If ExportarSel(sr, p, 700) <> "" Then PostPreview p, "Corte " & kC & ".jpg", num, primeiro: primeiro = False
+                ElseIf InStr(nom, "rolo") > 0 Then
+                    kP = kP + 1
+                    If ExportarSel(sr, p, 700) <> "" Then PostPreview p, "Print " & kP & ".jpg", num, primeiro: primeiro = False
+                End If
+            End If
+        End If
+    Next i
+    orig.Pages(n).Activate
+End Sub
+
+' ================= Plano B por curl.exe (fora do Corel) =================
+' O Corel pode estar bloqueado na firewall de proposito (em todos os PCs). O curl.exe do Windows e outro programa,
+' por isso chega ao servidor EasyPrint. Cada funcao tem o seu proprio tratamento de erros: nunca rebenta quem chama.
+Private Function CurlRun(ByVal args As String, ByVal saida As String) As Boolean
+    Dim sh As Object, cmd As String
+    On Error Resume Next
+    Kill saida
+    Kill saida & ".err"
+    On Error GoTo Nao
+    cmd = "cmd /c curl.exe -s -S -f --connect-timeout 3 -m 25 " & args & " -o """ & saida & """ 2>""" & saida & ".err"""
+    Set sh = CreateObject("WScript.Shell")
+    sh.Run cmd, 0, True
+    CurlRun = (Len(Dir(saida)) > 0)
+    If Not CurlRun Then LogServico "curl falhou: " & args
+    Exit Function
+Nao:
+    LogServico "curl erro " & Err.Number & " " & Err.Description
+    CurlRun = False
+End Function
+
+Private Function CurlHdr() As String
+    CurlHdr = "-H ""X-Utilizador: " & IIf(Len(mResp) > 0, mResp, Environ("USERNAME")) & """"
+    If Len(mPinEP) > 0 Then CurlHdr = CurlHdr & " -H ""X-Pin: " & mPinEP & """"
+End Function
+
+Private Function LerUtf8(ByVal ficheiro As String) As String
+    Dim st As Object
+    On Error GoTo Fim
+    Set st = CreateObject("ADODB.Stream")
+    st.Type = 1: st.Open: st.LoadFromFile ficheiro: st.Position = 0
+    st.Type = 2: st.Charset = "utf-8"
+    LerUtf8 = st.ReadText
+    st.Close
+Fim:
+End Function
+
+Private Function CurlGetTxt(ByVal url As String) As String
+    Dim o As String
+    On Error Resume Next
+    o = Environ("TEMP") & "\ep_curl_get.txt"
+    If CurlRun(CurlHdr() & " """ & url & """", o) Then CurlGetTxt = LerUtf8(o)
+End Function
+
+' POST de um corpo binario (texto UTF-8 ja convertido): devolve True se o servidor respondeu 2xx; resp = resposta
+Private Function CurlPostOk(ByVal url As String, ByVal bin As Variant, Optional ByRef resp As String) As Boolean
+    Dim o As String, arq As String
+    On Error GoTo Fim
+    arq = Environ("TEMP") & "\ep_curl_body.txt"
+    o = Environ("TEMP") & "\ep_curl_post.txt"
+    If Not GravaBin(arq, bin) Then Exit Function
+    If CurlRun("-X POST " & CurlHdr() & " -H ""Content-Type: text/plain; charset=utf-8"" --data-binary ""@" & arq & """ """ & url & """", o) Then
+        resp = LerUtf8(o): CurlPostOk = True
+    End If
+Fim:
+End Function
+
+Private Function CurlPostBin(ByVal url As String, ByVal bin As Variant) As String
+    Dim r As String
+    On Error Resume Next
+    If CurlPostOk(url, bin, r) Then CurlPostBin = r
+End Function
+
+Private Function GravaBin(ByVal arq As String, ByVal bin As Variant) As Boolean
+    Dim st As Object
+    On Error GoTo Fim
+    If IsEmpty(bin) Then Exit Function
+    Set st = CreateObject("ADODB.Stream")
+    st.Type = 1: st.Open: st.Write bin: st.SaveToFile arq, 2: st.Close
+    GravaBin = True
+Fim:
+End Function
+' ================= EDITAR FICHA ANTIGA (a partir da base de dados do EasyPrint) =================
+Private Function HttpGetTxt(ByVal url As String) As String
+    Dim http As Object, st As Object
+    On Error GoTo Fim
+    UrlEasyPrint
+    Set http = CreateObject("MSXML2.ServerXMLHTTP.6.0")
+    http.setTimeouts 1500, 1500, 4000, 8000
+    http.Open "GET", url, False
+    If Len(mPinEP) > 0 Then http.setRequestHeader "X-Pin", mPinEP
+    http.send
+    If http.Status <> 200 Then Exit Function
+    Set st = CreateObject("ADODB.Stream")
+    st.Type = 1: st.Open: st.Write http.responseBody: st.Position = 0
+    st.Type = 2: st.Charset = "utf-8"
+    HttpGetTxt = st.ReadText
+    st.Close
+    Exit Function
+Fim:
+    LogServico "HttpGetTxt " & url & ": erro " & Err.Number & " - a tentar curl"
+    HttpGetTxt = CurlGetTxt(url)
+End Function
+
+' Previews (anexos tipo Preview) de uma ficha no servidor EasyPrint: lista Array(id, nome) e descarga de uma imagem para a pasta temporaria
+Public Function ListaPreviews(ByVal num As String) As Collection
+    Dim c As Collection, txt As String, re As Object, ms As Object, m As Object
+    Set c = New Collection
+    On Error Resume Next
+    txt = HttpGetTxt(UrlEasyPrint() & "/api/ficheiros?ficha=" & num)
+    Set re = CreateObject("VBScript.RegExp")
+    re.Global = True
+    re.Pattern = """id"":""([^""]+)"",""nome"":""([^""]*)"",""tipo"":""Preview"""
+    Set ms = re.Execute(txt)
+    For Each m In ms
+        c.Add Array(m.SubMatches(0), m.SubMatches(1))
+    Next m
+    Set ListaPreviews = c
+End Function
+
+Public Function BaixarPreview(ByVal num As String, ByVal id As String) As String
+    Dim http As Object, st As Object, p As String
+    On Error GoTo Fim
+    p = Environ("TEMP") & "\ep_pv_" & num & "_" & id & ".jpg"
+    If Len(Dir(p)) > 0 Then BaixarPreview = p: Exit Function
+    Set http = CreateObject("MSXML2.ServerXMLHTTP.6.0")
+    http.setTimeouts 1500, 1500, 4000, 15000
+    http.Open "GET", UrlEasyPrint() & "/api/anexo?ficha=" & num & "&id=" & id, False
+    If Len(mPinEP) > 0 Then http.setRequestHeader "X-Pin", mPinEP
+    http.send
+    If http.Status <> 200 Then Exit Function
+    Set st = CreateObject("ADODB.Stream")
+    st.Type = 1: st.Open: st.Write http.responseBody
+    st.SaveToFile p, 2
+    st.Close
+    BaixarPreview = p
+Fim:
+End Function
+
+Private Function KvU(ByVal s As String) As String
+    Dim i As Long, r As String, c As String
+    For i = 1 To Len(s)
+        c = Mid$(s, i, 1)
+        If c = "\" And i < Len(s) Then
+            i = i + 1: c = Mid$(s, i, 1)
+            If c = "n" Then r = r & vbLf Else r = r & c
+        Else
+            r = r & c
+        End If
+    Next i
+    KvU = r
+End Function
+
+Private Function KvParse(ByVal kv As String) As Object
+    Dim d As Object, ln As Variant, i As Long
+    Set d = CreateObject("Scripting.Dictionary")
+    For Each ln In Split(Replace(kv, vbCr, ""), vbLf)
+        i = InStr(ln, "=")
+        If i > 1 Then d(Trim$(Left$(ln, i - 1))) = KvU(Mid$(ln, i + 1))
+    Next ln
+    Set KvParse = d
+End Function
+
+Private Function DV(ByVal d As Object, ByVal k As String) As String
+    If d.Exists(k) Then DV = d(k)
+End Function
+
+' Depois de editar uma ficha: apaga os PDF antigos dessa ficha que NAO foram refeitos agora (nome diferente ou paginas a menos),
+' para que as alteracoes substituam as antigas. Os refeitos (mesmo nome) ja foram substituidos pelo Corel.
+Private Sub LimparPdfsAntigos(ByVal pdfAnt As String, ByVal tIni As Date)
+    Dim fso As Object, pasta As String, base As String, f As Object, pre As String
+    On Error Resume Next
+    Set fso = CreateObject("Scripting.FileSystemObject")
+    If Not fso.FileExists(pdfAnt) Then Exit Sub
+    pasta = fso.GetParentFolderName(pdfAnt)
+    base = fso.GetFileName(pdfAnt)
+    If UCase$(Right$(base, 12)) <> "_SERVICO.PDF" Then Exit Sub
+    pre = LCase$(Left$(base, Len(base) - 12))
+    For Each f In fso.GetFolder(pasta).Files
+        If LCase$(Right$(f.Name, 4)) = ".pdf" Then
+            If Left$(LCase$(f.Name), Len(pre) + 1) = pre & "_" Then
+                If f.DateLastModified < tIni Then f.Delete True
+            End If
+        End If
+    Next f
+End Sub
+
+' Tabela para escolher a ficha (frmObra em modo "fichas"). Devolve o numero, "" se cancelou, "#ERRO#" se a janela falhou.
+Private Function EscolherFichaTabela(ByVal lista As String) As String
+    Dim f As frmObra
+    On Error GoTo Falha
+    ConcluidoModo = False
+    FichasModo = True: FichasTxt = lista
+    Set f = New frmObra
+    f.Show
+    EscolherFichaTabela = f.Escolha
+    Unload f
+    FichasModo = False: FichasTxt = ""
+    Exit Function
+Falha:
+    LogServico "tabela de fichas falhou: " & Err.Description
+    On Error Resume Next
+    Unload f
+    FichasModo = False: FichasTxt = ""
+    EscolherFichaTabela = "#ERRO#"
+End Function
+
+Public Sub EditarFichaAntiga()
+    Dim lista As String, ln As Variant, p() As String, txt As String, k As Long, sel As String, num As String
+    Dim kv As String, d As Object, corel As String, ed As String, doc As Document
+    Dim alvos As Collection, s As Shape, n As Long, nk As Long, i As Long, o As String, b As String, pl As String, mm As String, m As String, v As String
+    Dim tIni As Date, retomar As Boolean, lstR As Collection, usdR() As Boolean, achR As Boolean, nAchR As Long, jr As Long, wR As Double, hR As Double, wsR As Double, hsR As Double, srS As ShapeRange
+    On Error GoTo Erro
+    If Not mPendD Is Nothing Then
+        If Application.Documents.Count > 0 Then
+            If ActiveDocument.Name = mPendDoc Then
+                If MsgBox("Continuar a edi" & ChrW(231) & ChrW(227) & "o da ficha " & mPendNum & "?" & vbCrLf & vbCrLf & "Sim = abrir as janelas com as suas altera" & ChrW(231) & ChrW(245) & "es ao desenho" & vbCrLf & "N" & ChrW(227) & "o = escolher outra ficha", vbYesNo + vbQuestion, TITULO) = vbYes Then retomar = True
+            End If
+        End If
+        If Not retomar Then Set mPendD = Nothing
+    End If
+    If retomar Then
+        Set d = mPendD: num = mPendNum: mPdfAnt = mPendPdf: mEditOk = False: tIni = Now
+        ActiveDocument.Unit = cdrMillimeter
+        nk = 0
+        Do While d.Exists("obj" & (nk + 1) & ".largura_mm")
+            nk = nk + 1
+        Loop
+        Set lstR = New Collection
+        For Each s In ActiveDocument.ActivePage.Shapes
+            lstR.Add s
+        Next s
+        Set alvos = New Collection
+        If nk > 0 And lstR.Count > 0 Then
+            ReDim usdR(1 To lstR.Count)
+            For i = 1 To nk
+                wR = Val(DV(d, "obj" & i & ".largura_mm")): hR = Val(DV(d, "obj" & i & ".altura_mm")): achR = False
+                For jr = 1 To lstR.Count
+                    If Not usdR(jr) Then
+                        wsR = lstR(jr).SizeWidth: hsR = lstR(jr).SizeHeight
+                        If (Abs(wsR - wR) < 1.5 And Abs(hsR - hR) < 1.5) Or (Abs(wsR - hR) < 1.5 And Abs(hsR - wR) < 1.5) Then usdR(jr) = True: achR = True: nAchR = nAchR + 1: alvos.Add lstR(jr): Exit For
+                    End If
+                Next jr
+                If Not achR Then Exit For
+            Next i
+        End If
+        If nAchR <> nk Or nk = 0 Then
+            Set alvos = New Collection
+            For Each s In lstR
+                alvos.Add s
+            Next s
+        End If
+        n = alvos.Count
+        GoTo PosAlvos
+    End If
+    lista = HttpGetTxt(UrlEasyPrint() & "/api/fichas.txt")
+    LogServico "EDITAR: servidor " & UrlEasyPrint() & " (" & Len(lista) & " caracteres)"
+    If Len(lista) = 0 Then MsgBox "N" & ChrW(227) & "o consegui ligar ao EasyPrint (servidor desligado ou endere" & ChrW(231) & "o errado)." & vbCrLf & "Endere" & ChrW(231) & "o usado: " & UrlEasyPrint(), vbExclamation, TITULO: Exit Sub
+    For Each ln In Split(Replace(lista, vbCr, ""), vbLf)
+        p = Split(ln, "|")
+        If UBound(p) >= 4 Then
+            If Len(Trim$(p(4))) > 0 Then
+                k = k + 1
+                If k <= 25 Then txt = txt & p(0) & "   " & p(1) & "  -  " & p(2) & vbCrLf
+            End If
+        End If
+    Next ln
+    If k = 0 Then MsgBox "Ainda n" & ChrW(227) & "o h" & ChrW(225) & " fichas com o desenho Corel ligado." & vbCrLf & "(Grave o desenho .cdr antes de carregar em Finalizar.)", vbInformation, TITULO: Exit Sub
+    sel = EscolherFichaTabela(lista)
+    If sel = "#ERRO#" Then sel = InputBox("Fichas com desenho Corel (mais recentes):" & vbCrLf & vbCrLf & txt & vbCrLf & "Escreva o n" & ChrW(250) & "mero da ficha a editar:", TITULO)
+    num = Trim$(sel)
+    If Len(num) = 0 Or Val(num) <= 0 Then Exit Sub
+    num = CStr(CLng(Val(num)))
+    kv = HttpGetTxt(UrlEasyPrint() & "/api/fichas/" & num & "/kv.txt")
+    If Len(kv) = 0 Then MsgBox "Ficha " & num & " n" & ChrW(227) & "o encontrada no EasyPrint.", vbExclamation, TITULO: Exit Sub
+    Set d = KvParse(kv)
+    corel = DV(d, "ficheiro_corel")
+    mPdfAnt = DV(d, "ficheiro_pdf"): mEditOk = False
+    tIni = Now
+    If Len(corel) = 0 Then MsgBox "Esta ficha n" & ChrW(227) & "o tem o desenho Corel ligado.", vbExclamation, TITULO: Exit Sub
+    Dim tLoc As String
+    If Len(Dir(corel)) = 0 Then
+        tLoc = LocalizarDesenho(corel)
+        If Len(tLoc) = 0 Then MsgBox "N" & ChrW(227) & "o encontro o desenho:" & vbCrLf & corel & vbCrLf & vbCrLf & "(procurei tamb" & ChrW(233) & "m no Ambiente de Trabalho e nos Documentos deste PC)", vbExclamation, TITULO: Exit Sub
+        corel = tLoc
+    End If
+    ' --- se o ficheiro aberto esta em branco: copia para la so as pecas da ficha (nao abre o desenho todo) ---
+    Dim dest As Document, src As Document, srcAberto As Boolean, dX0 As Document, lst0 As Collection, usd0() As Boolean, achou0 As Boolean, nAch0 As Long, jj As Long, w0 As Double, h0 As Double, ws0 As Double, hs0 As Double, escolh As Collection, ns As Shape, blanco As Boolean
+    Set dest = Nothing
+    If Application.Documents.Count > 0 Then
+        If ActiveDocument.Pages.Count = 1 Then
+            If ActiveDocument.Pages(1).Shapes.Count = 0 Then Set dest = ActiveDocument
+        End If
+    End If
+    If Not dest Is Nothing Then
+        nk = 0
+        Do While d.Exists("obj" & (nk + 1) & ".largura_mm")
+            nk = nk + 1
+        Loop
+        If nk > 0 Then
+            For Each dX0 In Application.Documents
+                If LCase$(dX0.FullFileName) = LCase$(corel) Then Set src = dX0: srcAberto = True: Exit For
+            Next dX0
+            If Not srcAberto Then Set src = Application.OpenDocument(corel)
+            src.Unit = cdrMillimeter
+            Set lst0 = New Collection
+            For Each s In src.Pages(1).Shapes
+                lst0.Add s
+            Next s
+            If lst0.Count > 0 Then
+                ReDim usd0(1 To lst0.Count)
+                Set escolh = New Collection
+                For i = 1 To nk
+                    w0 = Val(DV(d, "obj" & i & ".largura_mm")): h0 = Val(DV(d, "obj" & i & ".altura_mm")): achou0 = False
+                    For jj = 1 To lst0.Count
+                        If Not usd0(jj) Then
+                            ws0 = lst0(jj).SizeWidth: hs0 = lst0(jj).SizeHeight
+                            If (Abs(ws0 - w0) < 1.5 And Abs(hs0 - h0) < 1.5) Or (Abs(ws0 - h0) < 1.5 And Abs(hs0 - w0) < 1.5) Then
+                                usd0(jj) = True: achou0 = True: nAch0 = nAch0 + 1: escolh.Add lst0(jj): Exit For
+                            End If
+                        End If
+                    Next jj
+                    If Not achou0 Then Exit For
+                Next i
+            End If
+            If nAch0 = nk Then
+                Set alvos = New Collection
+                For i = 1 To escolh.Count
+                    escolh(i).Copy
+                    dest.Activate
+                    Set ns = dest.ActiveLayer.Paste
+                    alvos.Add ns
+                Next i
+                blanco = True
+            End If
+            If Not srcAberto Then src.Dirty = False: src.Close
+            dest.Activate
+        End If
+        nk = 0
+    End If
+    If blanco Then
+        nk = 0
+        Do While d.Exists("obj" & (nk + 1) & ".largura_mm")
+            nk = nk + 1
+        Loop
+        Set mPendD = d: mPendNum = num: mPendPdf = DV(d, "ficheiro_pdf"): mPendDoc = ActiveDocument.Name
+        Set srS = New ShapeRange
+        For i = 1 To alvos.Count
+            srS.Add alvos(i)
+        Next i
+        srS.CreateSelection
+        MsgBox "As pe" & ChrW(231) & "as da ficha " & num & " j" & ChrW(225) & " est" & ChrW(227) & "o no desenho." & vbCrLf & vbCrLf & "1) Fa" & ChrW(231) & "a agora as altera" & ChrW(231) & ChrW(245) & "es (cores, tamanhos, imagem...)." & vbCrLf & "2) Depois carregue em EASY " & ChrW(8594) & " EDITAR para continuar: as janelas abrem j" & ChrW(225) & " preenchidas e o n" & ChrW(250) & "mero da ficha mant" & ChrW(233) & "m-se.", vbInformation, TITULO
+        Exit Sub
+    End If
+    ' trabalha numa copia: o desenho original nao e tocado
+    ed = Left$(corel, InStrRev(corel, ".") - 1)
+    ed = Environ("TEMP") & Mid$(ed, InStrRev(ed, "\"))      ' copia de trabalho na pasta temporaria: nao enche a pasta CLIENTES da rede
+    If Right$(ed, 7) <> "_edicao" Then ed = ed & "_edicao"
+    ed = ed & ".cdr"
+    If LCase$(ed) <> LCase$(corel) Then
+        Dim dX As Document
+        For Each dX In Application.Documents      ' se a copia de edicao ja esta aberta, fecha-a (sem gravar)
+            If LCase$(dX.FullFileName) = LCase$(ed) Then dX.Dirty = False: dX.Close: Exit For
+        Next dX
+        On Error Resume Next
+        If Len(Dir(ed)) > 0 Then Kill ed
+        Err.Clear
+        FileCopy corel, ed
+        If Err.Number <> 0 Then
+            Err.Clear
+            ed = Left$(ed, Len(ed) - 4) & Format(Now, "_hhmmss") & ".cdr"
+            FileCopy corel, ed
+        End If
+        On Error GoTo Erro
+    End If
+    Set doc = Application.OpenDocument(ed)
+    doc.Activate
+    Do While doc.Pages.Count > 1      ' tira as paginas geradas (rolo, cortes): ficam so os objetos originais da pagina 1
+        doc.Pages(doc.Pages.Count).Delete
+    Loop
+    doc.Pages(1).Activate
+    doc.ClearSelection
+    Do While d.Exists("obj" & (nk + 1) & ".largura_mm")
+        nk = nk + 1
+    Loop
+    Set alvos = New Collection
+    ' 1) escolhe as pecas do desenho cujas medidas coincidem com as guardadas na ficha (ignora capturas, setas, logos, etc.)
+    Dim usado() As Boolean, achou As Boolean, wF As Double, hF As Double, wS As Double, hS As Double, nAch As Long, lst As Collection
+    doc.Unit = cdrMillimeter
+    Set lst = New Collection
+    For Each s In doc.ActivePage.Shapes
+        lst.Add s
+    Next s
+    If nk > 0 And lst.Count > 0 Then
+        ReDim usado(1 To lst.Count)
+        For i = 1 To nk
+            wF = Val(DV(d, "obj" & i & ".largura_mm")): hF = Val(DV(d, "obj" & i & ".altura_mm")): achou = False
+            For k = 1 To lst.Count
+                If Not usado(k) Then
+                    wS = lst(k).SizeWidth: hS = lst(k).SizeHeight
+                    If (Abs(wS - wF) < 1.5 And Abs(hS - hF) < 1.5) Or (Abs(wS - hF) < 1.5 And Abs(hS - wF) < 1.5) Then
+                        usado(k) = True: achou = True: nAch = nAch + 1: alvos.Add lst(k): Exit For
+                    End If
+                End If
+            Next k
+            If Not achou Then Exit For
+        Next i
+    End If
+    ' 2) se nao encontrou todas, usa todos os objetos da pagina 1
+    If nAch <> nk Or nk = 0 Then
+        Set alvos = New Collection
+        For Each s In lst
+            alvos.Add s
+        Next s
+    End If
+    n = alvos.Count
+PosAlvos:
+    If n = 0 Then MsgBox "N" & ChrW(227) & "o encontrei objetos na p" & ChrW(225) & "gina 1 do desenho.", vbExclamation, TITULO: Exit Sub
+    If nk <> n Then MsgBox "A ficha tinha " & nk & " pe" & ChrW(231) & "a(s), mas n" & ChrW(227) & "o consegui identific" & ChrW(225) & "-las pelas medidas no desenho." & vbCrLf & "Vou abrir os " & n & " objetos da p" & ChrW(225) & "gina 1; confirme nas janelas.", vbInformation, TITULO
+    ReDim mLista(1 To n): ReDim mPlacas(1 To n): ReDim mDescs(1 To n): ReDim mQtd(1 To n): ReDim mCortes(1 To n): ReDim mLeads(1 To n): ReDim mDests(1 To n): ReDim mCores(1 To n): ReDim mSemM(1 To n): ReDim mContP(1 To n): ReDim mContD(1 To n): ReDim mTraceT(1 To n): ReDim mManShp(1 To n): ReDim mManDx(1 To n): ReDim mManDy(1 To n): ReDim mRots(1 To n): ReDim mCapO(1 To n): ReDim mPrevObj(1 To n): ReDim mVin(1 To n): ReDim mLam(1 To n): ReDim mBlAp(1 To n)
+    For i = 1 To n
+        If i <= nk Then
+            o = "obj" & i & "."
+            b = DV(d, o & "bleed")
+            If Left$(b, 6) = "Normal" Then
+                mLista(i) = SANGRIA_NORMAL
+            ElseIf Left$(b, 6) = "Dobrar" Then
+                mLista(i) = SANGRIA_DOBRAR
+            ElseIf Val(DV(d, o & "bleed_mm")) > 0 Then
+                mLista(i) = Val(DV(d, o & "bleed_mm"))
+            Else
+                mLista(i) = SANGRIA_NORMAL
+            End If
+            mQtd(i) = CLng(Val(DV(d, o & "quantidade"))): If mQtd(i) < 1 Then mQtd(i) = 1
+            pl = DV(d, o & "placa"): mm = Replace(DV(d, o & "placa_mm"), ".", ",")
+            If pl = "Alveolar" Then
+                mPlacas(i) = "Alveolar " & mm & " mm"
+            ElseIf Left$(pl, 3) = "Acr" Then
+                mPlacas(i) = "ACR" & ChrW(205) & "LICO " & mm & " mm"
+            ElseIf pl = "Madeira" Then
+                mPlacas(i) = "MADEIRA " & mm & " mm"
+            Else
+                mPlacas(i) = pl
+            End If
+            mCores(i) = DV(d, o & "cor_placa")
+            If DV(d, o & "corte") = "Contorno" Then mCortes(i) = "C" Else mCortes(i) = "R"
+            Select Case DV(d, o & "maquina")
+                Case "Laser": mDests(i) = "LASER"
+                Case "Cut": mDests(i) = "PLOT"
+                Case "CNC": mDests(i) = "CNC"
+            End Select
+            mLeads(i) = Val(DV(d, o & "lead"))
+            mSemM(i) = (DV(d, o & "sem_miras") = "Sim")
+            mContP(i) = (DV(d, o & "contorno_plano") = "Sim"): mContD(i) = Val(DV(d, o & "dist_contorno"))
+            mDescs(i) = DV(d, o & "desc_obj")
+            mVin(i) = DV(d, o & "vinil"): mLam(i) = DV(d, o & "laminacao")
+        End If
+    Next i
+    If Val(DV(d, "obj1.afast_x")) > 0 Then mAfX = Val(DV(d, "obj1.afast_x")): mAfY = Val(DV(d, "obj1.afast_y")): mAfSet = True
+    ' janela SERVICOS: material, cliente, descricao, entrega, responsavel, observacoes
+    v = DV(d, "vinil")
+    If v Like "Monom*" Then m = m & "Vinil monom" & ChrW(233) & "rico" & vbLf
+    If v Like "Polim*" Then m = m & "Vinil polim" & ChrW(233) & "rico" & vbLf
+    If v Like "Cast*" Then m = m & "Vinil cast" & vbLf
+    If v Like "Fosco*" Then m = m & "Vinil fosco" & vbLf
+    If v Like "Transp*" Then m = m & "Vinil transparente" & IIf(DV(d, "vinil_espelhado") = "Sim", " (espelhado)", "") & vbLf
+    If Len(DV(d, "lonas")) > 0 Or Len(DV(d, "lonas_vulc")) > 0 Or Len(DV(d, "lonas_ilhos")) > 0 Then m = m & "Lonas" & vbLf
+    If Len(DV(d, "lonas_vulc")) > 0 Then m = m & "Lonas vulcanizada" & vbLf
+    If Len(DV(d, "lonas_ilhos")) > 0 Then m = m & "Lonas com ilh" & ChrW(243) & "s" & vbLf
+    If Len(DV(d, "tecido")) > 0 Then m = m & "Tecido" & vbLf
+    If Len(DV(d, "rollup")) > 0 Then m = m & "Roll-ups" & vbLf
+    If DV(d, "laminacao") = "Brilho" Then m = m & "Lamina" & ChrW(231) & ChrW(227) & "o brilho" & vbLf
+    If DV(d, "laminacao") = "Mate" Then m = m & "Lamina" & ChrW(231) & ChrW(227) & "o mate" & vbLf
+    If Len(m) > 0 Then m = Left$(m, Len(m) - 1)
+    Dim temImpObj As Boolean, vj As String, lj As String
+    For i = 1 To n
+        If Len(mVin(i)) > 0 Or Len(mLam(i)) > 0 Then temImpObj = True
+    Next i
+    If Not temImpObj Then
+        vj = "": lj = ""
+        If InStr(m, "Vinil ") > 0 Then vj = Mid$(m, InStr(m, "Vinil ") + 6): If InStr(vj, vbLf) > 0 Then vj = Left$(vj, InStr(vj, vbLf) - 1)
+        If InStr(m, "Lamina" & ChrW(231) & ChrW(227) & "o ") > 0 Then lj = Mid$(m, InStr(m, "Lamina" & ChrW(231) & ChrW(227) & "o ") + 10): If InStr(lj, vbLf) > 0 Then lj = Left$(lj, InStr(lj, vbLf) - 1)
+        For i = 1 To n
+            mVin(i) = vj: mLam(i) = lj
+        Next i
+    End If
+    mcMat = m: mcCli = DV(d, "cliente"): mcDesc = DV(d, "descricao"): mcResp = DV(d, "responsavel"): mcObs = DV(d, "observacoes")
+    v = DV(d, "prazo")
+    If Len(v) = 10 Then mcEnt = Mid$(v, 9, 2) & "/" & Mid$(v, 6, 2) & "/" & Left$(v, 4) Else mcEnt = ""
+    mTemCache = True
+    Set mAlvosAnt = alvos
+    mEditar = True: mEditNum = num: mRetomar = False: mManterSang = False
+    SangriaMirasEPlanificar
+    If mEditOk And Len(mPdfAnt) > 0 Then LimparPdfsAntigos mPdfAnt, tIni
+    If mEditOk Then Set mPendD = Nothing
+    mEditar = False: mEditNum = "": mTemCache = False: mEditOk = False
+    Exit Sub
+Erro:
+    mEditar = False: mEditNum = ""
+    MsgBox "Editar ficha: " & Err.Description, vbCritical, TITULO
+End Sub
+
+' Resumo das placas para a folha de obra: por tipo (PVC 3/5/8 mm, DBOND, Alveolar), pecas e m2 (medida real, sem bleed)
+' "tipo|m2;tipo|m2" (para os cartoes de material da folha de servicos)
+Private Function ListaPlacasM2() As String
+    Dim tipos(1 To 40) As String, m2(1 To 40) As Double, nt As Long
+    Dim i As Long, j As Long, x As Double, y As Double, w As Double, h As Double, s As String, und As cdrUnit
+    On Error Resume Next
+    If mOrig Is Nothing Then Exit Function
+    und = ActiveDocument.Unit
+    ActiveDocument.Unit = cdrMillimeter
+    For i = 1 To mOrig.Count
+        If Len(mPlacas(i)) > 0 Then
+            mOrig(i).GetBoundingBox x, y, w, h, False
+            For j = 1 To nt
+                If tipos(j) = mPlacas(i) Then Exit For
+            Next j
+            If j > nt And nt < 40 Then nt = nt + 1: j = nt: tipos(j) = mPlacas(i)
+            m2(j) = m2(j) + (w / 1000) * (h / 1000) * QtdDe(i)
+        End If
+    Next i
+    ActiveDocument.Unit = und
+    For j = 1 To nt
+        s = s & IIf(j > 1, ";", "") & Replace(tipos(j), "|", "/") & "|" & Replace(Format(m2(j), "0.000"), ",", ".")
+    Next j
+    ListaPlacasM2 = s
+End Function
+
+Private Function TextoPlacas() As String
+    Dim tipos() As String, qtd() As Long, m2() As Double, nt As Long
+    Dim i As Long, j As Long, q As Long, x As Double, y As Double, w As Double, h As Double
+    Dim s As String, totQ As Long, totM As Double, und As cdrUnit
+    On Error Resume Next
+    If mOrig Is Nothing Then TextoPlacas = "Sem placas": Exit Function
+    und = ActiveDocument.Unit
+    ActiveDocument.Unit = cdrMillimeter
+    ReDim tipos(1 To mOrig.Count): ReDim qtd(1 To mOrig.Count): ReDim m2(1 To mOrig.Count)
+    For i = 1 To mOrig.Count
+        If Len(mPlacas(i)) > 0 Then
+            mOrig(i).GetBoundingBox x, y, w, h, False
+            q = QtdDe(i)
+            For j = 1 To nt
+                If tipos(j) = mPlacas(i) Then Exit For
+            Next j
+            If j > nt Then nt = nt + 1: j = nt: tipos(j) = mPlacas(i)
+            qtd(j) = qtd(j) + q
+            m2(j) = m2(j) + (w / 1000) * (h / 1000) * q
+        End If
+    Next i
+    ActiveDocument.Unit = und
+    If nt = 0 Then TextoPlacas = "Sem placas": Exit Function
+    For j = 1 To nt
+        s = s & tipos(j) & ": " & qtd(j) & " peça(s) = " & Format(m2(j), "0.00") & " m²" & vbCr
+        totQ = totQ + qtd(j): totM = totM + m2(j)
+    Next j
+    If nt > 1 Then s = s & "Total placas: " & totQ & " peça(s) = " & Format(totM, "0.00") & " m²"
+    TextoPlacas = s
+End Function
+
+' ---------- Corte da CNC: cor CutContour (norma Roland VersaWorks) e contorno pela forma ----------
+' Cor spot "CutContour" (100 %, magenta) a partir da paleta C:\MUTOH\MUTOH_CutContour.xml; se falhar usa magenta CMYK.
+' (objetos sem tipo para que um metodo que falte nunca impeca o plugin de compilar)
+' Cor da linha de corte. TEM de ser uma cor DIRETA (spot) chamada "CutContour": e o nome da separacao
+' que o RIP procura para nao imprimir a linha. Antes copiava-se a cor da paleta com CopyAssign e saia so
+' o CMYK (no PDF nao havia separacao nenhuma, so "0.0353 0.9412 0 0 K"), por isso o RIP imprimia a linha rosa.
+Private Function CorCutContour() As Object
+    Static c As Object
+    Dim pal As Object, i As Long
+    On Error Resume Next
+    If Not c Is Nothing Then Set CorCutContour = c: Exit Function
+
+    ' a paleta tem de estar carregada para a cor direta existir pelo nome.
+    ' Tudo o que e novo na API vai por uma variavel Object (ligacao tardia): se o metodo nao existir
+    ' nesta versao do Corel da erro em execucao (apanhado aqui) e NAO um erro de compilacao do modulo.
+    Dim ap As Object
+    Set ap = Application
+    Set pal = Nothing
+    Set pal = ap.PaletteManager.GetPalette(PALETA_CUT)
+    Err.Clear
+    If pal Is Nothing Then Set pal = Palettes.Open(PB() & "\MUTOH_CutContour.xml"): Err.Clear
+
+    ' 1) cor direta pelo nome (CreateSpotColorByName: paleta + nome da cor)
+    Set c = Nothing
+    Set c = ap.CreateSpotColorByName(PALETA_CUT, "CutContour", 100): Err.Clear
+    If c Is Nothing Then Set c = ap.CreateSpotColorByName("MUTOH_CutContour", "CutContour", 100): Err.Clear
+    If c Is Nothing Then Set c = ap.CreateSpotColorByName(GUID_CUT, "CutContour", 100): Err.Clear
+
+    ' 2) cor da paleta (pode vir so como CMYK)
+    If c Is Nothing And Not pal Is Nothing Then
+        For i = 1 To pal.ColorCount
+            If StrComp(pal.Color(i).Name, "CutContour", vbTextCompare) = 0 Then Set c = pal.Color(i): Exit For
+        Next i
+    End If
+    ' fecha a paleta: senao fica aberta e o Corel grava-a no espaco de trabalho (aparecia sempre ao abrir)
+    If Not pal Is Nothing Then pal.Close: Err.Clear
+
+    ' 3) ultimo recurso: magenta de processo (ve-se onde corta, mas o RIP imprime a linha)
+    If c Is Nothing Then Set c = CreateCMYKColor(0, 100, 0, 0)
+    LogServico "cor CutContour: tipo=" & c.Type & " nome=" & c.Name
+    Set CorCutContour = c
+End Function
+
+' Teste rapido (sem fazer um servico): cria um documento com um retangulo na cor CutContour,
+' grava teste_spot.pdf na pasta do EASY Print e escreve no log o que a cor e.
+Public Sub TesteSpotPDF()
+    Dim d As Document, s As Shape, p As String, c As Object
+    On Error Resume Next
+    Set d = CreateDocument()
+    d.Unit = cdrMillimeter
+    Set s = d.ActiveLayer.CreateRectangle2(10, 10, 80, 50)
+    LinhaCorte s
+    Set c = s.Outline.Color
+    LogServico "TESTE spot: contorno tipo=" & c.Type
+    LogServico "TESTE spot: contorno nome=" & c.Name
+    LogServico "TESTE spot: contorno largura=" & s.Outline.Width
+    p = PB() & "\teste_spot.pdf"
+    QualidadeMaxima
+    With d.PDFSettings
+        .PublishRange = pdfPageRange
+        .PageRange = "1"
+    End With
+    PubPDF d, p
+    LogServico "TESTE spot: PDF gravado em " & p
+    d.Dirty = False
+    d.Close
+End Sub
+
+' Linha de corte: sem enchimento, traco fino (hairline), cor CutContour, sem sobreimpressao
+Private Sub LinhaCorte(ByVal sh As Shape)
+    On Error Resume Next
+    sh.Fill.ApplyNoFill
+    ' a cor vai no proprio SetProperties: com CopyAssign a cor direta podia ficar so com os valores CMYK
+    Dim cc As Object
+    Set cc = CorCutContour()
+    Err.Clear
+    sh.Outline.SetProperties LARG_CORTE, Color:=cc
+    If Err.Number <> 0 Then
+        Err.Clear
+        sh.Outline.SetProperties LARG_CORTE
+        sh.Outline.Color.CopyAssign cc
+    End If
+    sh.OverprintOutline = False
+    sh.Name = "CutContour"
+End Sub
+
+' ---------- CNC / LASER: PRODUCAO\CNC LASER\CLIENTE com a ficha de obra e o PDF de corte ----------
+
+Private Function PastaCncLaser() As String
+    Dim p As String, i As Long, q As String, c As String
+    On Error Resume Next
+    p = PastaCliente()
+    i = InStrRev(p, "\" & PASTA_AREA)
+    If i = 0 Then Exit Function
+    q = Left$(p, i - 1) & "\CNC LASER"
+    If Len(Dir(q, vbDirectory)) = 0 Then MkDir q
+    c = NomePasta(mCli)
+    If Len(c) > 0 Then
+        q = q & "\" & c
+        If Len(Dir(q, vbDirectory)) = 0 Then MkDir q
+    End If
+    If Len(mNumero) > 0 And Len(Dir(q, vbDirectory)) > 0 Then   ' CNC LASER\CLIENTE\NUMERO
+        q = q & "\" & NomePasta(mNumero)
+        If Len(Dir(q, vbDirectory)) = 0 Then MkDir q
+    End If
+    If Len(Dir(q, vbDirectory)) > 0 Then PastaCncLaser = q
+End Function
+
+' CNC / LASER: o PDF de corte vai so para PRODUCAO\CNC LASER\CLIENTE (nao fica na MUTOH)
+Private Function DestinoCorte(ByVal pastaMutoh As String, ByVal fic As String) As String
+    Dim q As String
+    On Error Resume Next
+    q = PastaCncLaser()
+    mCncLaserCli = mCli
+    If Len(q) > 0 Then DestinoCorte = q & "\" & Mid$(fic, InStrRev(fic, "\") + 1) Else DestinoCorte = fic
+End Function
+
+' copia o ficheiro para a pasta CNC LASER do cliente (e, se pedido, tambem a ficha de obra ja criada)
+Private Sub CopiarCncLaser(ByVal fic As String, ByVal comFicha As Boolean)
+    Dim q As String, fh As String
+    On Error Resume Next
+    q = PastaCncLaser()
+    If Len(q) = 0 Then Exit Sub
+    mCncLaserCli = mCli
+    If Len(Dir(fic)) > 0 Then FileCopy fic, q & "\" & Mid$(fic, InStrRev(fic, "\") + 1)
+End Sub
+
+' ---------- Pasta de saida: raiz\PRODUCAO\CLIENTE ----------
+' Raiz = 1.a linha de C:\MUTOH\pasta_cloud.txt (ex.: C:\Users\...\OneDrive\Cloud Point Pear): um so sitio para mudar.
+' Sem ficheiro, ou pasta que nao existe: Ambiente de trabalho\PRODUCAO\CLIENTE (disco local).
+' True so se a pasta existir mesmo e estiver acessivel (um erro conta como "nao": o Dir() com On Error Resume Next dava "sim" quando a rede falhava)
+Private Function PastaAcessivel(ByVal p As String) As Boolean
+    On Error GoTo Nao
+    PastaAcessivel = ((GetAttr(p) And vbDirectory) <> 0)
+    Exit Function
+Nao:
+    PastaAcessivel = False
+End Function
+
+' ---------- Desenho Corel: PRODUCAO\CLIENTES\A..Z\CLIENTE\ficheiro.cdr (assim qualquer PC consegue editar a ficha) ----------
+Private Function LetraCliente(ByVal cli As String) As String
+    Dim c As String, n As Long
+    c = Left$(NomePasta(cli), 1)
+    If Len(c) = 0 Then LetraCliente = "#": Exit Function
+    n = AscW(c)
+    Select Case n
+        Case 65 To 90: LetraCliente = c
+        Case 192 To 197: LetraCliente = "A"
+        Case 199: LetraCliente = "C"
+        Case 200 To 203: LetraCliente = "E"
+        Case 204 To 207: LetraCliente = "I"
+        Case 209: LetraCliente = "N"
+        Case 210 To 214: LetraCliente = "O"
+        Case 217 To 220: LetraCliente = "U"
+        Case 48 To 57: LetraCliente = "0-9"
+        Case Else: LetraCliente = "#"
+    End Select
+End Function
+
+Private Sub GuardarCorelCliente(ByVal orig As Document)
+    Dim raiz As String, p As String, src As String, dst As String, c As String
+    On Error GoTo Falhou
+    mCorelNovo = ""
+    src = orig.FullFileName
+    If Len(src) = 0 Then LogServico "desenho Corel nunca gravado: nao foi copiado para CLIENTES": Exit Sub
+    If PastaAcessivel(PASTA_REDE) Then
+        raiz = PASTA_REDE
+    ElseIf PastaAcessivel(PASTA_TS) Then
+        raiz = PASTA_TS
+    Else
+        LogServico "pasta da PRODUCAO inacessivel: desenho Corel nao copiado para CLIENTES": Exit Sub
+    End If
+    p = raiz & "\CLIENTES"
+    If Not PastaAcessivel(p) Then MkDir p
+    p = p & "\" & LetraCliente(mCli)
+    If Not PastaAcessivel(p) Then MkDir p
+    c = NomePasta(mCli)                      ' mais uma pasta com o nome do cliente: CLIENTES\LETRA\CLIENTE\ficheiro.cdr
+    If Len(c) > 0 Then
+        p = p & "\" & c
+        If Not PastaAcessivel(p) Then MkDir p
+    End If
+    ' ja existe (na pasta do cliente ou numa das pastas de encomenda) um desenho igual (mesmo tamanho e data de gravacao)? entao nao cria outra copia
+    If Not (mEditar Or Len(mEditNum) > 0) Then
+        Dim ex As String, tS As Long, dS As Date, subs As New Collection, sd As Variant, k As Long
+        On Error Resume Next
+        tS = FileLen(src): dS = FileDateTime(src)
+        subs.Add p
+        ex = Dir(p & "\*", vbDirectory)
+        Do While Len(ex) > 0
+            If ex <> "." And ex <> ".." Then
+                If (GetAttr(p & "\" & ex) And vbDirectory) <> 0 Then subs.Add p & "\" & ex
+            End If
+            ex = Dir()
+        Loop
+        For Each sd In subs
+            ex = Dir(CStr(sd) & "\*.cdr")
+            Do While Len(ex) > 0
+                If FileLen(CStr(sd) & "\" & ex) = tS Then
+                    If Abs(DateDiff("s", FileDateTime(CStr(sd) & "\" & ex), dS)) <= 2 Then
+                        mCorelNovo = CStr(sd) & "\" & ex
+                        LogServico "desenho Corel igual ja existe, nao criei outro: " & mCorelNovo
+                        Exit Sub
+                    End If
+                End If
+                ex = Dir()
+            Loop
+        Next sd
+        On Error GoTo Falhou
+    End If
+    If Len(mNumero) > 0 Then                 ' CLIENTES\LETRA\CLIENTE\NUMERO - DATA\ficheiro.cdr
+        p = PastaNumeroData(p)
+    End If
+    dst = p & "\" & NomeBase() & ".cdr"
+    If mEditar Or Len(mEditNum) > 0 Then orig.Save      ' edicao: grava a copia de trabalho antes de substituir o desenho da pasta CLIENTES
+    ' o .cdr do cliente leva SO os objetos do servico (nao o desenho todo); se nao der, copia o desenho inteiro
+    If Not GravarSoObjetos(dst) Then
+        If LCase$(src) <> LCase$(dst) Then FileCopy src, dst
+    End If
+    mCorelNovo = dst
+    LogServico "desenho Corel gravado: " & dst
+    Exit Sub
+Falhou:
+    LogServico "nao consegui gravar o desenho Corel em CLIENTES: " & Err.Description
+End Sub
+
+Private Function PastaCliente() As String
+    Dim raiz As String, f As Integer, ln As String, p As String, c As String, desk As String
+    On Error Resume Next
+    desk = CreateObject("WScript.Shell").SpecialFolders("Desktop") & "\PRODUCAO"
+    ' 1.o: pasta partilhada no PC PRODUCAO (todos os trabalhos no mesmo sitio): \\PRODUCAO\PRODUCAO\MUTOH\CLIENTE
+    raiz = ""
+    If PastaAcessivel(PASTA_REDE) Then
+        raiz = PASTA_REDE
+    ElseIf PastaAcessivel(PASTA_TS) Then
+        raiz = PASTA_TS
+    End If
+    Err.Clear
+    If Len(raiz) = 0 Then LogServico "pasta da PRODUCAO inacessivel (rede e Tailscale): vou gravar no ambiente de trabalho"
+    If Len(raiz) > 0 Then
+        p = raiz & "\" & PASTA_AREA
+        If Not PastaAcessivel(p) Then MkDir p
+        c = NomePasta(mCli)
+        If Len(c) > 0 Then
+            p = p & "\" & c
+            If Not PastaAcessivel(p) Then MkDir p
+        End If
+        If PastaAcessivel(p) Then PastaCliente = PastaEncomenda(p): Exit Function
+        LogServico "nao consegui criar a pasta " & p
+        p = ""
+        raiz = ""
+    End If
+    Err.Clear
+    If Len(Dir(PB() & "\pasta_cloud.txt")) > 0 Then
+        f = FreeFile
+        Open PB() & "\pasta_cloud.txt" For Input As #f
+        Line Input #f, ln
+        Close #f
+        raiz = Trim$(ln)
+        Do While Right$(raiz, 1) = "\": raiz = Left$(raiz, Len(raiz) - 1): Loop
+    End If
+    Err.Clear
+    If Len(raiz) > 0 Then
+        If Len(Dir(raiz, vbDirectory)) > 0 Then
+            p = raiz & "\PRODU" & ChrW(199) & ChrW(195) & "O"
+            If Len(Dir(p, vbDirectory)) = 0 Then MkDir p
+            p = p & "\" & PASTA_AREA              ' PRODUCAO\MUTOH\CLIENTE
+            If Len(Dir(p, vbDirectory)) = 0 Then MkDir p
+            c = NomePasta(mCli)
+            If Len(c) > 0 Then
+                p = p & "\" & c
+                If Len(Dir(p, vbDirectory)) = 0 Then MkDir p
+            End If
+            If Len(Dir(p, vbDirectory)) = 0 Then p = ""
+        End If
+    End If
+    If Len(p) = 0 Then
+        p = desk
+        If Len(Dir(p, vbDirectory)) = 0 Then MkDir p
+        p = p & "\" & PASTA_AREA
+        If Len(Dir(p, vbDirectory)) = 0 Then MkDir p
+        c = NomePasta(mCli)
+        If Len(c) > 0 Then
+            p = p & "\" & c
+            If Len(Dir(p, vbDirectory)) = 0 Then MkDir p
+        End If
+    End If
+    PastaCliente = PastaEncomenda(p)
+End Function
+
+' Dentro da pasta do cliente, uma pasta com o numero da encomenda (ex.: ...\CLIENTE\0185): e ai que ficam todos os ficheiros do trabalho
+' Pasta da encomenda dentro da pasta do CLIENTE: "0185 - 25-11-2026" (numero do servico + data da ultima alteracao).
+' Se ja existir uma pasta deste numero com outra data, muda-lhe o nome - nunca cria uma segunda pasta do mesmo servico.
+Private Function PastaNumeroData(ByVal base As String) As String
+    Dim alvo As String, ex As String, atual As String, n As String
+    On Error Resume Next
+    PastaNumeroData = base
+    n = NomePasta(mNumero)
+    If Len(n) = 0 Then Exit Function
+    alvo = base & "\" & n & " - " & Format(Now, "dd-mm-yyyy")
+    ' procura a pasta deste servico (com ou sem data)
+    ex = Dir(base & "\*", vbDirectory)
+    Do While Len(ex) > 0
+        If ex <> "." And ex <> ".." Then
+            If (GetAttr(base & "\" & ex) And vbDirectory) <> 0 Then
+                If ex = n Or Left$(ex, Len(n) + 3) = n & " - " Then atual = base & "\" & ex: Exit Do
+            End If
+        End If
+        ex = Dir()
+    Loop
+    If Len(atual) > 0 Then
+        If LCase$(atual) <> LCase$(alvo) Then
+            Err.Clear
+            Name atual As alvo
+            If Err.Number <> 0 Then Err.Clear: alvo = atual     ' nao deu para mudar o nome (ficheiro aberto?): fica a que existe
+        End If
+    Else
+        MkDir alvo
+    End If
+    If PastaAcessivel(alvo) Then PastaNumeroData = alvo
+End Function
+
+' Grava um .cdr novo so com os objetos do servico (os grupos que o utilizador escolheu), em vez de
+' copiar o desenho todo. Devolve False se nao conseguir - nesse caso o chamador copia o desenho inteiro.
+Private Function GravarSoObjetos(ByVal dst As String) As Boolean
+    Dim sr As ShapeRange, i As Long, oOrig As Object, oNovo As Object, d As Document, dAnt As Document
+    Dim sr2 As ShapeRange, x As Double, y As Double, w As Double, h As Double, und As cdrUnit
+    On Error GoTo Falhou
+    If mOrig Is Nothing Then Exit Function
+    If mOrig.Count = 0 Then Exit Function
+    Set dAnt = ActiveDocument
+    und = dAnt.Unit
+    Set sr = New ShapeRange
+    For i = 1 To mOrig.Count
+        sr.Add mOrig(i)
+    Next i
+    If sr.Count = 0 Then Exit Function
+    ' copia os objetos do servico para um documento novo (o "ClipboardCopy" do Documento nao existe no Corel:
+    ' dava o erro 438 e gravava-se o desenho todo). 1.o CopyToLayer; se falhar, copiar/colar pela area de transferencia.
+    Set d = CreateDocument()
+    Dim feito As Boolean
+    On Error Resume Next
+    Err.Clear
+    sr.CopyToLayer d.ActiveLayer
+    feito = (Err.Number = 0 And d.ActivePage.Shapes.Count > 0)
+    If Not feito Then
+        Err.Clear
+        For i = 1 To sr.Count
+            sr(i).CopyToLayer d.ActiveLayer
+        Next i
+        feito = (d.ActivePage.Shapes.Count > 0)
+    End If
+    If Not feito Then
+        Err.Clear
+        dAnt.Activate
+        sr(1).Page.Activate
+        sr.CreateSelection
+        sr.Copy
+        d.Activate
+        d.ActiveLayer.Paste
+        feito = (d.ActivePage.Shapes.Count > 0)
+    End If
+    On Error GoTo Falhou
+    If Not feito Then Err.Raise vbObjectError + 1, , "nao consegui copiar os objetos para o ficheiro novo"
+    ' pagina do tamanho dos objetos (nao fica nada fora da pagina)
+    On Error Resume Next
+    d.Unit = cdrMillimeter
+    Set sr2 = d.ActivePage.Shapes.All
+    If sr2.Count > 0 Then
+        sr2.GetBoundingBox x, y, w, h, False
+        If w > 0 And h > 0 Then
+            d.ActivePage.SetSize w + 20, h + 20
+            sr2.SetPosition d.ActivePage.LeftX + 10, d.ActivePage.BottomY + 10
+        End If
+    End If
+    Err.Clear
+    On Error GoTo Falhou
+    If Len(Dir(dst)) > 0 Then Kill dst
+    d.SaveAs dst
+    d.Dirty = False
+    d.Close
+    dAnt.Activate
+    dAnt.Unit = und
+    GravarSoObjetos = True
+    LogServico "desenho Corel do cliente: so os " & sr.Count & " objeto(s) do servico"
+    Exit Function
+Falhou:
+    LogServico "nao consegui gravar so os objetos (" & Err.Description & "): fica o desenho todo"
+    On Error Resume Next
+    If Not d Is Nothing Then d.Dirty = False: d.Close
+    If Not dAnt Is Nothing Then dAnt.Activate: dAnt.Unit = und
+    GravarSoObjetos = False
+End Function
+
+Private Function PastaEncomenda(ByVal pCli As String) As String
+    Dim q As String
+    PastaEncomenda = pCli
+    If Len(mNumero) = 0 Then Exit Function
+    On Error Resume Next
+    q = pCli & "\" & NomePasta(mNumero)
+    If Len(Dir(q, vbDirectory)) = 0 Then MkDir q
+    If PastaAcessivel(q) Then PastaEncomenda = q
+End Function
+
+' Nome de pasta do cliente: MAIUSCULAS, sem caracteres invalidos (mantem os espacos)
+Private Function NomePasta(ByVal s As String) As String
+    Dim i As Long, ch As String, r As String
+    s = UCase$(Trim$(s))
+    For i = 1 To Len(s)
+        ch = Mid$(s, i, 1)
+        If InStr("\/:*?""<>|", ch) > 0 Or AscW(ch) < 32 Then ch = "-"
+        r = r & ch
+    Next i
+    If Len(r) > 60 Then r = Left$(r, 60)
+    Do While Right$(r, 1) = " " Or Right$(r, 1) = "."
+        r = Left$(r, Len(r) - 1)
+    Loop
+    NomePasta = r
+End Function
+
+' Destino do corte do objeto i: "PLOT" ou "CNC" (por defeito)
+' Este objeto tem corte? Com placa, com contorno, ou quando se escolheu um destino (CNC / Cut / Laser) mesmo sem placa
+Private Function TemCorte(ByVal i As Long) As Boolean
+    Dim d As String
+    On Error Resume Next
+    d = mDests(i)
+    TemCorte = (Len(mPlacas(i)) > 0 Or CorteDe(i) = "C" Or Len(d) > 0)
+End Function
+
+Private Function DestinoDe(ByVal i As Long) As String
+    On Error Resume Next
+    DestinoDe = "CNC"
+    DestinoDe = mDests(i)
+    If DestinoDe <> "PLOT" And DestinoDe <> "LASER" Then DestinoDe = "CNC"
+End Function
+
+' O objeto i vai para o ficheiro dest? PLOT = contorno marcado como Plot; CNC = placas (exceto as do Plot)
+Private Function Entra(ByVal i As Long, ByVal dest As String) As Boolean
+    Dim d As String, hp As Boolean, hl As Boolean
+    On Error Resume Next
+    d = mDests(i)
+    hp = (InStr(d, "PLOT") > 0): hl = (InStr(d, "LASER") > 0)
+    If dest = "PLOT" Then
+        Entra = (TemCorte(i) And hp)
+    ElseIf dest = "LASER" Then
+        Entra = (TemCorte(i) And hl)
+    Else      ' CNC: marcado CNC, ou sem destino escolhido (por defeito)
+        Entra = (TemCorte(i) And ((InStr(d, "CNC") > 0) Or (Not hp And Not hl)))
+    End If
+End Function
+' Corte escolhido para o objeto i ("R" se nao houver escolha)
+Private Function CorteDe(ByVal i As Long) As String
+    On Error Resume Next
+    CorteDe = "R"
+    CorteDe = mCortes(i)
+    If CorteDe <> "C" Then CorteDe = "R"
+End Function
+
+Private Function LeadDe(ByVal i As Long) As Double
+    On Error Resume Next
+    LeadDe = mLeads(i)
+End Function
+
+' Contorno de corte pela forma do objeto (vetores, letras e imagens com fundo transparente).
+' lead em mm: 0 = no limite, positivo = para fora, negativo = para dentro. Devolve Nothing se nao conseguir.
+' --- Trace (imagens sem vetores): tolerancia por objeto, escolhida na janela Trace ---
+Private Function TraceTolDe(ByVal i As Long) As Double
+    On Error Resume Next
+    TraceTolDe = mTraceT(i)
+End Function
+Private Sub GuardarTrace(ByVal i As Long, ByVal v As Double)
+    On Error Resume Next
+    mTraceT(i) = v
+End Sub
+' o objeto da janela aberta e so imagem (sem vetores)? Ativa o botao Trace.
+Public Function ObjetoSoImagem() As Boolean
+    On Error Resume Next
+    If mPrevAlvos Is Nothing Then Exit Function
+    ObjetoSoImagem = TraceContorno.SoImagem(mPrevAlvos(mPrevIdx))
+End Function
+' botao Trace da janela: abre o preview no Corel; tol devolve a tolerancia escolhida
+Public Function TraceAjustar(ByRef tol As Double, ByVal lead As Double) As Boolean
+    Dim s As Shape, ld As Double
+    On Error GoTo Fim
+    If mPrevAlvos Is Nothing Then Exit Function
+    Set s = mPrevAlvos(mPrevIdx)
+    If tol <= 0 Then tol = TraceContorno.TRACE_TOL_PADRAO
+    ld = lead
+    TraceAjustar = TraceContorno.Configurar(s, ld, tol, False)
+Fim:
+End Function
+' aplica a linha de corte (cor CutContour, sem enchimento) a uma curva (botao CutContour da barra)
+Public Sub AplicarLinhaCorte(ByVal sh As Shape)
+    LinhaCorte sh
+End Sub
+' fatores com que a imagem cresceu com o bleed (1 se nao e so imagem ou se nao ha dados)
+Private Function FatorX(ByVal i As Long) As Double
+    On Error Resume Next
+    FatorX = 1: FatorX = mFsx(i)
+    If FatorX < 0.1 Then FatorX = 1
+End Function
+Private Function FatorY(ByVal i As Long) As Double
+    On Error Resume Next
+    FatorY = 1: FatorY = mFsy(i)
+    If FatorY < 0.1 Then FatorY = 1
+End Function
+Private Function FatorMed(ByVal i As Long) As Double
+    FatorMed = (FatorX(i) + FatorY(i)) / 2
+End Function
+' O contorno e calculado sobre a imagem original; no print a imagem cresceu (bleed) sx x sy. Aqui o contorno cresce igual
+' (em torno do centro da imagem) e guarda o deslocamento do seu centro em relacao ao centro da imagem: a imagem pode ter
+' margem transparente assimetrica, e o corte tem de ficar no sitio certo em relacao a imagem.
+Private Sub OfsContorno(ByVal c As Shape, ByVal src As Shape, ByRef dx As Double, ByRef dy As Double, _
+                        Optional ByVal sx As Double = 1, Optional ByVal sy As Double = 1)
+    Dim x1 As Double, y1 As Double, w1 As Double, h1 As Double, x2 As Double, y2 As Double, w2 As Double, h2 As Double
+    Dim ox As Double, oy As Double, tx As Double, ty As Double
+    On Error Resume Next
+    dx = 0: dy = 0
+    c.GetBoundingBox x1, y1, w1, h1, False
+    src.GetBoundingBox x2, y2, w2, h2, False
+    ox = x2 + w2 / 2: oy = y2 + h2 / 2                       ' centro da imagem
+    dx = ((x1 + w1 / 2) - ox) * sx: dy = ((y1 + h1 / 2) - oy) * sy
+    If Abs(sx - 1) > 0.0001 Or Abs(sy - 1) > 0.0001 Then
+        c.SetSize w1 * sx, h1 * sy
+        c.GetBoundingBox x1, y1, w1, h1, False
+        c.Move (ox + dx) - (x1 + w1 / 2), (oy + dy) - (y1 + h1 / 2)
+        LinhaCorte c
+    End If
+End Sub
+' ---- contorno editado a mao no Trace (Editar nos a mao) ----
+Private Sub GuardarManualObj(ByVal i As Long)
+    Dim sh As Shape, dx As Double, dy As Double
+    On Error Resume Next
+    LimparManualObj i
+    If Not TraceContorno.TraceManual Then Exit Sub
+    Set sh = TraceContorno.TomarManual(dx, dy)
+    If sh Is Nothing Then Exit Sub
+    Set mManShp(i) = sh: mManDx(i) = dx: mManDy(i) = dy
+End Sub
+
+Private Sub LimparManualObj(ByVal i As Long)
+    On Error Resume Next
+    mManShp(i).Delete
+    Set mManShp(i) = Nothing
+End Sub
+
+Private Function ManualObj(ByVal i As Long) As Boolean
+    Dim t As Long
+    On Error Resume Next
+    t = mManShp(i).Type
+    ManualObj = (Err.Number = 0)
+End Function
+
+Private Sub ApagarManuais()
+    Dim i As Long
+    On Error Resume Next
+    For i = LBound(mManShp) To UBound(mManShp)
+        Set mManShp(i) = Nothing
+    Next i
+    TraceContorno.ApagarCamadaManual
+End Sub
+
+' contorno de corte do objeto i: a curva editada a mao (se houver), senao o calculado (ContornoDe)
+Private Function ContornoObj(ByVal i As Long, ByVal src As Shape, ByVal lead As Double, ByVal lyr As Layer, Optional ByVal tolMm As Double = 0) As Shape
+    Dim c As Shape, x1 As Double, y1 As Double, w1 As Double, h1 As Double, x2 As Double, y2 As Double, w2 As Double, h2 As Double
+    If ManualObj(i) Then
+        On Error GoTo Auto
+        Set c = mManShp(i).Duplicate(0, 0)
+        c.MoveToLayer lyr
+        src.GetBoundingBox x2, y2, w2, h2, False
+        c.GetBoundingBox x1, y1, w1, h1, False
+        c.Move (x2 + w2 / 2 + mManDx(i)) - (x1 + w1 / 2), (y2 + h2 / 2 + mManDy(i)) - (y1 + h1 / 2)
+        LinhaCorte c
+        Set ContornoObj = c
+        Exit Function
+    End If
+Auto:
+    On Error Resume Next
+    If Not c Is Nothing Then c.Delete
+    On Error GoTo 0
+    Set ContornoObj = ContornoDe(src, lead, lyr, tolMm)
+End Function
+
+' Objeto so de vetores/texto: o corte e a SOLDADURA dos contornos. Segue mesmo as curvas, faz o
+' "L" quando as caixas tem larguras diferentes, nao corta por dentro, e sai na hora.
+' CreateBoundary e CreateContour sao chamados por ligacao tardia (Object): a assinatura muda de
+' versao para versao do Corel e, em ligacao normal, uma diferenca rebenta logo na COMPILACAO do
+' modulo inteiro. Assim, se nao existirem, falha so aqui e o corte volta ao trace de sempre.
+Private Function ContornoVetor(ByVal src As Shape, ByVal lead As Double, ByVal lyr As Layer) As Shape
+    Dim lst As Collection, sr As ShapeRange, i As Long, dup As Shape, b As Shape, uni As Shape
+    Dim oSR As Object, oB As Object, oU As Object, ef As Object, sep As Object
+    Dim k As Long, best As Shape, area As Double, soldou As Boolean
+    Dim xx As Double, yy As Double, ww As Double, hh As Double
+    On Error GoTo Erro
+    Set lst = New Collection
+    RecolherCheias src, lst
+    If lst.Count = 0 Then Exit Function
+    Set sr = New ShapeRange
+    For i = 1 To lst.Count
+        Set dup = lst(i).Duplicate(0, 0)
+        dup.MoveToLayer lyr
+        dup.Outline.SetNoOutline
+        sr.Add dup
+    Next i
+    ' 1a hipotese: contorno exterior de todas de uma vez
+    Set oSR = sr
+    Set b = Nothing
+    On Error Resume Next
+    Set b = oSR.CreateBoundary(True)
+    If Err.Number <> 0 Then Err.Clear: Set b = Nothing
+    On Error GoTo Erro
+    If Not b Is Nothing Then
+        sr.Delete                   ' as copias ja nao fazem falta
+    Else
+        ' 2a hipotese: soldar as copias umas as outras
+        Set uni = sr(1)
+        For i = 2 To sr.Count
+            On Error Resume Next
+            Set oU = uni
+            Set uni = oU.Weld(sr(i))
+            If Err.Number <> 0 Then Err.Clear: Set uni = oU
+            On Error GoTo Erro
+        Next i
+        Set b = uni
+        soldou = True
+    End If
+    If b Is Nothing Then Exit Function
+    b.MoveToLayer lyr
+    b.Fill.ApplyNoFill
+    If lead > 0 Then
+        Set oB = b
+        Set ef = Nothing
+        On Error Resume Next
+        Set ef = oB.CreateContour(2, lead, 1)      ' 2 = contorno para fora
+        If Err.Number <> 0 Then Err.Clear: Set ef = Nothing
+        If Not ef Is Nothing Then
+            Set sep = Nothing
+            Set sep = ef.Separate
+            If Err.Number <> 0 Then Err.Clear: Set sep = Nothing
+            If Not sep Is Nothing Then
+                area = -1
+                For k = 1 To sep.Count
+                    sep(k).GetBoundingBox xx, yy, ww, hh, False
+                    If ww * hh > area Then area = ww * hh: Set best = sep(k)
+                Next k
+                For k = sep.Count To 1 Step -1
+                    If Not sep(k) Is best Then sep(k).Delete
+                Next k
+                If Not best Is Nothing Then Set b = best
+            End If
+        End If
+        On Error GoTo Erro
+    End If
+    b.Fill.ApplyNoFill
+    LogServico "corte por soldadura de vetores: " & lst.Count & " formas, lead " & Format(lead, "0.#") & _
+               " mm" & IIf(soldou, " (weld)", " (boundary)")
+    Set ContornoVetor = b
+    Exit Function
+Erro:
+    LogServico "soldadura de vetores: erro " & Err.Number & " " & Err.Description
+    Set ContornoVetor = Nothing
+End Function
+
+Private Function ContornoDe(ByVal src As Shape, ByVal lead As Double, ByVal lyr As Layer, Optional ByVal tolMm As Double = 0) As Shape
+    ' O contorno de corte e SEMPRE o do CutContour CNC (CutContourHelper, via TraceContorno), para imagens, vetores e texto.
+    ' Ja nao ha contorno normal do Corel (CreateBoundary/PowerTRACE). So se o CNC nao conseguir (ex.: peca sem transparencia,
+    ' que e um retangulo cheio) o corte fica no retangulo da peca; o motivo fica em TraceContorno.UltimoErro / LogServico.
+    Dim d As Shape, b As Shape, x As Double, y As Double, w As Double, h As Double
+    On Error GoTo Erro
+    ' So vetores/texto: a soldadura dos contornos e exata e imediata; o trace do CNC so e preciso
+    ' quando ha imagens (e era ele que estava a demorar ao mexer nas setas do lead).
+    If Not TraceContorno.TemImagem(src) Then
+        Set b = ContornoVetor(src, lead, lyr)
+        If Not b Is Nothing Then
+            LinhaCorte b
+            Set ContornoDe = b
+            Exit Function
+        End If
+        LogServico "soldadura de vetores nao deu: vai pelo trace"
+        Set b = Nothing
+    End If
+    Set d = src.Duplicate
+    d.MoveToLayer lyr
+    LimparBleed d          ' o corte e SEMPRE o do desenho: tira os fundos de bleed da copia,
+                           ' senao o trace seguia o contorno do bleed e o corte saia colado a cor
+    Set b = TraceContorno.TraceCurva(d, lead, tolMm, lyr)
+    TraceContorno.LimparCache
+    If Not b Is Nothing Then
+        d.Delete
+        LinhaCorte b
+        Set ContornoDe = b
+        Exit Function
+    End If
+    LogServico "corte CNC nao calculado (" & TraceContorno.UltimoErro & "): retangulo da peca"
+    d.GetBoundingBox x, y, w, h, False
+    Set b = lyr.CreateRectangle(x - lead, y + h + lead, x + w + lead, y - lead)
+    d.Delete
+    b.ConvertToCurves
+    LinhaCorte b
+    Set ContornoDe = b
+    Exit Function
+Erro:
+    Set ContornoDe = Nothing
+End Function
+' Diagnostico (nao mexe nos documentos do utilizador): cria um documento temporario, faz contornos
+' com 0, +3 e -1 mm e um PDF de teste em %TEMP%, e fecha sem gravar.
+Public Function TesteCorte() As String
+    Dim d As Document, g As Shape, sr As New ShapeRange, c As Shape, o As String, v As Variant
+    Dim x As Double, y As Double, w As Double, h As Double, fic As String
+    On Error GoTo Erro
+    Set d = CreateDocument
+    d.Unit = cdrMillimeter
+    sr.Add d.ActiveLayer.CreateEllipse2(60, 60, 30, 20)
+    sr.Add d.ActiveLayer.CreateArtisticText(20, 120, "MUTOH")
+    sr(2).Text.Story.Size = 60
+    Set g = sr.Group
+    g.GetBoundingBox x, y, w, h
+    o = "objeto " & Format(w, "0.0") & "x" & Format(h, "0.0") & "; "
+    For Each v In Array(0, 3, -1)
+        Set c = ContornoDe(g, CDbl(v), d.ActiveLayer)
+        If c Is Nothing Then
+            o = o & "lead " & v & ": FALHOU; "
+        Else
+            c.GetBoundingBox x, y, w, h
+            o = o & "lead " & v & ": " & Format(w, "0.0") & "x" & Format(h, "0.0") & " cor=" & c.Outline.Color.Name & "; "
+        End If
+    Next v
+    g.Delete
+    fic = Environ("TEMP") & "\mutoh_teste_corte.pdf"
+    PubPDF d, fic
+    d.Dirty = False
+    d.Close
+    TesteCorte = o & "pdf=" & fic
+    Exit Function
+Erro:
+    o = o & "ERRO: " & Err.Description
+    On Error Resume Next
+    d.Dirty = False
+    d.Close
+    TesteCorte = o
+End Function
+
+' PDF a escala real (1:1) so com as pecas que levam placa: um retangulo pelos limites
+' (medida real, sem bleed) por cada peca, com a placa e a medida. Usa uma pagina temporaria.
+Private Function ExportarPDFPlacas(Optional ByVal dest As String = "CNC") As String
+    Const MARG As Double = 20, GAP As Double = 20, LARGMAX As Double = 4500, TOPO As Double = 16
+    Dim orig As Document, lyr As Layer, pg As Page, und As cdrUnit, sh As Shape
+    Dim i As Long, q As Long, k As Long, n As Long, tot As Long, nPag As Long
+    Dim x As Double, y As Double, w As Double, h As Double
+    Dim cx As Double, cy As Double, linhaH As Double, maxX As Double, pw As Double, ph As Double
+    Dim L As Double, T As Double, nome As String, desk As String, ficheiro As String
+    Dim aberto As Boolean, msg As String, rotulo As String
+    If mOrig Is Nothing Then Exit Function
+    If mPlOk Then ExportarPDFPlacas = ExportarPDFPlacasPlan(dest): Exit Function   ' mesma planificacao do print
+    n = mOrig.Count
+    For i = 1 To n
+        If Entra(i, dest) Then tot = tot + QtdDe(i)
+    Next i
+    If tot = 0 Then Exit Function
+    On Error GoTo Erro
+    Set orig = ActiveDocument
+    und = orig.Unit: orig.Unit = cdrMillimeter
+    Dim iw() As Double, ih() As Double, ix() As Double, iy() As Double, ii() As Long, iq() As Long
+    Dim cont() As Shape, usado() As Boolean, nCont As Long
+    ReDim iw(1 To tot): ReDim ih(1 To tot): ReDim ix(1 To tot): ReDim iy(1 To tot): ReDim ii(1 To tot): ReDim iq(1 To tot)
+    ReDim cont(1 To n): ReDim usado(1 To n)
+
+    orig.Pages(orig.Pages.Count).Activate
+    orig.BeginCommandGroup "Easy Print placas"
+    aberto = True
+    Set pg = orig.AddPagesEx(1, 1000, 1000)
+    pg.Activate
+    Set lyr = pg.ActiveLayer
+    ' contornos pela forma (os que tem "Contorno" escolhido)
+    For i = 1 To n
+        If Entra(i, dest) And CorteDe(i) = "C" Then
+            Set cont(i) = ContornoObj(i, mOrig(i), LeadDe(i), lyr, TraceTolDe(i))
+            If Not cont(i) Is Nothing Then nCont = nCont + 1
+        End If
+    Next i
+
+    cx = MARG: cy = TOPO
+    For i = 1 To n
+        If Entra(i, dest) Then
+            If cont(i) Is Nothing Then
+                mOrig(i).GetBoundingBox x, y, w, h, False
+            Else
+                cont(i).GetBoundingBox x, y, w, h, False
+            End If
+            For q = 1 To QtdDe(i)
+                If cx > MARG And cx + w > LARGMAX Then cx = MARG: cy = cy + linhaH + GAP: linhaH = 0
+                k = k + 1
+                iw(k) = w: ih(k) = h: ix(k) = cx: iy(k) = cy: ii(k) = i: iq(k) = q
+                cx = cx + w + GAP
+                If h > linhaH Then linhaH = h
+                If cx - GAP > maxX Then maxX = cx - GAP
+            Next q
+        End If
+    Next i
+    pw = maxX + MARG: If pw < 170 Then pw = 170
+    ph = cy + linhaH + MARG
+
+    nome = orig.Name
+    If InStrRev(nome, ".") > 0 Then nome = Left$(nome, InStrRev(nome, ".") - 1)
+    desk = PastaCliente()
+    ficheiro = desk & "\" & NomeBase() & "_" & IIf(dest = "PLOT", "CUT", dest) & ".pdf"
+    If dest = "CNC" Or dest = "LASER" Then ficheiro = DestinoCorte(desk, ficheiro)
+
+    pg.SetSize pw, ph
+    L = pg.LeftX: T = pg.TopY
+    ' ficheiro de corte (CNC / CUT / LASER): so linhas, sem texto nem descricoes
+    For k = 1 To tot
+        If cont(ii(k)) Is Nothing Then
+            Set sh = lyr.CreateRectangle(L + ix(k), T - iy(k), L + ix(k) + iw(k), T - iy(k) - ih(k))
+        Else
+            ' a primeira copia usa o contorno feito; as outras sao duplicados
+            If usado(ii(k)) Then Set sh = cont(ii(k)).Duplicate Else Set sh = cont(ii(k)): usado(ii(k)) = True
+            sh.GetBoundingBox x, y, w, h, False
+            sh.Move (L + ix(k)) - x, (T - iy(k)) - (y + h)
+        End If
+        LinhaCorte sh
+    Next k
+    orig.EndCommandGroup
+    aberto = False
+
+    nPag = orig.Pages.Count
+    With orig.PDFSettings
+        .PublishRange = pdfPageRange
+        .PageRange = CStr(nPag)
+    End With
+    QualidadeMaxima
+    PubPDF orig, ficheiro
+    On Error Resume Next
+    pg.Name = "Corte " & IIf(dest = "PLOT", "CUT", dest)
+    On Error GoTo Erro
+    orig.Unit = und
+    ExportarPDFPlacas = vbCrLf & vbCrLf & IIf(dest = "CNC", "CNC (placas, escala real 1:1): ", IIf(dest = "PLOT", "CUT", dest) & " (corte por contorno, escala real 1:1): ") & ficheiro
+    Exit Function
+Erro:
+    msg = Err.Description
+    On Error Resume Next
+    If aberto Then
+        orig.EndCommandGroup
+        orig.Undo
+    End If
+    orig.Unit = und
+    ExportarPDFPlacas = vbCrLf & vbCrLf & "Não consegui criar o PDF das placas: " & msg
+End Function
+
+' Ficheiro de corte com a MESMA planificacao do print: paginas do tamanho dos rolos e cada linha de corte
+' no sitio da peca impressa (centrada na peca, a 100 % do tamanho real, sem bleed), rodada como no print.
+Private Function ExportarPDFPlacasPlan(ByVal dest As String) As String
+    Dim orig As Document, und As cdrUnit, pg As Page, lyr0 As Layer, lyr As Layer, sh As Shape, lcO As Shape
+    Dim i As Long, r As Long, k As Long, n As Long, tot As Long, nNovas As Long, nPag As Long, k0 As Long
+    Dim x As Double, y As Double, w As Double, h As Double, cx As Double, cy As Double, t As Double
+    Dim cont() As Shape, usado() As Boolean, pgs() As Page
+    Dim ofx() As Double, ofy() As Double, ddx As Double, ddy As Double
+    Dim ficheiro As String, msg As String, aberto As Boolean, tem As Boolean
+    If mOrig Is Nothing Then Exit Function
+    n = mOrig.Count
+    For i = 1 To n
+        If Entra(i, dest) Then tot = tot + QtdDe(i)
+    Next i
+    If tot = 0 Then Exit Function
+    On Error GoTo Erro
+    Set orig = ActiveDocument
+    und = orig.Unit: orig.Unit = cdrMillimeter
+    ReDim cont(1 To n): ReDim usado(1 To n): ReDim pgs(1 To mPlNPag + 1): ReDim ofx(1 To n): ReDim ofy(1 To n)
+    orig.Pages(orig.Pages.Count).Activate
+    orig.BeginCommandGroup "Easy Print placas"
+    aberto = True
+    ' uma pagina por rolo (mesmo tamanho do print) que tenha pecas para este ficheiro
+    For k = 1 To mPlNPag
+        If mPlPgW(k) > 0 Then
+            tem = False
+            For r = 1 To mPlN
+                If mPlPg(r) = k Then
+                    If Entra(mPlObj(r), dest) Then tem = True
+                End If
+            Next r
+            If tem And k0 = 0 Then
+                ' o ficheiro de corte leva so UM plano (o primeiro): a Graphtec repete-o depois
+                Set pgs(k) = orig.AddPagesEx(1, mPlPgW(k), mPlPgH(k))
+                nNovas = nNovas + 1
+                k0 = k
+            End If
+        End If
+    Next k
+    If k0 = 0 Then GoTo Fim
+    pgs(k0).Activate
+    Set lyr0 = pgs(k0).ActiveLayer
+    ' contornos pela forma (os que tem "Contorno" escolhido), ao tamanho real
+    For i = 1 To n
+        If Entra(i, dest) And CorteDe(i) = "C" And Not TemLinhaCorte(mOrig(i)) Then   ' ficheiro com corte proprio: usa-o, nao calcula outro
+            Set cont(i) = ContornoObj(i, mOrig(i), LeadDe(i) / FatorMed(i), lyr0, TraceTolDe(i))
+            If Not cont(i) Is Nothing Then OfsContorno cont(i), mOrig(i), ofx(i), ofy(i), FatorX(i), FatorY(i)
+        End If
+    Next i
+    ' cada linha de corte no centro da peca impressa
+    For r = 1 To mPlN
+        i = mPlObj(r)
+        If Entra(i, dest) And mPlPg(r) = k0 Then
+            Set pg = pgs(mPlPg(r))
+            pg.Activate
+            Set lyr = pg.ActiveLayer
+            cx = pg.LeftX + mPlCx(r): cy = pg.TopY - mPlCy(r)
+            If cont(i) Is Nothing Then
+                ' se o ficheiro ja tem a sua linha de corte, o retangulo tem a medida DESSA linha (e nao a da imagem, que e maior)
+                Set lcO = Nothing
+                Set lcO = MaiorLinhaCorte(mOrig(i))
+                If lcO Is Nothing Then mOrig(i).GetBoundingBox x, y, w, h, False Else lcO.GetBoundingBox x, y, w, h, False
+                If mPlRot(r) Then t = w: w = h: h = t
+                Set sh = lyr.CreateRectangle(cx - w / 2, cy + h / 2, cx + w / 2, cy - h / 2)
+            Else
+                If usado(i) Then Set sh = cont(i).Duplicate Else Set sh = cont(i): usado(i) = True
+                sh.MoveToLayer lyr
+                If mPlRot(r) Then sh.Rotate 90
+                sh.GetBoundingBox x, y, w, h, False
+                ddx = ofx(i): ddy = ofy(i)
+                If mPlRot(r) Then t = ddx: ddx = -ddy: ddy = t
+                sh.Move cx + ddx - (x + w / 2), cy + ddy - (y + h / 2)
+            End If
+            LinhaCorte sh
+        End If
+    Next r
+Fim:
+    orig.EndCommandGroup
+    aberto = False
+    If k0 = 0 Then orig.Unit = und: Exit Function
+    nPag = orig.Pages.Count
+    ficheiro = PastaCliente() & "\" & NomeBase() & "_" & IIf(dest = "PLOT", "CUT", dest) & ".pdf"
+    If dest = "CNC" Or dest = "LASER" Then ficheiro = DestinoCorte(PastaCliente(), ficheiro)
+    With orig.PDFSettings
+        .PublishRange = pdfPageRange
+        .PageRange = IIf(nNovas > 1, CStr(nPag - nNovas + 1) & "-" & CStr(nPag), CStr(nPag))
+    End With
+    QualidadeMaxima
+    PubPDF orig, ficheiro
+    ' as paginas de corte ficam no documento, a seguir ao(s) rolo(s) do print
+    For k = 1 To mPlNPag
+        If Not pgs(k) Is Nothing Then
+            On Error Resume Next
+            pgs(k).Name = "Corte " & IIf(dest = "PLOT", "CUT", dest) & IIf(nNovas > 1, " - plano " & k, "")
+            On Error GoTo Erro
+        End If
+    Next k
+    orig.Unit = und
+    ExportarPDFPlacasPlan = vbCrLf & vbCrLf & IIf(dest = "CNC", "CNC (placas, escala real 1:1, mesma planificação do print): ", IIf(dest = "PLOT", "CUT", dest) & " (corte por contorno, escala real 1:1, mesma planificação do print): ") & ficheiro
+    Exit Function
+Erro:
+    msg = Err.Description
+    On Error Resume Next
+    If aberto Then
+        orig.EndCommandGroup
+        orig.Undo
+    End If
+    orig.Unit = und
+    ExportarPDFPlacasPlan = vbCrLf & vbCrLf & "Não consegui criar o PDF das placas: " & msg
+End Function
+
+' Barra de titulo azul com letras brancas (Windows 11). Noutras versoes nao faz nada.
+Public Sub BarraAzul(ByVal titulo As String)
+    Dim h As LongPtr, cor As Long, txt As Long
+    On Error Resume Next
+    h = FindWindowA(vbNullString, titulo)
+    BarraLog "BarraAzul h=" & h & " titulo=" & Len(titulo)
+    If h = 0 Then Exit Sub
+    cor = &HC7FF&: txt = &H0&             ' amarelo do logo Easy Print; texto do titulo a preto
+    DwmSetWindowAttribute h, 35, cor, 4      ' DWMWA_CAPTION_COLOR
+    DwmSetWindowAttribute h, 34, &HFFFFFFFE, 4      ' DWMWA_BORDER_COLOR = nenhuma
+    DwmSetWindowAttribute h, 36, txt, 4      ' DWMWA_TEXT_COLOR
+End Sub
+
+' ---------------------------------------------------------------------------
+' Barra de titulo PROPRIA (todas as janelas): azul, titulo em negrito e branco ao meio, cruz branca.
+' A barra do Windows fica escondida (recortada) e esta faixa fica no sitio dela.
+' BarraCriar: cria a faixa (e, se deslocar=True, desce o conteudo da janela para lhe dar espaco).
+Public Function BarraH() As Single
+    BarraH = 34
+End Function
+
+' altura da barra azul em unidades da janela: o Bleed e os Servicos estao mais reduzidos que o menu, por isso a barra e maior para parecer igual
+Public Function BarraHF(ByVal frm As Object) As Single
+    If frm.Name = "frmObra" Then
+        If EditarModo Then BarraHF = 20 Else BarraHF = 34      ' quadrado de editar: faixa amarela bem mais pequena
+    Else
+        BarraHF = 46
+    End If
+End Function
+
+Public Sub BarraCriar(ByVal frm As Object, ByVal titulo As String, ByVal deslocar As Boolean, ByVal zoomBase As Double)
+    Dim c As Object, lf As Object, lb As Object, lx As Object, j As Object, w As Single, k As Double
+    On Error GoTo Fim
+    On Error Resume Next
+    Set j = frm.Controls("tit_barra")
+    On Error GoTo Fim
+    If Not j Is Nothing Then Exit Sub                      ' ja criada nesta janela
+    If frm.Zoom < 1 Then Exit Sub
+    w = frm.InsideWidth
+    BarraLog "BarraCriar " & frm.Name & " W=" & frm.Width & " IW=" & frm.InsideWidth & " Z=" & frm.Zoom & " H=" & frm.Height & " IH=" & frm.InsideHeight
+    If w < 100 Then Exit Sub
+    k = 1
+    If zoomBase > 0 Then k = frm.Zoom / zoomBase
+    If deslocar Then
+        For Each c In frm.Controls
+            If c.Parent.Name = frm.Name Then c.Top = c.Top + BarraHF(frm)
+        Next
+    End If
+    Set lf = frm.Controls.Add("Forms.Label.1", "tit_fundo", True)
+    With lf
+        .Left = 0: .Top = 0: .Width = w: .Height = BarraHF(frm)
+        .BackStyle = 1: .BackColor = &HC7FF&: .BorderStyle = 0: .SpecialEffect = 0
+        .Caption = ""
+    End With
+    lf.ZOrder 0
+    Set lb = frm.Controls.Add("Forms.Label.1", "tit_barra", True)
+    With lb
+        .Left = 0: .Top = 7 * BarraHF(frm) / 34: .Width = w: .Height = 22 * BarraHF(frm) / 34
+        .BackStyle = 0: .ForeColor = &H0&: .Caption = titulo
+        .Font.Name = "Segoe UI Black": .Font.Size = 13 * BarraHF(frm) / 34: .Font.Bold = True
+        .TextAlign = 2: .WordWrap = False
+    End With
+    lb.ZOrder 0
+    Set lx = frm.Controls.Add("Forms.Label.1", "tit_x", True)
+    With lx
+        .Left = w - 36 * BarraHF(frm) / 34: .Top = 6 * BarraHF(frm) / 34: .Width = 32 * BarraHF(frm) / 34: .Height = 24 * BarraHF(frm) / 34
+        .BackStyle = 0: .ForeColor = &H0&: .Caption = ChrW(&H2715)
+        .Font.Name = "Segoe UI Symbol": .Font.Size = 14 * BarraHF(frm) / 34: .Font.Bold = True
+        .TextAlign = 2
+        .ControlTipText = "Fechar"
+    End With
+    lx.ZOrder 0
+Fim:
+End Sub
+
+Public Function NumeroServico() As String
+    NumeroServico = mNumero
+End Function
+
+' Numero do servico na barra amarela, a esquerda da cruz (um pouco afastado dela)
+Public Sub BarraNumero(ByVal frm As Object, ByVal txt As String)
+    Dim lb As Object, lx As Object, f As Single
+    On Error Resume Next
+    If Len(txt) = 0 Then Exit Sub
+    Set lx = frm.Controls("tit_x")
+    If lx Is Nothing Then Exit Sub
+    Set lb = frm.Controls("tit_num")
+    If Not lb Is Nothing Then lb.Caption = txt: Exit Sub
+    f = BarraHF(frm) / 34
+    Set lb = frm.Controls.Add("Forms.Label.1", "tit_num", True)
+    lb.Width = 110 * f: lb.Height = 22 * f
+    lb.Left = lx.Left - 18 * f - lb.Width: lb.Top = 7 * f
+    lb.BackStyle = 0: lb.ForeColor = &H0&: lb.Caption = txt
+    lb.Font.Name = "Segoe UI Black": lb.Font.Size = 12 * f: lb.Font.Bold = True
+    lb.TextAlign = 3: lb.WordWrap = False
+    lb.ZOrder 0
+End Sub
+
+' BarraCortar: esconde a barra do Windows (recorta a janela) -- chamar no fim, depois de acertar o tamanho
+Public Sub BarraCortar(ByVal frm As Object)
+    Dim h As LongPtr, rw As RECT, rc As RECT, pt As PT_BP, rg As LongPtr
+    Dim bx As Long, ty As Long, bb As Long, ww As Long, hh As Long, j As Object
+    On Error GoTo Fim
+    On Error Resume Next
+    Set j = frm.Controls("tit_barra")
+    On Error GoTo Fim
+    If j Is Nothing Then Exit Sub
+    h = FindWindowA(vbNullString, frm.Caption)
+    If h = 0 Then Exit Sub
+    GetWindowRect h, rw
+    GetClientRect h, rc
+    pt.X = 0: pt.Y = 0
+    ClientToScreen h, pt
+    bx = pt.X - rw.Left: ty = pt.Y - rw.Top
+    ww = rw.Right - rw.Left: hh = rw.Bottom - rw.Top
+    bb = hh - (ty + rc.Bottom)
+    BarraLog frm.Name & " rw=" & rw.Left & "," & rw.Top & "," & rw.Right & "," & rw.Bottom & " rc=" & rc.Left & "," & rc.Top & "," & rc.Right & "," & rc.Bottom & " pt=" & pt.X & "," & pt.Y & " bx=" & bx & " ty=" & ty & " bb=" & bb & " W=" & frm.Width & " H=" & frm.Height & " IW=" & frm.InsideWidth & " IH=" & frm.InsideHeight & " Z=" & frm.Zoom
+    If ty < 4 Then Exit Sub                                ' nao ha barra do Windows para esconder
+    Dim rr As Long, st As LongPtr
+    st = GetWindowLongPtrA(h, -16)
+    st = st And Not &HC40000                               ' tira WS_CAPTION e moldura de redimensionar
+    SetWindowLongPtrA h, -16, st
+    SetWindowPos h, 0, rw.Left + bx, rw.Top + ty, rc.Right, rc.Bottom, &H24 Or &H20     ' NOZORDER|NOACTIVATE|FRAMECHANGED
+    rg = CreateRoundRectRgn(0, 0, rc.Right + 1, rc.Bottom + 1, 12, 12)
+    If rg <> 0 Then rr = SetWindowRgn(h, rg, 1)
+    BarraLog "  rg=" & rg & " ret=" & rr & " err=" & Err.LastDllError & " h=" & h
+Fim:
+End Sub
+
+Private Sub BarraLog(ByVal s As String)
+    ' (diagnostico desligado)
+End Sub
+
+' Poe o Corel a frente (e com o teclado): sem isto o SendKeys ia para a janela da macro e as teclas do Corel (F10, etc.) nao funcionavam
+Public Sub FocoCorel()
+    Dim h As LongPtr
+    On Error Resume Next
+    h = Application.AppWindow.Handle
+    If h = 0 Then Exit Sub
+    SetForegroundWindowJ h
+    DoEvents
+End Sub
+
+Public Sub BarraArrastar(ByVal frm As Object)
+    Dim h As LongPtr
+    On Error Resume Next
+    h = FindWindowA(vbNullString, frm.Caption)
+    If h = 0 Then Exit Sub
+    ReleaseCapture
+    SendMessageA h, &HA1, 2, 0                             ' WM_NCLBUTTONDOWN, HTCAPTION: arrasta a janela
+End Sub
+
+Public Sub BarraFechar(ByVal frm As Object)
+    Dim h As LongPtr
+    On Error Resume Next
+    h = FindWindowA(vbNullString, frm.Caption)
+    If h = 0 Then Exit Sub
+    PostMessageA h, &H10, 0, 0                             ' WM_CLOSE (igual a carregar na cruz)
+End Sub
+
+' Procura neste PC o desenho (.cdr) de uma ficha. A ficha pode ter sido criada noutro PC, onde o Ambiente de Trabalho
+' tem outro nome (Ambiente de Trabalho / Desktop) ou o utilizador e outro. Devolve o caminho que existe, ou "" se nao encontrar.
+Private Function LocalizarDesenho(ByVal ficheiro As String) As String
+    Dim nome As String, u As String, i As Long, j As Long, k As Long, t As String, par As Variant, cand As Collection, c As Variant
+    Dim bases As Variant, b As Variant, subs As Collection, s1 As String, sf As Variant, trocas As Variant
+    On Error Resume Next
+    If Len(Dir(ficheiro)) > 0 Then LocalizarDesenho = ficheiro: Exit Function
+    nome = Mid$(ficheiro, InStrRev(ficheiro, "\") + 1)
+    If Len(nome) = 0 Then Exit Function
+    u = Environ("USERPROFILE")
+    ' 1) o mesmo caminho a partir do utilizador deste PC, e com os nomes das pastas trocados (PT <-> EN)
+    Set cand = New Collection
+    cand.Add ficheiro
+    i = InStr(1, ficheiro, "\OneDrive\", vbTextCompare)
+    If i > 0 Then cand.Add u & Mid$(ficheiro, i)
+    j = InStr(1, ficheiro, "\Users\", vbTextCompare)
+    If j > 0 Then
+        k = InStr(j + 7, ficheiro, "\")
+        If k > 0 Then cand.Add u & Mid$(ficheiro, k)
+    End If
+    trocas = Array(Array("\Ambiente de Trabalho\", "\Desktop\"), Array("\Desktop\", "\Ambiente de Trabalho\"), Array("\Documentos\", "\Documents\"), Array("\Documents\", "\Documentos\"), Array("\Transfer" & ChrW(234) & "ncias\", "\Downloads\"), Array("\Downloads\", "\Transfer" & ChrW(234) & "ncias\"))
+    For Each c In cand
+        If Len(Dir(CStr(c))) > 0 Then LocalizarDesenho = CStr(c): Exit Function
+        For Each par In trocas
+            If InStr(1, CStr(c), par(0), vbTextCompare) > 0 Then
+                t = Replace(CStr(c), par(0), par(1), 1, -1, vbTextCompare)
+                If Len(Dir(t)) > 0 Then LocalizarDesenho = t: Exit Function
+            End If
+        Next par
+    Next c
+    ' 2) pelo nome do ficheiro, nas pastas habituais deste PC (e um nivel de subpastas)
+    bases = Array(u & "\OneDrive\Desktop\", u & "\OneDrive\Ambiente de Trabalho\", u & "\Desktop\", u & "\Ambiente de Trabalho\", u & "\OneDrive\Documents\", u & "\OneDrive\Documentos\", u & "\Documents\", u & "\Documentos\")
+    For Each b In bases
+        If Len(Dir(CStr(b) & nome)) > 0 Then LocalizarDesenho = CStr(b) & nome: Exit Function
+    Next b
+    For Each b In bases
+        Set subs = New Collection
+        s1 = Dir(CStr(b), vbDirectory)
+        Do While Len(s1) > 0
+            If s1 <> "." And s1 <> ".." Then
+                If (GetAttr(CStr(b) & s1) And vbDirectory) = vbDirectory Then subs.Add s1
+            End If
+            s1 = Dir()
+        Loop
+        For Each sf In subs
+            If Len(Dir(CStr(b) & CStr(sf) & "\" & nome)) > 0 Then LocalizarDesenho = CStr(b) & CStr(sf) & "\" & nome: Exit Function
+        Next sf
+    Next b
+End Function
+
+' Pasta de dados e instalacao do plugin: OneDrive\Claude Point Pear (igual em todos os PCs); nunca usa C:\MUTOH
+Private Function PB() As String
+    If Len(Dir("C:\EASY\Dados\", vbDirectory)) > 0 Then PB = "C:\EASY\Dados": Exit Function   ' arrumacao C:\EASY (PCs de desenvolvimento e PRODUCAO)
+    Dim p As String
+    Dim pbU As String, pbO As String, pbD As String, pbN As New Collection, pbK As Variant
+    pbU = Environ("USERPROFILE")
+    p = pbU & "\OneDrive\Claude Point Pear"
+    On Error Resume Next
+    ' se o OneDrive deste PC tiver outro nome (ex.: "OneDrive - Empresa"), procura la a pasta Claude Point Pear
+    If Len(Dir(p, vbDirectory)) = 0 Then
+        pbO = Environ("OneDrive")
+        If Len(pbO) > 0 Then
+            If Len(Dir(pbO & "\Claude Point Pear", vbDirectory)) > 0 Then p = pbO & "\Claude Point Pear"
+        End If
+    End If
+    If Len(Dir(p, vbDirectory)) = 0 Then
+        pbD = Dir(pbU & "\OneDrive*", vbDirectory)
+        Do While Len(pbD) > 0
+            pbN.Add pbD
+            pbD = Dir()
+        Loop
+        For Each pbK In pbN
+            If Len(Dir(pbU & "\" & pbK & "\Claude Point Pear", vbDirectory)) > 0 Then p = pbU & "\" & pbK & "\Claude Point Pear": Exit For
+        Next
+    End If
+    On Error GoTo 0
+    PB = p
+End Function
+' versao 2026-11-21 editor partilhado
+' Easy Print: corte alinhado com a imagem (offset do contorno)
+
+' atualizacao forcada 22:30 (instalar frmBoasVindas)
+' verde sempre 23:40
+' pdf local+copia 23:55
+' previews na lista de fichas 00:10
+' pasta acessivel 00:25
+
+' ---------- Impressao por objeto (janela Objeto) ----------
+Private Sub PorImp(ByVal i As Long, ByVal vin As String, ByVal lam As String)
+    On Error Resume Next
+    mVin(i) = vin: mLam(i) = lam
+End Sub
+Private Function VinDe(ByVal i As Long) As String
+    On Error Resume Next
+    VinDe = mVin(i)
+End Function
+Private Function LamDe(ByVal i As Long) As String
+    On Error Resume Next
+    LamDe = mLam(i)
+End Function
+
+' ---------- Materiais do trabalho (um plano e um PDF para cada tipo de material) ----------
+' Chave do material do objeto: vinil + laminacao. Objetos com a mesma chave vao nos mesmos planos.
+Private Function MatChave(ByVal o As Long) As String
+    On Error Resume Next
+    MatChave = LCase$(Trim$(VinDe(o))) & "|" & LCase$(Trim$(LamDe(o)))
+End Function
+
+' Nome do material para mostrar: "VINIL POLIMERICO + LAM. MATE", "LONA (VULCANIZADA)", "TECIDO"...
+Private Function MatNome(ByVal o As Long) As String
+    Dim v As String, l As String, t As String
+    On Error Resume Next
+    v = Trim$(VinDe(o)): l = Trim$(LamDe(o))
+    If Len(v) = 0 Then
+        t = "SEM MATERIAL"
+    ElseIf LCase$(v) Like "lona*" Or LCase$(v) = "tecido" Or LCase$(v) Like "roll*" Then
+        t = UCase$(v)
+    Else
+        t = "VINIL " & UCase$(v)
+    End If
+    If Len(l) > 0 Then t = t & " + LAM. " & UCase$(l)
+    MatNome = t
+End Function
+
+' Indice do material do objeto (1, 2, 3...): materiais iguais tem o mesmo indice.
+' A lista faz-se pela ordem em que os materiais aparecem (mMatN volta a 0 no inicio de cada trabalho).
+Private Function MatIdx(ByVal o As Long) As Long
+    Dim i As Long, ch As String
+    On Error Resume Next
+    MatIdx = 1
+    If o < 1 Then Exit Function
+    ch = MatChave(o)
+    For i = 1 To mMatN
+        If mMatK(i) = ch Then MatIdx = i: Exit Function
+    Next i
+    If mMatN >= 24 Then MatIdx = 1: Exit Function
+    If mMatN = 0 Then ReDim mMatK(1 To 24): ReDim mMatNm(1 To 24)
+    mMatN = mMatN + 1
+    mMatK(mMatN) = ch: mMatNm(mMatN) = MatNome(o)
+    MatIdx = mMatN
+End Function
+
+' Material da pagina do Corel (a pagina 2 e o primeiro plano): pelo objeto que esta na pagina
+Private Function MatDaPagina(ByVal i As Long) As Long
+    Dim o As Long
+    On Error Resume Next
+    o = ObjDaPagina(i)
+    If o > 0 Then MatDaPagina = MatIdx(o)
+End Function
+
+' Preview do plano da pagina i (com varios planos, cada um tem o seu)
+Private Function PrevDaPagina(ByVal i As Long) As String
+    On Error Resume Next
+    If i >= 2 Then If mPrevPagN >= i - 1 Then PrevDaPagina = mPrevPag(i - 1)
+    If Len(PrevDaPagina) = 0 Then PrevDaPagina = mPrev
+End Function
+
+' Depois de planificar: planos, comprimento, largura e preview de CADA material
+' (a janela SERVICOS mostra um bloco por material)
+Private Sub CalcularMateriais()
+    Dim i As Long, g As Long, o As Long, und As cdrUnit, rp As Long, hp As Double, wp As Double
+    On Error Resume Next
+    If mMatN < 1 Then Exit Sub
+    ReDim mMatPl(1 To mMatN): ReDim mMatComp(1 To mMatN): ReDim mMatLarg(1 To mMatN): ReDim mMatPrev(1 To mMatN)
+    und = ActiveDocument.Unit: ActiveDocument.Unit = cdrMillimeter
+    For i = 2 To ActiveDocument.Pages.Count
+        o = ObjDaPagina(i)
+        If o > 0 Then
+            g = MatIdx(o)
+            rp = PlanosDe(o): If rp < 1 Then rp = 1
+            wp = ActiveDocument.Pages(i).SizeWidth / 1000
+            hp = ActiveDocument.Pages(i).SizeHeight / 1000
+            mMatPl(g) = mMatPl(g) + rp
+            mMatComp(g) = mMatComp(g) + hp * rp
+            If wp > mMatLarg(g) Then mMatLarg(g) = wp
+            If Len(mMatPrev(g)) = 0 Then mMatPrev(g) = PrevDaPagina(i)
+        End If
+    Next i
+    ActiveDocument.Unit = und
+End Sub
+
+Public Function NMateriais() As Long
+    NMateriais = mMatN
+End Function
+Public Function MatNomeI(ByVal g As Long) As String
+    On Error Resume Next
+    If g >= 1 And g <= mMatN Then MatNomeI = mMatNm(g)
+End Function
+Public Function MatPlanosI(ByVal g As Long) As Long
+    On Error Resume Next
+    MatPlanosI = 0
+    If g >= 1 And g <= mMatN Then MatPlanosI = mMatPl(g)
+    If MatPlanosI < 1 Then MatPlanosI = 1
+End Function
+Public Function MatCompI(ByVal g As Long) As Double
+    On Error Resume Next
+    If g >= 1 And g <= mMatN Then MatCompI = mMatComp(g)
+End Function
+Public Function MatLargI(ByVal g As Long) As Double
+    On Error Resume Next
+    If g >= 1 And g <= mMatN Then MatLargI = mMatLarg(g)
+End Function
+Public Function MatPrevI(ByVal g As Long) As String
+    On Error Resume Next
+    If g >= 1 And g <= mMatN Then MatPrevI = mMatPrev(g)
+End Function
+Public Function MatM2I(ByVal g As Long) As Double
+    On Error Resume Next
+    MatM2I = MatCompI(g) * MatLargI(g)
+End Function
+
+' Nome do material sem acentos nem espacos, para o nome do ficheiro PDF
+Private Function MatFich(ByVal g As Long) As String
+    Dim t As String, i As Long, c As String, r As String, ac As String, se As String
+    On Error Resume Next
+    ac = ChrW(193) & ChrW(192) & ChrW(194) & ChrW(195) & ChrW(201) & ChrW(202) & ChrW(205) & ChrW(211) & ChrW(210) & ChrW(212) & ChrW(213) & ChrW(218) & ChrW(220) & ChrW(199)
+    se = "AAAAEEIOOOOUUC"
+    t = MatNomeI(g)
+    For i = 1 To Len(t)
+        c = Mid$(t, i, 1)
+        If InStr(ac, c) > 0 Then c = Mid$(se, InStr(ac, c), 1)
+        If c Like "[A-Za-z0-9]" Then
+            r = r & c
+        ElseIf c = " " Or c = "+" Or c = "-" Or c = "." Then
+            If Len(r) > 0 Then If Right$(r, 1) <> "_" Then r = r & "_"
+        End If
+    Next i
+    Do While Len(r) > 0 And Right$(r, 1) = "_"
+        r = Left$(r, Len(r) - 1)
+    Loop
+    MatFich = r
+End Function
+' linhas de materiais da impressao de todos os objetos (sem repetir), no formato da folha antiga:
+' "Vinil monomérico", "Vinil transparente (espelhado)", "Laminação brilho"...
+Public Function ImpObjetosTxt() As String
+    Dim i As Long, n As Long, t As String, ln As String
+    On Error Resume Next
+    n = 0: n = UBound(mVin)
+    Dim v As String, ls As Variant, l1 As Variant
+    For i = 1 To n
+        v = LCase$(VinDe(i))
+        If Len(v) > 0 Then
+            If v Like "lona*" Then
+                ls = Array("Lonas", IIf(InStr(v, "vulcanizada") > 0, "Lonas vulcanizada", ""), IIf(InStr(v, "ilh") > 0, "Lonas com ilh" & ChrW(243) & "s", ""))
+            ElseIf v = "tecido" Then
+                ls = Array("Tecido")
+            ElseIf v Like "roll*" Then
+                ls = Array("Roll-ups")
+            Else
+                ls = Array("Vinil " & VinDe(i))      ' monomérico, polimérico, cast, fosco, transparente (espelhado), microperfurado
+            End If
+            For Each l1 In ls
+                ln = CStr(l1)
+                If Len(ln) > 0 Then If InStr(vbLf & t & vbLf, vbLf & ln & vbLf) = 0 Then t = t & ln & vbLf
+            Next l1
+        End If
+    Next i
+    For i = 1 To n
+        If Len(LamDe(i)) > 0 Then
+            ln = "Lamina" & ChrW(231) & ChrW(227) & "o " & LamDe(i)
+            If InStr(vbLf & t & vbLf, vbLf & ln & vbLf) = 0 Then t = t & ln & vbLf
+        End If
+    Next i
+    If Len(t) > 0 Then t = Left$(t, Len(t) - 1)
+    ImpObjetosTxt = t
+End Function
+Private Function JuntarMat(ByVal a As String, ByVal b As String) As String
+    Dim ln As Variant, r As String
+    ' da janela final so ficam as linhas que nao sao de impressao (essas vem dos objetos)
+    For Each ln In Split(a, vbLf)
+        If Len(ln) > 0 And Not (ln Like "Vinil*" Or ln Like "Lamina*" Or ln Like "Lonas*" Or ln = "Tecido" Or ln Like "Roll*") Then r = r & ln & vbLf
+    Next ln
+    If Len(r) > 0 Then a = Left$(r, Len(r) - 1) Else a = ""
+    If Len(a) = 0 Then JuntarMat = b: Exit Function
+    If Len(b) = 0 Then JuntarMat = a: Exit Function
+    JuntarMat = b & vbLf & a
+End Function
+
+' Volta a recortar (cantos redondos) uma janela sem barra do Windows depois de ela mudar de tamanho
+Public Sub RefazerRegiao(ByVal frm As Object)
+    Dim h As LongPtr, rw As RECT, rg As LongPtr
+    On Error Resume Next
+    h = FindWindowA(vbNullString, frm.Caption)
+    If h = 0 Then Exit Sub
+    GetWindowRect h, rw
+    rg = CreateRoundRectRgn(0, 0, rw.Right - rw.Left + 1, rw.Bottom - rw.Top + 1, 12, 12)
+    If rg <> 0 Then SetWindowRgn h, rg, 1
+End Sub

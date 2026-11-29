@@ -1,0 +1,4 @@
+\\HP\Instalador Servicos
+
+Copie este ficheiro para OneDrive\Claude Point Pear\origem.txt nos PCs dos colegas se usarem a partilha de rede do PC HP.
+A 1.a linha e a pasta de onde o plugin se atualiza.
