@@ -1,2 +1,2 @@
-202611291610
+202611291615
 Numero da versao publicada do EASY (aaaammddhhnn). Quem publica uma versao nova sobe este numero; a atualizacao automatica nunca instala um numero mais baixo do que o que ja esta instalado.

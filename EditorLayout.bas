@@ -1126,13 +1126,13 @@ End Function
 
 ' So estes PCs podem mudar as janelas (Ctrl+E). Nos outros o editor nao abre.
 Private Function PCS_EDITOR() As String
-    PCS_EDITOR = "GRAPHICPRODUCER e PRODUCAO"
+    PCS_EDITOR = "GRAPHICPRODUCER, PRODUCAO e HP"
 End Function
 
 Private Function PodeEditar() As Boolean
     Dim pc As String
     pc = UCase$(Environ$("COMPUTERNAME"))
-    PodeEditar = (pc = "GRAPHICPRODUCER" Or pc = "PRODUCAO")
+    PodeEditar = (pc = "GRAPHICPRODUCER" Or pc = "PRODUCAO" Or pc = "HP")
 End Function
 
 ' pasta do instalador que o Sincronizar EASY leva para o GitHub
