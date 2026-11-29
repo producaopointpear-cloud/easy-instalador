@@ -243,6 +243,11 @@ if (-not $proj) { throw "O VBA do CorelDRAW ainda nao esta pronto (esperei $Espe
 $comps = $proj.VBComponents
 $inst = $null
 for ($i = 1; $i -le $comps.Count; $i++) { if ($comps.Item($i).Name -eq 'InstaladorMUTOH') { $inst = $comps.Item($i) } }
+# copias duplicadas (InstaladorMUTOH1, 2...) deixadas por instalacoes que falharam: com elas o Corel nao sabe qual
+# InstalarDe correr e o RunMacro rebenta (RPC_E_SERVERFAULT). Apaga-as antes de tudo.
+$dups = @(); for ($i = 1; $i -le $comps.Count; $i++) { if ($comps.Item($i).Name -match '^InstaladorMUTOH\d+$') { $dups += $comps.Item($i) } }
+foreach ($c in $dups) { try { $n = $c.Name; $comps.Remove($c); Passo "Apagada copia duplicada do modulo de instalacao: $n" } catch { } }
+if ($dups.Count -gt 0) { Start-Sleep 1 }
 $modMudou = $false
 if ($inst) {
     # atualizar o codigo do instalador no sitio, SO se for diferente: substituir o modulo e correr logo o InstalarDe
