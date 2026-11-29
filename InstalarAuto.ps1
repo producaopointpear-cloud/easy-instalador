@@ -277,7 +277,38 @@ if ($inst) {
     $modMudou = $true
     Passo "Modulo de instalacao importado"
 }
-if ($modMudou) { Start-Sleep 3 }   # deixa o VBA acabar de compilar o modulo novo antes de o correr
+# Modulo novo: NAO o correr logo. No HP, trocar o modulo e chamar o InstalarDe de fora (RunMacro) dava sempre
+# RPC_E_SERVERFAULT, e como o Corel nao chegava a gravar, a troca repetia-se em cada tentativa. Dentro do Corel o modulo
+# novo corre bem. Por isso: fechar o Corel normalmente (grava o GlobalMacros com o modulo novo), abrir outra vez e so
+# depois correr o InstalarDe.
+if ($modMudou) {
+    Passo "A fechar o Corel para gravar o modulo de instalacao novo..."
+    try { $app.Quit() } catch { }
+    $app = $null; $proj = $null; $comps = $null; $inst = $null
+    [GC]::Collect(); [GC]::WaitForPendingFinalizers()
+    for ($i = 0; $i -lt 40 -and (Get-Process CorelDRW -ErrorAction SilentlyContinue); $i++) { Start-Sleep 1 }
+    if (Get-Process CorelDRW -ErrorAction SilentlyContinue) {
+        Passo "Aviso: o Corel demorou a fechar; a fechar a forca"
+        Get-Process CorelDRW -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+        Start-Sleep 4
+    }
+    Passo "A abrir o CorelDRAW outra vez"
+    Start-Process $exe.FullName
+    $maj2 = $exe.VersionInfo.ProductVersion.Split('.')[0]
+    for ($i = 0; $i -lt $EsperaCorelSeg -and -not $app; $i++) {
+        Start-Sleep 1
+        if (-not (Get-Process CorelDRW -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 })) { continue }
+        foreach ($pid_ in @(('CorelDRAW.Application.' + $maj2), 'CorelDRAW.Application')) {
+            if (-not $app) { try { $app = [Runtime.InteropServices.Marshal]::GetActiveObject($pid_) } catch { $app = $null } }
+        }
+        if ($app) { $ok = $false; try { $ok = ($app.VBE.VBProjects.Count -gt 0) } catch { }; if (-not $ok) { $app = $null } }
+        if (($i -eq 15) -and -not $app) { try { (New-Object -ComObject ('CorelDRAW.Application.' + $maj2)).VBE.MainWindow.Visible = $true } catch { } }
+    }
+    if (-not $app) { throw "O CorelDRAW nao voltou a abrir. Abra o Corel e corra o INSTALADOR EASY outra vez (o modulo novo ja ficou gravado)." }
+    $jaAberto = $false
+    Passo "Corel aberto outra vez: a instalar"
+    Start-Sleep 5
+}
 # InstalarDe corre noutro processo (Start-Job) com limite de tempo: se o VBA ficar preso, este instalador nao fica pendurado
 $majJ = $exe.VersionInfo.ProductVersion.Split('.')[0]
 $job = Start-Job -ArgumentList $majJ, "$dest\" -ScriptBlock {
