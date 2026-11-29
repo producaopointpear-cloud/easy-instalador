@@ -32,7 +32,8 @@ Public RestoPlaca As Boolean     ' usar a mesma placa/descricao nos que faltam
 Public RestoQtd As Boolean       ' usar a mesma quantidade nos que faltam
 Public RestoVinil As Boolean     ' usar o mesmo vinil e laminacao nos que faltam
 Public BleedCanto As Boolean     ' bleed so para a esquerda e para baixo (o canto de cima a direita fica)
-Private WithEvents optCanto As MSForms.OptionButton, WithEvents txtCanto As MSForms.TextBox
+Private WithEvents optCanto As MSForms.OptionButton
+Private WithEvents txtCanto As MSForms.TextBox
 Private lblCantoMm As MSForms.Label, mFixoCanto As Boolean
 Public placa As String        ' "" = sem placa; senão ex.: "PVC 3 mm", "DBOND", "Alveolar"
 Public Descricao As String
@@ -202,7 +203,9 @@ Private lblLeadMm As MSForms.Label
 Private WithEvents txtAlvMm As MSForms.TextBox
 Private WithEvents txtAcrMm As MSForms.TextBox
 Private WithEvents txtMadMm As MSForms.TextBox
-Private WithEvents optOutro As MSForms.CheckBox, WithEvents txtOutroMm As MSForms.TextBox, WithEvents txtOutroNome As MSForms.TextBox
+Private WithEvents optOutro As MSForms.CheckBox
+Private WithEvents txtOutroMm As MSForms.TextBox
+Private WithEvents txtOutroNome As MSForms.TextBox
 Private lblOutroN As MSForms.Label
 Private txtDesc As MSForms.TextBox
 Private WithEvents pbOk As MSForms.Label
@@ -2662,7 +2665,7 @@ Private Sub PorOutroLinha()
     PorC "lblOutroN", optDbond.Left, y + 3
     PorC "txtOutroMm", txtMadMm.Left, y
     txtOutroMm.Width = txtMadMm.Width
-    PorC "lblOutroMm", lblMadMm.Left, y + 3
+    PorC "lblOutroMm", CtlN("lblMadMm").Left, y + 3
     PorC "txtOutroNome", lblOutroN.Left + lblOutroN.Width + 4, y
     txtOutroNome.Width = txtMadMm.Left - 8 - txtOutroNome.Left
     Dim im As Object
