@@ -224,7 +224,7 @@ Private Const PALETA_CUT As String = "MUTOH CutContour"   ' nome da paleta com a
 Private Const GUID_CUT As String = "{9d4c2b7e-1a3f-4c6d-8e2b-5f7a9c1d3e5b}"
 Private Const MAX_PLANO_GRAPH As Double = 500   ' GraphTech e Roland: plano com no maximo 500 mm de comprimento (Pedro 01/12 13:50)
 Private Const MAX_PLANO As Double = 600         ' rotulos: comprimento maximo do plano (mm); vao sempre no rolo de 1,00 m
-Private Const MAX_PLANO_LONGO As Double = 100000 ' tudo o resto: um so plano, tao comprido quanto preciso (acima de 5 m entra o fator de escala)
+Private Const MAX_PLANO_LONGO As Double = 4900   ' tudo o resto: planos ate ~5 m, para o PDF sair SEMPRE a 1:1 (Pedro 01/12 19:08: sem fator de escala); so uma peca sozinha com mais de 5 m leva escala
 Private mBlkTop() As Double, mBlkBot() As Double, mBlkN As Long   ' limites de cada plano na pagina do rolo (mm, a contar do topo da pagina)
 Public PrevCanto As Boolean      ' a janela do objeto diz se o bleed escolhido e o "so esquerda e baixo" (para o preview)
 Public ConfirmarModo As Boolean   ' True: a janela verde serve para rever no Corel antes de criar os ficheiros
