@@ -878,6 +878,8 @@ Reiniciar:
                     pEd = PreviewObjeto(f.Sangria, f.Corte, f.Lead, f.SemMiras, (f.Corte = "C" Or Len(f.Destino) > 0 Or Len(f.placa) > 0))
                     If Len(pEd) = 0 Then pEd = mPrevObj(i)
                     f.AtualizarPreview pEd
+                    ' 01/12 17:54 (Pedro): a "Medida real" da janela passa a ser a do objeto como ficou depois de editar
+                    CallByName f, "AtualizarMedida", VbMethod, MedidaSemBleed(i, alvos(i))
                     On Error GoTo 0
                 End If
                 If f.PedirTrace Then
@@ -2018,6 +2020,42 @@ End Sub
 Private Function CantoDe(ByVal i As Long) As Boolean
     On Error Resume Next
     CantoDe = mCanto(i)
+End Function
+
+' Medida real do objeto i ("L x A mm") sem o bleed que o EASY ja lhe pos (fundos "BleedEasy" e bleed aplicado ao editar)
+Private Function MedidaSemBleed(ByVal i As Long, ByVal s As Shape) As String
+    Dim c As Shape, x As Double, y As Double, w As Double, h As Double, b As Double
+    Dim x0 As Double, y0 As Double, x1 As Double, y1 As Double, tem As Boolean, und As cdrUnit
+    On Error Resume Next
+    und = ActiveDocument.Unit: ActiveDocument.Unit = cdrMillimeter
+    If s.Type = cdrGroupShape Then
+        For Each c In s.Shapes
+            If StrComp(c.Name, "BleedEasy", vbTextCompare) <> 0 Then
+                c.GetBoundingBox x, y, w, h, False
+                If Not tem Then
+                    x0 = x: y0 = y: x1 = x + w: y1 = y + h: tem = True
+                Else
+                    If x < x0 Then x0 = x
+                    If y < y0 Then y0 = y
+                    If x + w > x1 Then x1 = x + w
+                    If y + h > y1 Then y1 = y + h
+                End If
+            End If
+        Next c
+    End If
+    If tem Then
+        w = x1 - x0: h = y1 - y0
+    Else
+        s.GetBoundingBox x, y, w, h, False
+    End If
+    b = BlApDe(i)
+    If b > 0 Then
+        If PrevCanto Then b = b + SANGRIA_NORMAL Else b = 2 * b
+        If w - b > 0 Then w = w - b
+        If h - b > 0 Then h = h - b
+    End If
+    ActiveDocument.Unit = und
+    MedidaSemBleed = Format(w, "0") & " x " & Format(h, "0") & " mm"
 End Function
 
 Private Function BlApDe(ByVal i As Long) As Double

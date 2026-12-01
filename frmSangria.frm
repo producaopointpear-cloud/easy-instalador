@@ -866,6 +866,14 @@ Public Sub AtualizarPreview(ByVal caminho As String)
     If Len(caminho) > 0 Then imgPrev.Picture = LoadPicture(caminho): mUltPrev = ""
 End Sub
 
+' depois de editar no Corel: a "Medida real" passa a ser a do objeto como ficou (Pedro 01/12 17:54)
+Public Sub AtualizarMedida(ByVal txt As String)
+    On Error Resume Next
+    If Len(txt) = 0 Then Exit Sub
+    mDimTxt = txt
+    If Not lblDim Is Nothing Then lblDim.Caption = txt
+End Sub
+
 ' Rotulos: liga logo "Sem miras" (os planos de rotulos nunca levam miras; as miras sao postas a mao depois)
 Private Sub chkRot_Click()
     On Error Resume Next
