@@ -177,6 +177,7 @@ Private mManterSang As Boolean   ' True = voltou ao menu OBRA: ao regressar mant
 Private mTemCache As Boolean, mcMat As String, mcCli As String, mcDesc As String, mcEnt As String, mcResp As String, mcObs As String   ' painel final: o que estava escrito ao carregar Anterior
 Private mSpecPdf As String      ' campos do PDF preenchivel da folha de obra (ver MutohPdfForm.ps1)
 Private mAlvosAnt As Collection       ' objetos da 1.a passagem (no Anterior nao se le a selecao do Corel)
+Private mNumNovo As Boolean   ' True = numero escolhido no OK mas a ficha ainda NAO existe no servidor: so e criada no fim (janela Concluido)
 Private mEditar As Boolean, mEditNum As String, mPinEP As String   ' modo "Editar ficha antiga": ficha em edicao e PIN do servidor (2.a linha de easyprint.txt)
 Private mUrlEP As String   ' endereco do servidor EasyPrint ja encontrado
 Private mPendD As Object, mPendNum As String, mPendPdf As String, mPendDoc As String   ' editar em 2 passos: ficha trazida para o desenho, a espera das alteracoes
@@ -1261,7 +1262,7 @@ Private Sub PreencherFalhas(w() As Double, h() As Double, ByVal n As Long, ByVal
     Dim cnt() As Long, i As Long, nF0 As Long, nF1 As Long, volta As Long
     On Error Resume Next
     For i = 1 To n
-        If w(i) > 0 And RotOn(i) Then          ' so nos rotulos: nos outros as filas sao partilhadas por varios objetos
+        If w(i) > 0 Then                       ' 01/12 17:03: todos os objetos tem plano so deles -> enche as sobras com mais copias do mesmo
             ReDim cnt(1 To n)
             cnt(i) = mQPl(i)
             If SimFilas(w, h, n, util, cnt, nF0) = 1 Then
@@ -1343,7 +1344,9 @@ Private Function GrpDe(ByVal T As Long) As Long
     Dim o As Long
     On Error Resume Next
     o = ObjDe(T)
-    If RotOn(o) Then GrpDe = 1000 + o Else GrpDe = MatIdx(o)
+    ' 01/12 17:03 (Pedro): nunca misturar objetos diferentes no mesmo plano - cada objeto tem os SEUS planos, todos
+    ' iguais (o RIP repete-os), mesmo que saiam pecas a mais. Ordem: por material, e dentro do material por objeto.
+    If RotOn(o) Then GrpDe = 100000 + o Else GrpDe = MatIdx(o) * 1000 + o
 End Function
 
 Private Function ObjDe(ByVal T As Long) As Long
@@ -2449,7 +2452,7 @@ Private Function PlanificarPecas(ByVal pecas As Collection) As String
             For i = 1 To m
                 T = idx(i)
                 If pl(T) = 0 Then
-                    If GrpDe(T) <> objAnt Then nFilas = 0: objAnt = GrpDe(T)    ' so os rotulos tem plano so deles; o resto vai tudo no mesmo plano
+                    If GrpDe(T) <> objAnt Then nFilas = 0: objAnt = GrpDe(T)    ' cada objeto tem plano so dele (01/12 17:03)
                     colocado = False
                     If nFilas > 0 Then
                         For j = 1 To nFilas
@@ -3045,7 +3048,7 @@ End Sub
 '------------------------------------------------------- Folha de obra ---
 ' Número sequencial do trabalho: dado pelo servidor EasyPrint (no PRODUÇÃO), igual para todos os PCs.
 ' gravar=False: só mostra o próximo número (pré-visualização), não gasta nada.
-' gravar=True : o servidor reserva o número (um pedido de cada vez, nunca repete) e cria logo a ficha.
+' gravar=True : escolhe o próximo número livre; a ficha só é criada no fim (EnviarParaEasyPrint).
 ' Sem servidor NÃO inventa número: avisa e devolve "" (quem chama cancela a ficha).
 Private Function ProximoNumero(Optional ByVal gravar As Boolean = True) As String
     Dim r As String, n As Long
@@ -3056,10 +3059,21 @@ Private Function ProximoNumero(Optional ByVal gravar As Boolean = True) As Strin
         If n > 0 Then ProximoNumero = Format(n, "0000") Else ProximoNumero = "----"
         Exit Function
     End If
+    ' 01/12 (Pedro): a ficha so e criada no FIM (janela Concluido). Aqui so se escolhe o numero livre; quem cria a ficha
+    ' e o envio dos dados (EnviarParaEasyPrint -> /api/fichas/<n>/kv cria a ficha se ainda nao existir).
+    Dim k As Long
     Do
-        r = HttpPostTxt(UrlEasyPrint() & "/api/numero/reservar", "cliente=" & KvV(mCli) & vbLf & "descricao=" & KvV(mDescT) & vbLf & "pc=" & Environ("COMPUTERNAME") & vbLf)
+        r = HttpGetTxt(UrlEasyPrint() & "/api/numero/proximo")
         n = Val(r)
-        If n > 0 Then ProximoNumero = Format(n, "0000"): Exit Function
+        If n > 0 Then
+            k = 0
+            Do While FichaExiste(n) And k < 50      ' numero ja usado (ex.: outro PC): passa ao seguinte
+                n = n + 1: k = k + 1
+            Loop
+            mNumNovo = True
+            LogServico "numero escolhido (ficha ainda nao criada): " & n
+            ProximoNumero = Format(n, "0000"): Exit Function
+        End If
         LogServico "numero: servidor sem resposta (" & UrlEasyPrint() & ")"
         If EditorLayout.EasyMsg("N" & ChrW(227) & "o consegui obter o n" & ChrW(250) & "mero da ficha do servidor EasyPrint." & vbCrLf & _
                   "Endere" & ChrW(231) & "o: " & UrlEasyPrint() & vbCrLf & vbCrLf & _
@@ -3069,6 +3083,14 @@ Private Function ProximoNumero(Optional ByVal gravar As Boolean = True) As Strin
         End If
         mUrlEP = ""   ' volta a procurar o servidor
     Loop
+End Function
+
+' True se a ficha ja existe no servidor EasyPrint (o kv.txt de uma ficha comeca por "numero=")
+Private Function FichaExiste(ByVal n As Long) As Boolean
+    Dim t As String
+    On Error Resume Next
+    t = HttpGetTxt(UrlEasyPrint() & "/api/fichas/" & n & "/kv.txt")
+    FichaExiste = (InStr(1, Left$(t, 20), "numero=", vbTextCompare) > 0)
 End Function
 
 Private Function HttpPostTxt(ByVal url As String, ByVal corpo As String) As String
@@ -4020,6 +4042,21 @@ Private Sub EnviarParaEasyPrint(ByVal orig As Document, ByVal mat As String, ByV
     On Error Resume Next
     num = CStr(CLng(Val(mNumero)))
     If num = "0" Or Len(num) = 0 Then Exit Sub
+    If mNumNovo And Not (mEditar Or Len(mEditNum) > 0) Then
+        ' a ficha e criada agora (fim do servico). Se entretanto outro PC usou este numero, nao se estraga a ficha dele:
+        ' reserva um numero novo para a ficha e avisa (os ficheiros ja gravados ficam com o numero antigo).
+        If FichaExiste(CLng(num)) Then
+            ok = CStr(Val(HttpPostTxt(UrlEasyPrint() & "/api/numero/reservar", "cliente=" & KvV(mCli) & vbLf & "descricao=" & KvV(mDescT) & vbLf & "pc=" & Environ("COMPUTERNAME") & vbLf)))
+            LogServico "numero " & num & " ja usado por outro PC: ficha criada com o numero " & ok
+            If Val(ok) > 0 Then
+                mMsgImp = mMsgImp & vbCrLf & "ATEN" & ChrW(199) & ChrW(195) & "O: o n" & ChrW(250) & "mero " & Format(Val(num), "0000") & " foi usado noutro PC entretanto. A ficha ficou com o n" & ChrW(250) & "mero " & Format(Val(ok), "0000") & " (os ficheiros t" & ChrW(234) & "m o " & Format(Val(num), "0000") & ")."
+                num = CStr(CLng(Val(ok)))
+            End If
+            ok = ""
+        End If
+        mNumNovo = False
+        LogServico "ficha " & num & " criada no fim do servico"
+    End If
     kv = "numero=" & num & vbLf
     kv = kv & "cliente=" & KvV(mCli) & vbLf & "descricao=" & KvV(mDescT) & vbLf & "responsavel=" & KvV(mResp) & vbLf
     d = ""
