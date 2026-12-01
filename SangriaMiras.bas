@@ -5562,6 +5562,13 @@ End Function
 
 ' PDF a escala real (1:1) so com as pecas que levam placa: um retangulo pelos limites
 ' (medida real, sem bleed) por cada peca, com a placa e a medida. Usa uma pagina temporaria.
+' Quantas pecas do objeto i vao para o ficheiro de corte dest: CNC e LASER so UMA (Pedro 01/12 17:45: nao repetir
+' as quantidades; objetos diferentes vao todos juntos num so plano). CUT: a quantidade toda.
+Private Function QtdCorte(ByVal i As Long, ByVal dest As String) As Long
+    If dest = "CNC" Or dest = "LASER" Then QtdCorte = 1 Else QtdCorte = QtdDe(i)
+    If QtdCorte < 1 Then QtdCorte = 1
+End Function
+
 Private Function ExportarPDFPlacas(Optional ByVal dest As String = "CNC") As String
     Const MARG As Double = 20, GAP As Double = 20, LARGMAX As Double = 4500, TOPO As Double = 16
     Dim orig As Document, lyr As Layer, pg As Page, und As cdrUnit, sh As Shape
@@ -5571,10 +5578,11 @@ Private Function ExportarPDFPlacas(Optional ByVal dest As String = "CNC") As Str
     Dim L As Double, T As Double, nome As String, desk As String, ficheiro As String
     Dim aberto As Boolean, msg As String, rotulo As String
     If mOrig Is Nothing Then Exit Function
-    If mPlOk Then ExportarPDFPlacas = ExportarPDFPlacasPlan(dest): Exit Function   ' mesma planificacao do print
+    ' 01/12 17:45 (Pedro): CNC e LASER nao seguem a planificacao do print: um so plano com UMA unidade de cada objeto
+    If mPlOk And dest <> "CNC" And dest <> "LASER" Then ExportarPDFPlacas = ExportarPDFPlacasPlan(dest): Exit Function   ' mesma planificacao do print
     n = mOrig.Count
     For i = 1 To n
-        If Entra(i, dest) Then tot = tot + QtdDe(i)
+        If Entra(i, dest) Then tot = tot + QtdCorte(i, dest)
     Next i
     If tot = 0 Then Exit Function
     On Error GoTo Erro
@@ -5607,7 +5615,7 @@ Private Function ExportarPDFPlacas(Optional ByVal dest As String = "CNC") As Str
             Else
                 cont(i).GetBoundingBox x, y, w, h, False
             End If
-            For q = 1 To QtdDe(i)
+            For q = 1 To QtdCorte(i, dest)
                 If cx > MARG And cx + w > LARGMAX Then cx = MARG: cy = cy + linhaH + GAP: linhaH = 0
                 k = k + 1
                 iw(k) = w: ih(k) = h: ix(k) = cx: iy(k) = cy: ii(k) = i: iq(k) = q

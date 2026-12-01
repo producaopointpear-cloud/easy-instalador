@@ -409,7 +409,7 @@ Private Sub IniciarFichas()
         With l
             .Left = x: .Top = T: .Width = Val(wd(i)): .Height = 16
             .Caption = " " & hdr(i): .BackStyle = 0
-            .Font.Name = "Segoe UI": .Font.Size = 10: .Font.Bold = True: .ForeColor = &H202020
+            .Font.Name = "Segoe UI": .Font.Size = 8: .Font.Bold = True: .ForeColor = &H202020
         End With
         x = x + Val(wd(i))
     Next i
@@ -429,7 +429,7 @@ Private Sub IniciarFichas()
             With l
                 .Left = x: .Top = LT + 1 + i * F_RH: .Width = Val(wd(j)): .Height = F_RH
                 .BackStyle = 1: .BackColor = &HFFFFFF: .ForeColor = &H202020
-                .Font.Name = "Segoe UI": .Font.Size = 10
+                .Font.Name = "Segoe UI": .Font.Size = 8
                 .WordWrap = False: .Caption = ""
             End With
             Set mCel(i, j) = l
