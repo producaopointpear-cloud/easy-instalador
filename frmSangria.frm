@@ -2667,7 +2667,7 @@ Private Sub ColunaBleed()
             MoverC CStr(k), dx, dy
         Next k
     End If
-    y = y + passo + 6
+    y = y + passo + 6 + passo   ' 01/12 16:44: a linha do "Bleed igual nos restantes" fica ANTES dos Rotulos (Rotulos em ultimo)
     ' Rotulos por baixo do afastamento (pedido do Pedro, 27/11), em destaque: caixa preta, cantos redondos, letras amarelas
     ' (01/12 04:54: caixa com o DOBRO da altura, mais larga, letra e quadrado de selecao maiores)
     With chkRot
@@ -2687,37 +2687,43 @@ Private Sub ColunaBleed()
     If chkRestoBleed.Visible Then
         chkRestoBleed.WordWrap = False: chkRestoBleed.Height = 23
         chkRestoBleed.Width = L + W - 8 - x
-        PorC "chkRestoBleed", x, y + 46 + (passo - 23) / 2
+        PorC "chkRestoBleed", x, y - passo + (passo - 23) / 2
     End If
 End Sub
 
-' 01/12 (Pedro): no 1.o objeto os Rotulos ficavam por cima do "Bleed igual nos restantes".
-' Por ultimo (depois de tudo o que mexe nas posicoes): a caixa fica logo por baixo da caixa preta dos Rotulos,
-' dentro do cartao do Bleed; se nao couber, sobem os Rotulos o necessario.
+' 01/12 16:44 (Pedro): os Rotulos aparecem em ULTIMO. Ordem no fim do cartao do Bleed: Afastamento,
+' "Bleed igual nos restantes", Rotulos. Por ultimo (depois de tudo o que mexe nas posicoes): a caixa preta dos
+' Rotulos fica dentro do cartao e o "Bleed igual nos restantes" entre o Afastamento e os Rotulos.
 Private Sub RestoBleedFinal()
-    Dim cd As Object, im As Object, fundo As Single, t As Single, sobe As Single, c As Object, n As String, topoRot As Single
+    Dim cd As Object, im As Object, c As Object, k As Variant, afB As Single, rT As Single, rB As Single, d As Single, t As Single
     On Error Resume Next
-    If chkRestoBleed Is Nothing Then Exit Sub
-    If Not chkRestoBleed.Visible Then Exit Sub
     Set cd = CtlN("card_bleed")
     If cd Is Nothing Then Exit Sub
     Set im = CtlN("bx_chkRot")
-    fundo = chkRot.Top + chkRot.Height
-    If Not im Is Nothing Then If im.Top + im.Height > fundo Then fundo = im.Top + im.Height
+    rT = chkRot.Top: rB = chkRot.Top + chkRot.Height
+    If Not im Is Nothing Then
+        If im.Top < rT Then rT = im.Top
+        If im.Top + im.Height > rB Then rB = im.Top + im.Height
+    End If
+    ' a caixa dos Rotulos nunca sai do cartao
+    d = rB - (cd.Top + cd.Height - 4 - 8)
+    If d > 0 Then MoverC "chkRot", 0, -d: rT = rT - d: rB = rB - d
+    If chkRestoBleed Is Nothing Then Exit Sub
+    If Not chkRestoBleed.Visible Then Exit Sub
+    afB = 0
+    For Each k In Array("lblAfast", "txtAfX", "lblAfY", "txtAfY", "lblAfMm", "chkSemMiras")
+        Set c = CtlN(CStr(k))
+        If Not c Is Nothing Then If c.Top + c.Height > afB Then afB = c.Top + c.Height
+    Next k
     chkRestoBleed.WordWrap = False: chkRestoBleed.Height = 23
     chkRestoBleed.Font.Size = TAM_LETRA - 1: chkRestoBleed.Font.Bold = False   ' letra como o "Mesma qtd. nos restantes": o texto cabe todo no cartao
-    t = fundo + 6
-    sobe = (t + 23) - (cd.Top + cd.Height - 4 - 6)
-    If sobe > 0 Then
-        ' nao cabe: a caixa preta dos Rotulos sobe (o resto do cartao fica)
-        topoRot = chkRot.Top: If Not im Is Nothing Then If im.Top < topoRot Then topoRot = im.Top
-        For Each c In Me.Controls
-            n = c.Name
-            If n <> "chkRestoBleed" And n <> "card_bleed" And TypeName(c.Parent) <> "Frame" And Left$(n, 5) <> "cxBox" And Left$(n, 5) <> "cxCat" Then
-                If c.Left >= cd.Left - 2 And c.Left < cd.Left + cd.Width And c.Top >= topoRot - 2 And c.Top < cd.Top + cd.Height Then c.Top = c.Top - sobe
-            End If
-        Next c
-        t = t - sobe
+    t = (afB + rT) / 2 - 11.5
+    If t < afB + 2 Then
+        ' pouco espaco: os Rotulos descem o que puderem
+        d = (afB + 2 + 23 + 4) - rT
+        If rB + d > cd.Top + cd.Height - 4 - 4 Then d = cd.Top + cd.Height - 4 - 4 - rB
+        If d > 0 Then MoverC "chkRot", 0, d: rT = rT + d
+        t = afB + 2
     End If
     chkRestoBleed.Left = chkRot.Left
     chkRestoBleed.Width = cd.Left + cd.Width - 4 - 8 - chkRestoBleed.Left
