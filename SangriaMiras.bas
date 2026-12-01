@@ -1437,6 +1437,7 @@ Private Function AplicarSangriaEMiras(ByVal alvos As Collection, ByVal modo As L
     Dim fundo As Shape, fx As Double, fy As Double, fw As Double, fh As Double
     Dim x2 As Double, y2 As Double, w2 As Double, h2 As Double
     Dim sw As Shape, bl As Shape, tmpR As ShapeRange, feito As Boolean
+    Dim mx As Double, my As Double, mw As Double, mh As Double
     If alvos.Count > 0 Then ReDim mFsx(1 To alvos.Count): ReDim mFsy(1 To alvos.Count)
 
     For Each s In alvos
@@ -1446,6 +1447,7 @@ Private Function AplicarSangriaEMiras(ByVal alvos As Collection, ByVal modo As L
         sa = mSangria - BlApDe(idx)       ' o que falta aplicar (ao editar no Corel ja pode ter ido parte)
         ' Medida real = caixa do objeto ANTES da sangria (sem contar contornos)
         s.GetBoundingBox x, y, w, h, False
+        CaixaReal idx, s, CantoDe(idx), mx, my, mw, mh    ' 01/12 18:57: medida real (sem bleed) para as miras
         mPecasTxt = mPecasTxt & Format(w, "0") & " x " & Format(h, "0") & " mm (bleed " & mSangria & " mm" & IIf(CantoDe(idx), " esq./baixo", "") & ")" & IIf(Len(mPlacas(idx)) > 0, " - " & mPlacas(idx), "") & IIf(Len(mDescs(idx)) > 0, " - " & mDescs(idx), "") & IIf(QtdDe(idx) > 1, "  x" & QtdDe(idx), "") & vbLf: cx = x + w / 2
         cy = y + h / 2
 
@@ -1464,7 +1466,10 @@ Private Function AplicarSangriaEMiras(ByVal alvos As Collection, ByVal modo As L
             ElseIf modo = MODO_PROPORCIONAL Then
                 CrescerCanto s, sa, True, exC
             Else
-                CrescerCanto FundoMaior(s), sa, False, exC
+                ' 01/12 18:57 (Pedro): vetores - so o limite de fora cresce, o miolo (texto, interior) nao mexe
+                Set mBleedSolto = Nothing
+                CrescerCantoVet s, mSangria, SANGRIA_NORMAL
+                Set sw = JuntarBleed(s)
             End If
             feito = True
             LogServico "bleed " & Format(mSangria, "0.#") & " mm esquerda e baixo + " & SANGRIA_NORMAL & " mm direita e cima: " & Format(w, "0") & "x" & Format(h, "0") & _
@@ -1501,7 +1506,7 @@ Private Function AplicarSangriaEMiras(ByVal alvos As Collection, ByVal modo As L
             sw.Name = "Peca"
             res.Add sw
         Else
-            Set miras = DesenharMiras(sw.Layer, x, y, w, h)
+            Set miras = DesenharMiras(sw.Layer, mx, my, mw, mh, CantoDe(idx))   ' 01/12 18:57: medida real
             Set peca = New ShapeRange
             peca.Add sw
             peca.AddRange miras
@@ -1559,7 +1564,8 @@ End Sub
 ' fica onde estava; e como a copia cresce a toda a volta, os degraus da silhueta (onde uma caixa
 ' e mais larga do que a de baixo) tambem levam tinta. Chamam-se "BleedEasy" e sao apagadas e
 ' refeitas de cada vez, por isso mudar o valor ou repetir nao soma bleeds.
-Private Function CrescerExteriores(ByVal s As Shape, ByVal sang As Double) As Long
+Private Function CrescerExteriores(ByVal s As Shape, ByVal sang As Double, Optional ByVal canto As Boolean = False, _
+                                   Optional ByVal ex As Double = SANGRIA_NORMAL) As Long
     Const TOL As Double = 0.5
     Dim lst As Collection, i As Long, j As Long, n As Long, sh As Shape, dup As Shape, atras As Shape
     Dim bx() As Double, by() As Double, bw() As Double, bh() As Double, ext() As Boolean
@@ -1598,7 +1604,12 @@ Private Function CrescerExteriores(ByVal s As Shape, ByVal sang As Double) As Lo
             Set dup = Nothing
             Set dup = sh.Duplicate(0, 0)
             If Not dup Is Nothing Then
-                If Not BleedExato(sh, dup, sang) Then dup.SetBoundingBox bx(i) - sang, by(i) - sang, bw(i) + 2 * sang, bh(i) + 2 * sang, False
+                If canto Then
+                    ' "esquerda e baixo": a copia cresce 'sang' para a esquerda e para baixo e 'ex' para a direita e para cima
+                    dup.SetBoundingBox bx(i) - sang, by(i) - sang, bw(i) + sang + ex, bh(i) + sang + ex, False
+                ElseIf Not BleedExato(sh, dup, sang) Then
+                    dup.SetBoundingBox bx(i) - sang, by(i) - sang, bw(i) + 2 * sang, bh(i) + 2 * sang, False
+                End If
                 MioloNoSitio sh, dup                 ' 01/12 18:05: so o limite de fora cresce; os buracos (miolo) ficam onde estavam
                 dup.Outline.SetNoOutline
                 dup.Name = "BleedEasy"
@@ -1608,8 +1619,13 @@ Private Function CrescerExteriores(ByVal s As Shape, ByVal sang As Double) As Lo
                     mBleedSolto.Add dup
                 End If
                 CrescerExteriores = CrescerExteriores + 1
-                LogServico "bleed " & Format(sang, "0.#") & " mm: fundo atras de " & Format(bw(i), "0") & "x" & Format(bh(i), "0") & _
-                           " com " & Format(bw(i) + 2 * sang, "0") & "x" & Format(bh(i) + 2 * sang, "0")
+                If canto Then
+                    LogServico "bleed " & Format(sang, "0.#") & " mm esq./baixo + " & Format(ex, "0.#") & " mm dir./cima: fundo atras de " & _
+                               Format(bw(i), "0") & "x" & Format(bh(i), "0") & " com " & Format(bw(i) + sang + ex, "0") & "x" & Format(bh(i) + sang + ex, "0")
+                Else
+                    LogServico "bleed " & Format(sang, "0.#") & " mm: fundo atras de " & Format(bw(i), "0") & "x" & Format(bh(i), "0") & _
+                               " com " & Format(bw(i) + 2 * sang, "0") & "x" & Format(bh(i) + 2 * sang, "0")
+                End If
             End If
         End If
     Next i
@@ -2058,7 +2074,7 @@ Private Function PorBleedECorteReal(ByVal idx As Long, ByVal sang As Double, ByV
             ElseIf mPrevModo = MODO_PROPORCIONAL Then
                 CrescerCanto s, d, True, exE
             Else
-                CrescerCanto FundoMaior(s), d, False, exE
+                CrescerCantoVet s, sang, SANGRIA_NORMAL     ' 01/12 18:57: vetores - refaz do zero, o miolo nao mexe
             End If
         ElseIf TraceContorno.SoImagem(s) Then
             s.SetSizeEx cx, cy, w + 2 * d, h + 2 * d
@@ -2070,10 +2086,63 @@ Private Function PorBleedECorteReal(ByVal idx As Long, ByVal sang As Double, ByV
             Set fundo = FundoMaior(s)
             CrescerFundo s, fundo, sang      ' vetores: refaz sempre do zero, nao soma
         End If
-        If TraceContorno.SoImagem(s) Or mPrevModo = MODO_PROPORCIONAL Or PrevCanto Then PorBlAp idx, sang
+        If TraceContorno.SoImagem(s) Or mPrevModo = MODO_PROPORCIONAL Then PorBlAp idx, sang   ' vetores (normal ou canto): copias BleedEasy, refeitas do zero
         LogServico "editar no Corel: bleed " & Format(sang, "0.#") & " mm aplicado ao desenho (faltava " & Format(d, "0.#") & " mm)"
     End If
 End Function
+
+' 01/12 18:57 (Pedro): bleed "esquerda e baixo" em VETORES. Antes esticava a forma do fundo (CrescerCanto) e mexia
+' no texto / interior. Agora e igual ao bleed normal: copias "BleedEasy" por tras das formas de fora, maiores para a
+' esquerda e baixo ('sang') e para a direita e cima ('ex'); o miolo fica no sitio (MioloNoSitio). Refaz sempre do zero.
+Private Sub CrescerCantoVet(ByVal s As Shape, ByVal sang As Double, ByVal ex As Double)
+    Dim n As Long
+    On Error Resume Next
+    n = CrescerExteriores(s, sang, True, ex)
+    If n > 0 Or sang <= 0 Then Exit Sub
+    CrescerCanto FundoMaior(s), sang, False, ex      ' nao identifiquei formas de fora: como antes
+End Sub
+
+' 01/12 18:57 (Pedro): as miras sao sempre da MEDIDA REAL do objeto (sem o bleed). Caixa de tudo o que nao e
+' fundo de bleed ("BleedEasy"); se o bleed ja foi aplicado a propria peca (imagens/proporcional ao editar), tira-o.
+Private Sub CaixaReal(ByVal i As Long, ByVal s As Shape, ByVal canto As Boolean, _
+                      ByRef x As Double, ByRef y As Double, ByRef w As Double, ByRef h As Double)
+    Dim x0 As Double, y0 As Double, x1 As Double, y1 As Double, tem As Boolean, b As Double
+    On Error Resume Next
+    CaixaSemBleedEasy s, x0, y0, x1, y1, tem
+    If tem Then
+        x = x0: y = y0: w = x1 - x0: h = y1 - y0
+    Else
+        s.GetBoundingBox x, y, w, h, False
+    End If
+    b = BlApDe(i)
+    If b > 0 Then
+        If canto Then
+            If w - b - SANGRIA_NORMAL > 0 And h - b - SANGRIA_NORMAL > 0 Then x = x + b: y = y + b: w = w - b - SANGRIA_NORMAL: h = h - b - SANGRIA_NORMAL
+        Else
+            If w - 2 * b > 0 And h - 2 * b > 0 Then x = x + b: y = y + b: w = w - 2 * b: h = h - 2 * b
+        End If
+    End If
+End Sub
+Private Sub CaixaSemBleedEasy(ByVal g As Shape, ByRef x0 As Double, ByRef y0 As Double, ByRef x1 As Double, ByRef y1 As Double, ByRef tem As Boolean)
+    Dim c As Shape, x As Double, y As Double, w As Double, h As Double
+    On Error Resume Next
+    If StrComp(g.Name, "BleedEasy", vbTextCompare) = 0 Then Exit Sub
+    If g.Type = cdrGroupShape Then
+        For Each c In g.Shapes
+            CaixaSemBleedEasy c, x0, y0, x1, y1, tem
+        Next c
+        Exit Sub
+    End If
+    g.GetBoundingBox x, y, w, h, False
+    If Not tem Then
+        x0 = x: y0 = y: x1 = x + w: y1 = y + h: tem = True
+    Else
+        If x < x0 Then x0 = x
+        If y < y0 Then y0 = y
+        If x + w > x1 Then x1 = x + w
+        If y + h > y1 Then y1 = y + h
+    End If
+End Sub
 
 ' bleed "esquerda e baixo": cresce d mm para a esquerda e d mm para baixo, e o bleed normal (ex) para a direita e para
 ' cima (pedido do Pedro 29/11: "continuar a fazer 3 mm na direita e em cima"). ex = 0 quando so se acrescenta a diferenca
@@ -2250,7 +2319,8 @@ Public Function PreviewObjeto(ByVal sang As Double, ByVal corte As String, ByVal
         ElseIf mPrevModo = MODO_PROPORCIONAL Then
             CrescerCanto d, sang, True
         Else
-            CrescerCanto FundoMaior(d), sang, False
+            Set mBleedSolto = Nothing
+            CrescerCantoVet d, sang, SANGRIA_NORMAL      ' 01/12 18:57: vetores - o miolo nao mexe
         End If
     ElseIf sang <> 0 Then
         If mPrevModo = MODO_PROPORCIONAL Then
@@ -2276,7 +2346,9 @@ Public Function PreviewObjeto(ByVal sang As Double, ByVal corte As String, ByVal
     lwV = (lwV + 2 * Abs(sang)) / PX_PREV_JANELA * 3: If lwV < 0.3 Then lwV = 0.3
     If corte = "C" Then semM = True          ' contorno: sem miras (so a Roland), igual ao trabalho final
     If Not semM Then
-        Set mrP = DesenharMiras(lyr, x, y, w, h)
+        Dim px As Double, py As Double, pw As Double, ph As Double
+        CaixaReal mPrevIdx, s, PrevCanto, px, py, pw, ph
+        Set mrP = DesenharMiras(lyr, px, py, pw, ph, PrevCanto)
         If Not mManterPrev Then
             For ishp = 1 To mrP.Count
                 mrP(ishp).Outline.SetProperties lwP
@@ -2354,24 +2426,28 @@ End Function
 
 ' 2 traços em cada canto, alinhados com as linhas de corte (x, y, w, h),
 ' começando fora da sangria para não ficarem impressos dentro da peça.
+' 01/12 18:57 (Pedro): canto = bleed "esquerda e baixo": as miras ficam na MEDIDA REAL (x, y, w, h = corte); a direita
+' e em cima comecam logo depois dos 3 mm do bleed (SANGRIA_NORMAL), a esquerda e em baixo depois do bleed grande.
 Private Function DesenharMiras(ByVal lyr As Layer, ByVal x As Double, ByVal y As Double, _
-                               ByVal w As Double, ByVal h As Double) As ShapeRange
+                               ByVal w As Double, ByVal h As Double, Optional ByVal canto As Boolean = False) As ShapeRange
     Dim x0 As Double, x1 As Double, y0 As Double, y1 As Double
-    Dim a As Double, b As Double
+    Dim a As Double, b As Double, aD As Double, bD As Double
     x0 = x: x1 = x + w
     y0 = y: y1 = y + h
     a = IIf(mSangria > 0, mSangria, 0) + MIRA_AFASTAMENTO   ' bleed negativo: miras fora do corte
     b = a + MIRA_COMPRIMENTO
+    aD = a: bD = b                                           ' direita e cima
+    If canto Then aD = SANGRIA_NORMAL + MIRA_AFASTAMENTO: bD = aD + MIRA_COMPRIMENTO
 
     Dim sr As New ShapeRange
     sr.Add Linha(lyr, x0 - b, y0, x0 - a, y0)   ' inferior esquerdo
     sr.Add Linha(lyr, x0, y0 - b, x0, y0 - a)
-    sr.Add Linha(lyr, x1 + a, y0, x1 + b, y0)   ' inferior direito
+    sr.Add Linha(lyr, x1 + aD, y0, x1 + bD, y0)   ' inferior direito
     sr.Add Linha(lyr, x1, y0 - b, x1, y0 - a)
     sr.Add Linha(lyr, x0 - b, y1, x0 - a, y1)   ' superior esquerdo
-    sr.Add Linha(lyr, x0, y1 + a, x0, y1 + b)
-    sr.Add Linha(lyr, x1 + a, y1, x1 + b, y1)   ' superior direito
-    sr.Add Linha(lyr, x1, y1 + a, x1, y1 + b)
+    sr.Add Linha(lyr, x0, y1 + aD, x0, y1 + bD)
+    sr.Add Linha(lyr, x1 + aD, y1, x1 + bD, y1)   ' superior direito
+    sr.Add Linha(lyr, x1, y1 + aD, x1, y1 + bD)
 
     ' Miras intermédias: a cada MIRA_PASSO nos lados maiores que MIRA_PASSO
     Dim d As Double
