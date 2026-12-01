@@ -1453,13 +1453,14 @@ Private Sub UserForm_Activate()
     EditorLayout.Aplicar Me       ' por ultimo: o que o editor gravou e a posicao final (depois de todos os ajustes acima)
     ColunaBleed                   ' cartao do Bleed: titulo ao meio, Rotulos em destaque e as opcoes numa so coluna
     DestDuasLinhas                ' corte: Roland + GraphTech numa linha, CNC + Laser na linha de baixo
-    DistribuirCartao "card_corte", "lblCorte"   ' corte: as linhas espalhadas ate ao fundo do cartao
+    DistribuirCartao "card_corte", "lblCorte", "chkRestoBleed"   ' corte: as linhas espalhadas ate ao fundo do cartao
     PorOutroLinha                 ' placas: linha do "Outro" (material + mm) por baixo do DBOND / OUTRO
     DistribuirCartao "card_placas", "lblPl", "chkRestoPlaca"   ' placas: linhas espalhadas ate a Cor
     PorIgualTodos                 ' impressao: "Igual para todos" no fundo do cartao
     AlinharCor                    ' placas: a caixa redonda da cor por tras da lista (estava desviada para cima)
     LetraFinal                    ' a mesma letra em todos os cartoes; Rotulos, Sem miras e Igual para todos a negrito
     PorGraphTech                  ' corte: CNC / Roland / Laser / GraphTech na mesma linha (depois da letra final)
+    RestoBleedFinal               ' "Bleed igual nos restantes" sempre por baixo da caixa preta dos Rotulos (01/12)
     AtualizarCaixas               ' os quadrados grandes acompanham a posicao final dos controlos
     FilaBotoes                    ' Anterior / Seguinte / Cancelar sempre na mesma linha, sem ficarem uns em cima dos outros
     CentrarJanela Me.Caption
@@ -2631,7 +2632,11 @@ Private Sub ColunaBleed()
     L = cd.Left: T = cd.Top: W = cd.Width - 4: H = cd.Height - 4
     ' linhas espalhadas ate ao fundo do cartao (6 linhas + Rotulos [+ Bleed igual nos restantes])
     If chkRestoBleed.Visible Then passo = (H - 14 - 30 - 6 - 48) / 9 Else passo = (H - 14 - 30 - 6 - 48) / 8   ' Rotulos ocupa 2 linhas
-    If passo < 34 Then passo = 34
+    If chkRestoBleed.Visible Then
+        If passo < 27 Then passo = 27         ' 01/12: com "Bleed igual nos restantes" as linhas apertam para tudo caber no cartao
+    ElseIf passo < 34 Then
+        passo = 34
+    End If
     If passo > 64 Then passo = 64
     ' titulo ao meio
     Set c = CtlN("lblT")
@@ -2686,6 +2691,39 @@ Private Sub ColunaBleed()
         chkRestoBleed.Width = L + W - 8 - x
         PorC "chkRestoBleed", x, y + 46 + (passo - 23) / 2
     End If
+End Sub
+
+' 01/12 (Pedro): no 1.o objeto os Rotulos ficavam por cima do "Bleed igual nos restantes".
+' Por ultimo (depois de tudo o que mexe nas posicoes): a caixa fica logo por baixo da caixa preta dos Rotulos,
+' dentro do cartao do Bleed; se nao couber, sobem os Rotulos o necessario.
+Private Sub RestoBleedFinal()
+    Dim cd As Object, im As Object, fundo As Single, t As Single, sobe As Single, c As Object, n As String, topoRot As Single
+    On Error Resume Next
+    If chkRestoBleed Is Nothing Then Exit Sub
+    If Not chkRestoBleed.Visible Then Exit Sub
+    Set cd = CtlN("card_bleed")
+    If cd Is Nothing Then Exit Sub
+    Set im = CtlN("bx_chkRot")
+    fundo = chkRot.Top + chkRot.Height
+    If Not im Is Nothing Then If im.Top + im.Height > fundo Then fundo = im.Top + im.Height
+    chkRestoBleed.WordWrap = False: chkRestoBleed.Height = 23
+    t = fundo + 6
+    sobe = (t + 23) - (cd.Top + cd.Height - 4 - 6)
+    If sobe > 0 Then
+        ' nao cabe: a caixa preta dos Rotulos sobe (o resto do cartao fica)
+        topoRot = chkRot.Top: If Not im Is Nothing Then If im.Top < topoRot Then topoRot = im.Top
+        For Each c In Me.Controls
+            n = c.Name
+            If n <> "chkRestoBleed" And n <> "card_bleed" And TypeName(c.Parent) <> "Frame" And Left$(n, 5) <> "cxBox" And Left$(n, 5) <> "cxCat" Then
+                If c.Left >= cd.Left - 2 And c.Left < cd.Left + cd.Width And c.Top >= topoRot - 2 And c.Top < cd.Top + cd.Height Then c.Top = c.Top - sobe
+            End If
+        Next c
+        t = t - sobe
+    End If
+    chkRestoBleed.Left = chkRot.Left
+    chkRestoBleed.Width = cd.Left + cd.Width - 4 - 8 - chkRestoBleed.Left
+    chkRestoBleed.Top = t
+    mRotFrente = False          ' os quadrados grandes voltam a ficar por cima (AtualizarCaixas)
 End Sub
 
 ' espalha as linhas de um cartao ate ao fundo dele: o titulo fica, as outras linhas ficam em fatias iguais
@@ -2803,7 +2841,7 @@ Private Sub DestDuasLinhas()
     For Each c In Me.Controls
         n = c.Name
         If TypeName(c.Parent) <> "Frame" And Not ForaDosBlocos(n) And Left$(n, 3) <> "bx_" And Left$(n, 3) <> "fx_" And Left$(n, 3) <> "ed_" _
-           And n <> "optDCnc" And n <> "optDPlot" And n <> "optDLaser" And n <> "optDGraph" And n <> "card_corte" Then
+           And n <> "optDCnc" And n <> "optDPlot" And n <> "optDLaser" And n <> "optDGraph" And n <> "card_corte" And n <> "chkRestoBleed" Then
             If c.Left >= cd.Left - 2 And c.Left < cd.Left + cd.Width And c.Top > t + 5 And c.Top < cd.Top + cd.Height Then MoverC n, 0, 18
         End If
     Next c
