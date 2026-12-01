@@ -675,6 +675,7 @@ Private Sub Executar(ByVal modo As Long, ByVal planif As Boolean)
         resumo = resumo & ExportarPDFPlacas()
         resumo = resumo & ExportarPDFPlacas("PLOT")
         resumo = resumo & ExportarPDFPlacas("LASER")
+        resumo = resumo & ReduzirPaginasGrandes()  ' Pedro 01/12 19:38: o desenho do Corel tambem fica a escala (como o PDF)
         If Len(mInfoImp) > 0 Then resumo = resumo & vbCrLf & vbCrLf & Replace(mInfoImp, vbCr, vbCrLf)
     End If
     mConcluiu = True: mVoltarMenu = False
@@ -2981,6 +2982,40 @@ Private Function PubPDFLimite(ByVal doc As Document, ByVal pIni As Long, ByVal p
     PubPDF doc, ficheiro
     If esc > 1 Then doc.Undo
     PubPDFLimite = esc
+End Function
+
+' No FIM do servico (depois dos PDFs, da folha de servico e dos cortes): cada plano com mais de 5 m fica REDUZIDO no proprio
+' documento do Corel, a mesma escala 1:N do seu PDF, para o ficheiro gravado ser pequeno. O nome da pagina diz a escala.
+' (Os PDFs e as contas de m2 ja foram feitos com o tamanho real; aqui so se reduz o desenho que fica no Corel.)
+Private Function ReduzirPaginasGrandes() As String
+    Dim i As Long, f As Long, und As cdrUnit, n As Long, nm As String, aberto As Boolean
+    On Error GoTo Erro
+    If Not PDF_LONGO_ESCALA Then Exit Function
+    und = ActiveDocument.Unit
+    ActiveDocument.Unit = cdrMillimeter
+    For i = 2 To ActiveDocument.Pages.Count
+        f = FatorPdf(ActiveDocument.Pages(i))
+        If f > 1 Then
+            If Not aberto Then ActiveDocument.BeginCommandGroup "Easy Print reduzir a escala": aberto = True
+            EscalarPagina ActiveDocument.Pages(i), f
+            nm = ActiveDocument.Pages(i).Name
+            If InStr(1, nm, "ESCALA 1:", vbTextCompare) = 0 Then ActiveDocument.Pages(i).Name = Left$(nm & " - ESCALA 1:" & f & " (imprimir a " & (f * 100) & " %)", 120)
+            LogServico "Corel: pagina " & i & " reduzida a escala 1:" & f
+            n = n + 1
+        End If
+    Next i
+    If aberto Then ActiveDocument.EndCommandGroup: aberto = False
+    If n > 0 Then
+        ActiveDocument.Pages(2).Activate
+        ReduzirPaginasGrandes = vbCrLf & vbCrLf & "No Corel: " & n & IIf(n = 1, " plano com mais de 5 m ficou reduzido", " planos com mais de 5 m ficaram reduzidos") & " a escala, como o PDF (o nome da p" & ChrW(225) & "gina diz a escala)."
+    End If
+    ActiveDocument.Unit = und
+    Exit Function
+Erro:
+    LogServico "reduzir paginas a escala: erro " & Err.Number & " " & Err.Description
+    On Error Resume Next
+    If aberto Then ActiveDocument.EndCommandGroup
+    ActiveDocument.Unit = und
 End Function
 
 Private Sub EscalarPagina(ByVal pg As Page, ByVal f As Long)
