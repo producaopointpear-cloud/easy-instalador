@@ -18,6 +18,7 @@ Private WithEvents mTitF As MSForms.Label
 Private WithEvents mTit As MSForms.Label
 Private WithEvents mTitX As MSForms.Label
 Private mEscalada As Boolean, mK As Double
+Private mPastaLocal As String   ' pasta do historico deste PC (a pasta comum e a da PRODUCAO, se houver rede)
 Private mPicC As Collection   ' imagens ja carregadas (os cartoes do resumo refazem-se a cada clique)
 
 Public Cancelado As Boolean
@@ -261,8 +262,34 @@ Private Function PastaHistorico() As String
     TrazerHistoricoAntigo nova & "\", PB() & "\historico\"
     If Len(PastaInstaladorOneDrive()) > 0 Then TrazerHistoricoAntigo nova & "\", PastaInstaladorOneDrive() & "historico\"
     TrazerHistoricoAntigo nova & "\", PastaOrigemAntiga()
+    mPastaLocal = nova & "\"
+    ' 01/12 20:40 (Pedro): clientes, descricoes e responsaveis IGUAIS EM TODOS OS PCs. Desde que o EASY saiu do OneDrive
+    ' a pasta acima ficou so neste PC; agora a pasta comum e a pasta partilhada da PRODUCAO (a mesma onde vao os
+    ' trabalhos), que todos os PCs do grupo veem. Sem rede: fica a pasta deste PC (e o que se gravar ai continua a aparecer).
+    If Len(PrimeiraLinha(PB() & "\historico_pasta.txt")) = 0 Then
+        ln = PastaHistRede()
+        If Len(ln) > 0 Then
+            TrazerHistoricoAntigo ln, mPastaLocal      ' leva o que este PC ja tinha (so os ficheiros que la faltam)
+            nova = Left$(ln, Len(ln) - 1)
+        End If
+    End If
     cache = nova & "\"
     PastaHistorico = cache
+End Function
+
+' Pasta do historico na pasta partilhada da PRODUCAO (rede da empresa ou Tailscale), com "\" no fim; "" sem rede
+Private Function PastaHistRede() As String
+    Dim raiz As Variant, p As String
+    On Error Resume Next
+    For Each raiz In Array("\\192.168.1.8\PRODUCAO", "\\100.69.173.78\PRODUCAO")
+        If PastaExiste(CStr(raiz)) Then
+            p = raiz & "\EASY"
+            MkDir p
+            p = p & "\historico"
+            MkDir p
+            If PastaExiste(p) Then PastaHistRede = p & "\": Exit Function
+        End If
+    Next
 End Function
 
 ' Pasta antiga indicada em PB\origem.txt (com "\" no fim), ou ""
@@ -358,6 +385,18 @@ Private Function LerHistorico(ByVal CAMPO As String) As Collection
         LerFicheiro CStr(v), c, vistos
     Next
     LerFicheiro pasta & CAMPO & ".txt", c, vistos
+    ' o que este PC gravou na sua pasta (ex.: sem rede) continua a aparecer
+    If Len(mPastaLocal) > 0 And StrComp(pasta, mPastaLocal, vbTextCompare) <> 0 Then
+        Set outros = New Collection
+        d = Dir(mPastaLocal & CAMPO & "_*.txt")
+        Do While Len(d) > 0
+            outros.Add mPastaLocal & d
+            d = Dir()
+        Loop
+        For Each v In outros
+            LerFicheiro CStr(v), c, vistos
+        Next
+    End If
     If StrComp(pasta, PB() & "\historico\", vbTextCompare) <> 0 Then LerFicheiro PB() & "\historico\" & CAMPO & ".txt", c, vistos
     Set LerHistorico = c
 End Function
