@@ -4939,7 +4939,9 @@ Private Sub GuardarCorelCliente(ByVal orig As Document)
     On Error GoTo Falhou
     mCorelNovo = ""
     src = orig.FullFileName
-    If Len(src) = 0 Then LogServico "desenho Corel nunca gravado: nao foi copiado para CLIENTES": Exit Sub
+    ' 01/12 (Pedro): desenho sem nome (nunca gravado, ex.: editar ficha num documento novo) -> a ficha ficava sem .cdr
+    ' e o EDITAR nao o encontrava. Agora grava na mesma um .cdr so com os objetos do servico.
+    If Len(src) = 0 Then LogServico "desenho Corel sem nome: gravo so os objetos do servico em CLIENTES"
     If PastaAcessivel(PASTA_REDE) Then
         raiz = PASTA_REDE
     ElseIf PastaAcessivel(PASTA_TS) Then
@@ -4957,7 +4959,7 @@ Private Sub GuardarCorelCliente(ByVal orig As Document)
         If Not PastaAcessivel(p) Then MkDir p
     End If
     ' ja existe (na pasta do cliente ou numa das pastas de encomenda) um desenho igual (mesmo tamanho e data de gravacao)? entao nao cria outra copia
-    If Not (mEditar Or Len(mEditNum) > 0) Then
+    If Not (mEditar Or Len(mEditNum) > 0) And Len(src) > 0 Then
         Dim ex As String, tS As Long, dS As Date, subs As New Collection, sd As Variant, k As Long
         On Error Resume Next
         tS = FileLen(src): dS = FileDateTime(src)
@@ -4988,9 +4990,10 @@ Private Sub GuardarCorelCliente(ByVal orig As Document)
         p = PastaNumeroData(p)
     End If
     dst = p & "\" & NomeBase() & ".cdr"
-    If mEditar Or Len(mEditNum) > 0 Then orig.Save      ' edicao: grava a copia de trabalho antes de substituir o desenho da pasta CLIENTES
+    If (mEditar Or Len(mEditNum) > 0) And Len(src) > 0 Then orig.Save      ' edicao: grava a copia de trabalho antes de substituir o desenho da pasta CLIENTES
     ' o .cdr do cliente leva SO os objetos do servico (nao o desenho todo); se nao der, copia o desenho inteiro
     If Not GravarSoObjetos(dst) Then
+        If Len(src) = 0 Then LogServico "desenho Corel sem nome e nao consegui gravar os objetos: nao foi para CLIENTES": Exit Sub
         If LCase$(src) <> LCase$(dst) Then FileCopy src, dst
     End If
     mCorelNovo = dst
