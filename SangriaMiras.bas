@@ -837,7 +837,11 @@ Reiniciar:
                 f.Show
                 PrevCorelApagar
                 If f.PedirVer Then
-                    Dim novos As Collection
+                    Dim novos As Collection, wAnt As Double, hAnt As Double, xAnt As Double, yAnt As Double
+                    wAnt = 0: hAnt = 0
+                    On Error Resume Next
+                    alvos(i).GetBoundingBox xAnt, yAnt, wAnt, hAnt, False
+                    On Error GoTo 0
                     If EditarPreviewCorel(False, f.Sangria, f.Corte, f.Lead, (f.Corte = "C" Or Len(f.Destino) > 0 Or Len(f.placa) > 0)) Then
                         ' agrupou / acrescentou / apagou objetos: refaz as perguntas SO com o que ficou selecionado no Corel
                         Set novos = Nothing
@@ -856,7 +860,23 @@ Reiniciar:
                     sr.Add alvos(i)
                     sr.GetBoundingBox x, y, w, h, False
                     mPrevObj(i) = GerarPreview(sr, w, h, i)
-                    f.AtualizarPreview mPrevObj(i)
+                    ' 01/12 (Pedro): depois de editar, o preview da janela tem de mostrar o corte (antes so a imagem do
+                    ' objeto). O objeto mudou: a linha de corte guardada ja nao serve, calcula-se outra vez.
+                    Dim pEd As String, folga As Double
+                    mPrevCutKey = "": Set mPrevCutCrv = Nothing
+                    ' mudou o tamanho (mais do que o bleed acrescenta): o contorno feito a mao no Trace era do tamanho
+                    ' antigo e ja nao serve - passa a ser calculado sozinho para o tamanho novo
+                    folga = 2 * Abs(f.Sangria) + SANGRIA_NORMAL + 1
+                    If wAnt > 0 And ManualObj(i) Then
+                        If Abs(w - wAnt) > folga Or Abs(h - hAnt) > folga Then
+                            LimparManualObj i
+                            LogServico "editar no Corel: tamanho mudou (" & Format(wAnt, "0") & "x" & Format(hAnt, "0") & " -> " & Format(w, "0") & "x" & Format(h, "0") & "), contorno feito a mao descartado"
+                        End If
+                    End If
+                    PrevCanto = f.BleedCanto
+                    pEd = PreviewObjeto(f.Sangria, f.Corte, f.Lead, f.SemMiras, (f.Corte = "C" Or Len(f.Destino) > 0 Or Len(f.placa) > 0))
+                    If Len(pEd) = 0 Then pEd = mPrevObj(i)
+                    f.AtualizarPreview pEd
                     On Error GoTo 0
                 End If
                 If f.PedirTrace Then
