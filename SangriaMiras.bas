@@ -3130,10 +3130,15 @@ Private Sub QualidadeMaxima()
         CallByName o, CStr(nm), VbLet, False
     Next nm
     Err.Clear
+    ' 01/12 18:55 (Pedro: ficha a demorar imenso): as imagens vinham a ~1085 dpi e o PDF PRINT levava 4-6 min
+    ' (cada copia do plano leva a imagem inteira). Acima de 300 dpi baixa para 300 (chega para o rolo); abaixo nao mexe.
     For Each nm In Array("DownsampleColor", "DownsampleGray", "DownsampleMono")
-        CallByName o, CStr(nm), VbLet, False
+        CallByName o, CStr(nm), VbLet, True
     Next nm
-    CallByName o, "JPEGQualityFactor", VbLet, 100
+    CallByName o, "ColorResolution", VbLet, 300
+    CallByName o, "GrayResolution", VbLet, 300
+    CallByName o, "MonoResolution", VbLet, 1200
+    CallByName o, "JPEGQualityFactor", VbLet, 95
     ' PDF editavel: o texto fica texto (nao vira curvas) e as fontes vao incluidas
     CallByName o, "TextAsCurves", VbLet, False
     CallByName o, "EmbedFonts", VbLet, True
