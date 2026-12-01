@@ -4334,17 +4334,23 @@ End Function
 
 ' Previews (anexos tipo Preview) de uma ficha no servidor EasyPrint: lista Array(id, nome) e descarga de uma imagem para a pasta temporaria
 Public Function ListaPreviews(ByVal num As String) As Collection
-    Dim c As Collection, txt As String, re As Object, ms As Object, m As Object
+    Dim c As Collection, txt As String, re As Object, ms As Object, m As Object, b As String, id As String, nm As String
     Set c = New Collection
     On Error Resume Next
     txt = HttpGetTxt(UrlEasyPrint() & "/api/ficheiros?ficha=" & num)
+    ' cada anexo e um {...}: fica o que tiver tipo Preview, seja qual for a ordem dos campos (01/12 17:45)
     Set re = CreateObject("VBScript.RegExp")
     re.Global = True
-    re.Pattern = """id"":""([^""]+)"",""nome"":""([^""]*)"",""tipo"":""Preview"""
+    re.Pattern = "\{[^{}]*\}"
     Set ms = re.Execute(txt)
     For Each m In ms
-        c.Add Array(m.SubMatches(0), m.SubMatches(1))
+        b = m.Value
+        If ValJson(b, "tipo") = "Preview" Then
+            id = ValJson(b, "id"): nm = ValJson(b, "nome")
+            If Len(id) > 0 Then c.Add Array(id, nm)
+        End If
     Next m
+    If c.Count = 0 Then LogServico "previews da ficha " & num & ": nenhum (" & Len(txt) & " caracteres do servidor)"
     Set ListaPreviews = c
 End Function
 
@@ -4352,7 +4358,9 @@ Public Function BaixarPreview(ByVal num As String, ByVal id As String) As String
     Dim http As Object, st As Object, p As String
     On Error GoTo Fim
     p = Environ("TEMP") & "\ep_pv_" & num & "_" & id & ".jpg"
-    If Len(Dir(p)) > 0 Then BaixarPreview = p: Exit Function
+    If Len(Dir(p)) > 0 Then
+        If FileLen(p) > 0 Then BaixarPreview = p: Exit Function
+    End If
     Set http = CreateObject("MSXML2.ServerXMLHTTP.6.0")
     http.setTimeouts 1500, 1500, 4000, 15000
     http.Open "GET", UrlEasyPrint() & "/api/anexo?ficha=" & num & "&id=" & id, False
@@ -4364,7 +4372,23 @@ Public Function BaixarPreview(ByVal num As String, ByVal id As String) As String
     st.SaveToFile p, 2
     st.Close
     BaixarPreview = p
+    Exit Function
 Fim:
+    ' o Corel esta bloqueado na firewall (de proposito): descarrega a imagem pelo curl.exe, como o resto do EasyPrint
+    On Error Resume Next
+    If CurlRun(CurlHdr() & " """ & UrlEasyPrint() & "/api/anexo?ficha=" & num & "&id=" & id & """", p) Then
+        If FileLen(p) > 0 Then BaixarPreview = p Else Kill p
+    End If
+End Function
+
+' valor de um campo de texto num objeto JSON simples: "chave":"valor" (com ou sem espacos)
+Private Function ValJson(ByVal b As String, ByVal chave As String) As String
+    Dim re As Object, ms As Object
+    On Error Resume Next
+    Set re = CreateObject("VBScript.RegExp")
+    re.Pattern = """" & chave & """\s*:\s*""((?:[^""\\]|\\.)*)"""
+    Set ms = re.Execute(b)
+    If ms.Count > 0 Then ValJson = ms(0).SubMatches(0)
 End Function
 
 Private Function KvU(ByVal s As String) As String
