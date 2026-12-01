@@ -4057,7 +4057,7 @@ Private Sub EnviarParaEasyPrint(ByVal orig As Document, ByVal mat As String, ByV
         mNumNovo = False
         LogServico "ficha " & num & " criada no fim do servico"
     End If
-    kv = "numero=" & num & vbLf
+    kv = "numero=" & num & vbLf & "area=PRINT" & vbLf      ' area do menu (o servidor guarda-a se tiver o campo "area")
     kv = kv & "cliente=" & KvV(mCli) & vbLf & "descricao=" & KvV(mDescT) & vbLf & "responsavel=" & KvV(mResp) & vbLf
     d = ""
     d = Format(CDate(mDEntrega), "yyyy-mm-dd")

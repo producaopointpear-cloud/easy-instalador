@@ -66,11 +66,11 @@ Private WithEvents bFAbrir As MSForms.CommandButton
 Private WithEvents bFCanc As MSForms.CommandButton
 Private mFLin As Collection         ' todas as fichas: Array(num, cliente, descricao, qtd, inicio, entrega, responsavel, desenho)
 Private mFil As Collection          ' as que passam no filtro "Procurar"
-Private mCel(0 To 17, 0 To 7) As MSForms.Label
+Private mCel(0 To 17, 0 To 8) As MSForms.Label
 Private mTopo As Long, mSel As Long
 Private Const F_NV As Long = 18       ' linhas visiveis
 Private Const F_RH As Single = 18     ' altura de cada linha
-Private Const F_COLS As String = "36;118;170;50;60;60;84;64"
+Private Const F_COLS As String = "36;110;46;132;40;88;58;70;56"   ' N.o, Cliente, Area, Descricao, Qtd., Inicio (data e hora), Entrega, Responsavel, Editavel
 Private Const F_LW As Single = 670
 Private WithEvents mImg As MSForms.Image            ' preview da ficha escolhida (clique = imagem seguinte)
 Private mLblPv As MSForms.Label
@@ -402,7 +402,7 @@ Private Sub IniciarFichas()
     End With
     T = T + 30
     wd = Split(F_COLS, ";")
-    hdr = Array("N." & ChrW(186), "Cliente", "Descri" & ChrW(231) & ChrW(227) & "o", "Qtd.", "In" & ChrW(237) & "cio", "Entrega", "Respons" & ChrW(225) & "vel", "Edit" & ChrW(225) & "vel")
+    hdr = Array("N." & ChrW(186), "Cliente", ChrW(193) & "rea", "Descri" & ChrW(231) & ChrW(227) & "o", "Qtd.", "In" & ChrW(237) & "cio", "Entrega", "Respons" & ChrW(225) & "vel", "Edit" & ChrW(225) & "vel")
     x = 15
     For i = 0 To UBound(hdr)
         Set l = Me.Controls.Add("Forms.Label.1", "hdr" & i, True)
@@ -424,7 +424,7 @@ Private Sub IniciarFichas()
     ' celulas das linhas visiveis
     For i = 0 To F_NV - 1
         x = 15
-        For j = 0 To 7
+        For j = 0 To 8
             Set l = Me.Controls.Add("Forms.Label.1", "c" & i & "_" & j, True)
             With l
                 .Left = x: .Top = LT + 1 + i * F_RH: .Width = Val(wd(j)): .Height = F_RH
@@ -436,7 +436,7 @@ Private Sub IniciarFichas()
             x = x + Val(wd(j))
         Next j
         ' resto da linha (ate a barra de deslocar) tambem fica amarelo
-        mCel(i, 7).Width = (14 + LW - 18) - mCel(i, 7).Left
+        mCel(i, 8).Width = (14 + LW - 18) - mCel(i, 8).Left
     Next i
     Set mSb = Me.Controls.Add("Forms.ScrollBar.1", "sbFichas", True)
     With mSb
@@ -508,20 +508,60 @@ End Sub
 ' le o texto de /api/fichas.txt: num|cliente|descricao|estado|corel|responsavel|prazo|criadoEm|quantidades
 ' (um servidor antigo so manda as 5 primeiras colunas: as outras ficam em branco)
 Private Sub CarregarFichas(ByVal txt As String)
-    Dim ln As Variant, p() As String, i As Long, c(0 To 8) As String
+    Dim ln As Variant, p() As String, i As Long, c(0 To 9) As String
     Set mFLin = New Collection
     For Each ln In Split(Replace(txt, vbCr, ""), vbLf)
         p = Split(ln, "|")
         If UBound(p) >= 4 Then
             If Len(Trim$(p(0))) > 0 Then
-                For i = 0 To 8
+                For i = 0 To 9
                     If i <= UBound(p) Then c(i) = Trim$(p(i)) Else c(i) = ""
                 Next i
-                mFLin.Add Array(c(0), c(1), c(2), c(8), DataCurta(c(7)), DataCurta(c(6)), c(5), IIf(Len(c(4)) > 0, "Sim", "N" & ChrW(227) & "o"))
+                mFLin.Add Array(c(0), c(1), AreaDe(c(9), c(4)), c(2), c(8), DataHora(c(7)), DataCurta(c(6)), c(5), IIf(Len(c(4)) > 0, "Sim", "N" & ChrW(227) & "o"))
             End If
         End If
     Next ln
 End Sub
+
+' Area do menu onde o trabalho foi feito. Se o servidor mandar a coluna "area" (10.a), usa-a; senao: ficha com
+' desenho Corel gravado = feita no EASY, que por agora so cria fichas na area PRINT; ficha feita fora do Corel = "-"
+Private Function AreaDe(ByVal area As String, ByVal corel As String) As String
+    If Len(area) > 0 Then
+        AreaDe = UCase$(area)
+    ElseIf Len(corel) > 0 Then
+        AreaDe = "PRINT"
+    Else
+        AreaDe = "-"
+    End If
+End Function
+
+' "2026-11-22T08:15:52.123Z" (hora UTC do servidor) -> "22/11/26 08:15" na hora deste PC
+Private Function DataHora(ByVal s As String) As String
+    Dim d As Date
+    On Error GoTo Curta
+    If Len(s) < 16 Or Mid$(s, 11, 1) <> "T" Then GoTo Curta
+    d = DateSerial(Val(Left$(s, 4)), Val(Mid$(s, 6, 2)), Val(Mid$(s, 9, 2))) + TimeSerial(Val(Mid$(s, 12, 2)), Val(Mid$(s, 15, 2)), 0)
+    If InStr(s, "Z") > 0 Then d = d + DifUtc()
+    DataHora = Format(d, "dd/mm/yy hh:nn")
+    Exit Function
+Curta:
+    DataHora = DataCurta(s)
+End Function
+
+' diferenca entre a hora deste PC e a hora UTC (Portugal: 0 no inverno, +1 h no verao), calculada uma vez
+Private Function DifUtc() As Double
+    Static feito As Boolean, dif As Double
+    Dim w As Object
+    If Not feito Then
+        feito = True
+        On Error Resume Next
+        Set w = CreateObject("WbemScripting.SWbemDateTime")
+        w.SetVarDate Now, True
+        dif = CDbl(Now) - CDbl(w.GetVarDate(False))
+        dif = Round(dif * 96) / 96     ' arredonda aos 15 minutos
+    End If
+    DifUtc = dif
+End Function
 
 ' "2026-11-25" ou "2026-11-22T08:15:52Z" -> "25/11/26"
 Private Function DataCurta(ByVal s As String) As String
@@ -539,7 +579,7 @@ Private Sub FiltrarFichas(ByVal filtro As String)
         For Each r In mFLin
             ok = (Len(filtro) = 0)
             If Not ok Then
-                For j = 0 To 7
+                For j = 0 To 8
                     If InStr(1, LCase$(r(j)), filtro, vbBinaryCompare) > 0 Then ok = True: Exit For
                 Next j
             End If
@@ -565,13 +605,13 @@ Private Sub DesenharFichas()
         If idx = mSel Then cor = F_AMARELO Else cor = &HFFFFFF
         If idx < mFil.Count Then
             r = mFil(idx + 1)
-            For j = 0 To 7
+            For j = 0 To 8
                 mCel(i, j).Caption = " " & r(j)
                 mCel(i, j).BackColor = cor
                 mCel(i, j).ForeColor = &H0&
             Next j
         Else
-            For j = 0 To 7
+            For j = 0 To 8
                 mCel(i, j).Caption = ""
                 mCel(i, j).BackColor = &HFFFFFF
             Next j
