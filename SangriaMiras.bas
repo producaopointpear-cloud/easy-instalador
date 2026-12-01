@@ -1599,6 +1599,7 @@ Private Function CrescerExteriores(ByVal s As Shape, ByVal sang As Double) As Lo
             Set dup = sh.Duplicate(0, 0)
             If Not dup Is Nothing Then
                 If Not BleedExato(sh, dup, sang) Then dup.SetBoundingBox bx(i) - sang, by(i) - sang, bw(i) + 2 * sang, bh(i) + 2 * sang, False
+                MioloNoSitio sh, dup                 ' 01/12 18:05: so o limite de fora cresce; os buracos (miolo) ficam onde estavam
                 dup.Outline.SetNoOutline
                 dup.Name = "BleedEasy"
                 If Not atras Is Nothing Then dup.OrderBackOf atras Else dup.OrderBackOf sh
@@ -1666,6 +1667,83 @@ Private Function BleedExato(ByVal sh As Shape, ByVal dup As Shape, ByVal sang As
     Err.Clear
     tmp.Delete
     Err.Clear
+End Function
+
+' 01/12 18:05 (Pedro): no bleed de vetores so o LIMITE DE FORA do objeto cresce. O miolo (buracos e
+' tudo o que esta por dentro do contorno de fora) nao pode mexer. O contorno do Corel (e a copia esticada)
+' tambem mexia nos buracos: aqui a copia do bleed perde os caminhos de dentro e recebe os da forma original,
+' no sitio exato onde estavam.
+Private Sub MioloNoSitio(ByVal sh As Shape, ByVal dup As Shape)
+    Dim oD As Object, oS As Object, tmp As Shape, i As Long, n As Long, nIn As Long
+    Dim dentro() As Boolean
+    On Error Resume Next
+    If sh.Type = cdrBitmapShape Or dup.Type <> cdrCurveShape Then Exit Sub
+    Set oD = dup
+    ' 1) copia do bleed: tira os caminhos de dentro (os buracos que o bleed encolheu ou mexeu)
+    n = oD.Curve.SubPaths.Count
+    If n >= 2 Then
+        dentro = SubPathsDentro(oD.Curve)
+        For i = n To 1 Step -1
+            If dentro(i) Then oD.Curve.SubPaths(i).Delete
+        Next i
+    End If
+    Err.Clear
+    ' 2) poe os caminhos de dentro da forma ORIGINAL, sem mexer
+    Set tmp = sh.Duplicate(0, 0)
+    If tmp Is Nothing Then Exit Sub
+    If tmp.Type <> cdrCurveShape Then tmp.ConvertToCurves
+    Set oS = tmp
+    n = oS.Curve.SubPaths.Count
+    nIn = 0
+    If n >= 2 Then
+        dentro = SubPathsDentro(oS.Curve)
+        For i = 1 To n
+            If dentro(i) Then nIn = nIn + 1
+        Next i
+        If nIn > 0 Then
+            For i = n To 1 Step -1
+                If Not dentro(i) Then oS.Curve.SubPaths(i).Delete
+            Next i
+            Err.Clear
+            oD.Curve.AppendCurve oS.Curve
+            If Err.Number = 0 Then
+                LogServico "bleed: miolo no sitio (" & nIn & " caminho(s) de dentro sem bleed)"
+            Else
+                LogServico "bleed: miolo no sitio FALHOU (" & Err.Description & ")"
+            End If
+            Err.Clear
+        End If
+    End If
+    tmp.Delete
+    Err.Clear
+End Sub
+
+' Para cada caminho da curva: True se esta por dentro de outro caminho maior (buraco, ou ilha dentro de um buraco)
+Private Function SubPathsDentro(ByVal crv As Object) As Boolean()
+    Const TOL As Double = 0.01
+    Dim n As Long, i As Long, j As Long, r() As Boolean
+    Dim x() As Double, y() As Double, w() As Double, h() As Double
+    Dim xx As Double, yy As Double, ww As Double, hh As Double
+    On Error Resume Next
+    n = crv.SubPaths.Count
+    ReDim r(1 To IIf(n < 1, 1, n))
+    If n < 2 Then SubPathsDentro = r: Exit Function
+    ReDim x(1 To n): ReDim y(1 To n): ReDim w(1 To n): ReDim h(1 To n)
+    For i = 1 To n
+        xx = 0: yy = 0: ww = 0: hh = 0
+        crv.SubPaths(i).GetBoundingBox xx, yy, ww, hh
+        x(i) = xx: y(i) = yy: w(i) = ww: h(i) = hh
+    Next i
+    For i = 1 To n
+        For j = 1 To n
+            If i <> j Then
+                If x(i) >= x(j) - TOL And y(i) >= y(j) - TOL And _
+                   x(i) + w(i) <= x(j) + w(j) + TOL And y(i) + h(i) <= y(j) + h(j) + TOL And _
+                   w(j) * h(j) > w(i) * h(i) + TOL Then r(i) = True: Exit For
+            End If
+        Next j
+    Next i
+    SubPathsDentro = r
 End Function
 
 ' Apaga os fundos de bleed criados antes (para mudar o valor nao somar bleeds)
