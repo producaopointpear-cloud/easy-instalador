@@ -1262,7 +1262,7 @@ Private Sub PreencherFalhas(w() As Double, h() As Double, ByVal n As Long, ByVal
     Dim cnt() As Long, i As Long, nF0 As Long, nF1 As Long, volta As Long
     On Error Resume Next
     For i = 1 To n
-        If w(i) > 0 Then                       ' 01/12 17:03: todos os objetos tem plano so deles -> enche as sobras com mais copias do mesmo
+        If w(i) > 0 And PlanoCurto(i) Then     ' 01/12 17:35: so objetos com planos curtos (os maiores vao todos juntos no rolo)
             ReDim cnt(1 To n)
             cnt(i) = mQPl(i)
             If SimFilas(w, h, n, util, cnt, nF0) = 1 Then
@@ -1346,7 +1346,21 @@ Private Function GrpDe(ByVal T As Long) As Long
     o = ObjDe(T)
     ' 01/12 17:03 (Pedro): nunca misturar objetos diferentes no mesmo plano - cada objeto tem os SEUS planos, todos
     ' iguais (o RIP repete-os), mesmo que saiam pecas a mais. Ordem: por material, e dentro do material por objeto.
-    If RotOn(o) Then GrpDe = 100000 + o Else GrpDe = MatIdx(o) * 1000 + o
+    ' 01/12 17:35 (Pedro): isso so nos planos CURTOS (rotulos, Roland/GraphTech ate 500 mm). Os objetos maiores
+    ' (sem limite de plano) vao TODOS juntos no mesmo rolo do seu material; acima de 5 m entra o fator de escala.
+    If RotOn(o) Then
+        GrpDe = 100000 + o
+    ElseIf PlanoCurto(o) Then
+        GrpDe = MatIdx(o) * 1000 + o
+    Else
+        GrpDe = MatIdx(o) * 1000
+    End If
+End Function
+
+' Plano curto = objeto com comprimento maximo de plano (rotulos, Roland, GraphTech): tem planos so dele
+Private Function PlanoCurto(ByVal o As Long) As Boolean
+    On Error Resume Next
+    PlanoCurto = (MaxPl(o) < MAX_PLANO_LONGO - 0.001)
 End Function
 
 Private Function ObjDe(ByVal T As Long) As Long
