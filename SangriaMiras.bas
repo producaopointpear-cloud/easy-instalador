@@ -2995,6 +2995,7 @@ Private Function ReduzirPaginasGrandes() As String
     ActiveDocument.Unit = cdrMillimeter
     For i = 2 To ActiveDocument.Pages.Count
         f = FatorPdf(ActiveDocument.Pages(i))
+        If Left$(ActiveDocument.Pages(i).Name, 5) = "Corte" Then f = 1     ' paginas de corte (CUT/CNC/LASER, placas): sempre tamanho real
         If f > 1 Then
             If Not aberto Then ActiveDocument.BeginCommandGroup "Easy Print reduzir a escala": aberto = True
             EscalarPagina ActiveDocument.Pages(i), f
@@ -5890,7 +5891,8 @@ Private Function ExportarPDFPlacas(Optional ByVal dest As String = "CNC") As Str
     End With
     QualidadeMaxima
     Dim escP As Long
-    escP = PubPDFLimite(orig, nPag, nPag, ficheiro)      ' acima de 5 m: a escala 1:N, como o print
+    ' Pedro 01/12 19:48: o ficheiro de corte (CUT / CNC / LASER, placas) fica SEMPRE no tamanho real - so a imagem (print) leva escala
+    PubPDF orig, ficheiro: escP = 1
     On Error Resume Next
     pg.Name = "Corte " & IIf(dest = "PLOT", "CUT", dest)
     On Error GoTo Erro
@@ -5997,7 +5999,8 @@ Fim:
     End With
     QualidadeMaxima
     Dim escC As Long
-    escC = PubPDFLimite(orig, nPag - nNovas + 1, nPag, ficheiro)      ' acima de 5 m: a escala 1:N, como o print
+    ' Pedro 01/12 19:48: o ficheiro de corte (CUT / CNC / LASER, placas) fica SEMPRE no tamanho real - so a imagem (print) leva escala
+    PubPDF orig, ficheiro: escC = 1
     ' as paginas de corte ficam no documento, a seguir ao(s) rolo(s) do print
     For k = 1 To mPlNPag
         If Not pgs(k) Is Nothing Then
