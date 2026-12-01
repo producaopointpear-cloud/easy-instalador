@@ -675,7 +675,8 @@ Private Sub Executar(ByVal modo As Long, ByVal planif As Boolean)
         resumo = resumo & ExportarPDFPlacas()
         resumo = resumo & ExportarPDFPlacas("PLOT")
         resumo = resumo & ExportarPDFPlacas("LASER")
-        resumo = resumo & ReduzirPaginasGrandes()  ' Pedro 01/12 19:38: o desenho do Corel tambem fica a escala (como o PDF)
+        ' DESLIGADO 01/12 19:58: ficha 0248 - o Corel bloqueou logo a seguir a reduzir a pagina no documento (janela Concluido).
+        ' resumo = resumo & ReduzirPaginasGrandes()  ' Pedro 01/12 19:38: o desenho do Corel tambem fica a escala (como o PDF)
         If Len(mInfoImp) > 0 Then resumo = resumo & vbCrLf & vbCrLf & Replace(mInfoImp, vbCr, vbCrLf)
     End If
     mConcluiu = True: mVoltarMenu = False
