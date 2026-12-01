@@ -1559,7 +1559,7 @@ Private Function CrescerExteriores(ByVal s As Shape, ByVal sang As Double) As Lo
             Set dup = Nothing
             Set dup = sh.Duplicate(0, 0)
             If Not dup Is Nothing Then
-                dup.SetBoundingBox bx(i) - sang, by(i) - sang, bw(i) + 2 * sang, bh(i) + 2 * sang, False
+                If Not BleedExato(sh, dup, sang) Then dup.SetBoundingBox bx(i) - sang, by(i) - sang, bw(i) + 2 * sang, bh(i) + 2 * sang, False
                 dup.Outline.SetNoOutline
                 dup.Name = "BleedEasy"
                 If Not atras Is Nothing Then dup.OrderBackOf atras Else dup.OrderBackOf sh
@@ -1573,6 +1573,60 @@ Private Function CrescerExteriores(ByVal s As Shape, ByVal sang As Double) As Lo
             End If
         End If
     Next i
+End Function
+
+' 01/12 16:46 (Pedro): o bleed das formas com cantos redondos nao ficava igual a volta (a copia era so
+' esticada pela caixa, e os cantos saiam com outra curva). Agora a copia passa a ter a forma EXATA do
+' contorno da forma 'sang' mm para fora (contorno do Corel). Imagens e falhas: fica a copia esticada.
+Private Function BleedExato(ByVal sh As Shape, ByVal dup As Shape, ByVal sang As Double) As Boolean
+    Dim tmp As Shape, oT As Object, ef As Object, sep As Object, best As Shape, c As Shape, k As Long
+    Dim xx As Double, yy As Double, ww As Double, hh As Double, area As Double, oD As Object, oB As Object
+    Dim j As Long, sx As Double, sy As Double, sw As Double, sth As Double
+    On Error Resume Next
+    If sh.Type = cdrBitmapShape Or dup.Type = cdrBitmapShape Then Exit Function
+    Set tmp = sh.Duplicate(0, 0)
+    If tmp Is Nothing Then Exit Function
+    tmp.Outline.SetNoOutline
+    tmp.MoveToLayer sh.Layer          ' fora do grupo (o contorno do Corel nao se aplica dentro de grupos)
+    Err.Clear
+    Set oT = tmp
+    Set ef = oT.CreateContour(2, sang, 1)       ' 2 = contorno para fora
+    If Err.Number <> 0 Or ef Is Nothing Then Err.Clear: tmp.Delete: Exit Function
+    Set sep = ef.Separate
+    If Err.Number <> 0 Or sep Is Nothing Then Err.Clear: tmp.Delete: Exit Function
+    ' a forma do contorno: a maior (se vier num grupo, a maior la de dentro)
+    area = -1
+    For k = 1 To sep.Count
+        Set c = sep(k)
+        If c.Type = cdrGroupShape Then
+            For j = 1 To c.Shapes.Count
+                c.Shapes(j).GetBoundingBox xx, yy, ww, hh, False
+                If ww * hh > area Then area = ww * hh: Set best = c.Shapes(j)
+            Next j
+        ElseIf Not c Is tmp Then
+            c.GetBoundingBox xx, yy, ww, hh, False
+            If ww * hh > area Then area = ww * hh: Set best = c
+        End If
+    Next k
+    If Not best Is Nothing Then
+        best.GetBoundingBox xx, yy, ww, hh, False
+        sh.GetBoundingBox sx, sy, sw, sth, False
+        If ww > sw + sang Then          ' e mesmo o contorno de fora (maior do que a forma)
+            dup.ConvertToCurves
+            Set oD = dup: Set oB = best
+            If best.Type <> cdrCurveShape Then best.ConvertToCurves
+            Err.Clear
+            oD.Curve.CopyAssign oB.Curve
+            If Err.Number = 0 Then BleedExato = True
+            Err.Clear
+        End If
+    End If
+    For k = sep.Count To 1 Step -1
+        sep(k).Delete
+    Next k
+    Err.Clear
+    tmp.Delete
+    Err.Clear
 End Function
 
 ' Apaga os fundos de bleed criados antes (para mudar o valor nao somar bleeds)
