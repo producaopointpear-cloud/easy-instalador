@@ -1419,6 +1419,7 @@ Private Sub UserForm_Activate()
     If mJaAtivou Then          ' voltou do Trace: so reposiciona e refaz o preview
         CentrarJanela Me.Caption
         AtualizarCorte
+        mUltPrev = "": PreverAgora   ' 01/12: voltou (Trace / editar no Corel): o preview com o corte e as miras volta a aparecer
         Exit Sub
     End If
     mJaAtivou = True
@@ -1466,6 +1467,7 @@ Private Sub UserForm_Activate()
     CentrarJanela Me.Caption
     Me.Repaint
     JanelaVisivel True
+    mUltPrev = "": PreverAgora   ' 01/12: o preview com o corte e as miras logo ao abrir (tambem ao voltar atras e no 2.o objeto)
 End Sub
 
 ' Mostra / esconde a janela sem a fechar (transparencia da janela do Windows: 0 = invisivel, 255 = normal)
@@ -2631,12 +2633,8 @@ Private Sub ColunaBleed()
     If cd Is Nothing Then Exit Sub
     L = cd.Left: T = cd.Top: W = cd.Width - 4: H = cd.Height - 4
     ' linhas espalhadas ate ao fundo do cartao (6 linhas + Rotulos [+ Bleed igual nos restantes])
-    If chkRestoBleed.Visible Then passo = (H - 14 - 30 - 6 - 48) / 9 Else passo = (H - 14 - 30 - 6 - 48) / 8   ' Rotulos ocupa 2 linhas
-    If chkRestoBleed.Visible Then
-        If passo < 27 Then passo = 27         ' 01/12: com "Bleed igual nos restantes" as linhas apertam para tudo caber no cartao
-    ElseIf passo < 34 Then
-        passo = 34
-    End If
+    passo = (H - 14 - 30 - 6 - 48) / 9   ' 01/12: sempre o lugar do "Bleed igual nos restantes", para os Rotulos ficarem no mesmo sitio em todos os objetos
+    If passo < 27 Then passo = 27         ' 01/12: as linhas apertam para tudo caber no cartao
     If passo > 64 Then passo = 64
     ' titulo ao meio
     Set c = CtlN("lblT")
@@ -2707,6 +2705,7 @@ Private Sub RestoBleedFinal()
     fundo = chkRot.Top + chkRot.Height
     If Not im Is Nothing Then If im.Top + im.Height > fundo Then fundo = im.Top + im.Height
     chkRestoBleed.WordWrap = False: chkRestoBleed.Height = 23
+    chkRestoBleed.Font.Size = TAM_LETRA - 1: chkRestoBleed.Font.Bold = False   ' letra como o "Mesma qtd. nos restantes": o texto cabe todo no cartao
     t = fundo + 6
     sobe = (t + 23) - (cd.Top + cd.Height - 4 - 6)
     If sobe > 0 Then
