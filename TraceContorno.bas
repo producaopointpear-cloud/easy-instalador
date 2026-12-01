@@ -859,10 +859,10 @@ End Function
 Public Sub CutContourBotao()
     Dim doc As Document, sh As Shape, agrupou As Boolean, lead As Double, tol As Double
     Dim lyr As Layer, L As Layer, c As Shape, nn As Long, pg As Page
-    If Documents.Count = 0 Then MsgBox "Abra um documento primeiro.", vbExclamation, "CutContour": Exit Sub
+    If Documents.Count = 0 Then EditorLayout.EasyMsg "Abra um documento primeiro.", vbExclamation, "CutContour": Exit Sub
     Set doc = ActiveDocument
     If ActiveSelectionRange.Count = 0 Then
-        MsgBox "Selecione a imagem (e o texto, se quiser) antes de carregar no CutContour." & vbCr & _
+        EditorLayout.EasyMsg "Selecione a imagem (e o texto, se quiser) antes de carregar no CutContour." & vbCr & _
                "Nao selecione retangulos de fundo nem a moldura da pagina.", vbExclamation, "CutContour"
         Exit Sub
     End If
@@ -893,9 +893,9 @@ Public Sub CutContourBotao()
         If c Is Nothing Then
             doc.EndCommandGroup
             If UltimoErro() = "NOTRANSP" Then
-                MsgBox "A selecao nao tem transparencia (o fundo da imagem nao e transparente).", vbExclamation, "CutContour"
+                EditorLayout.EasyMsg "A selecao nao tem transparencia (o fundo da imagem nao e transparente).", vbExclamation, "CutContour"
             Else
-                MsgBox "Nao foi possivel calcular o contorno: " & UltimoErro(), vbExclamation, "CutContour"
+                EditorLayout.EasyMsg "Nao foi possivel calcular o contorno: " & UltimoErro(), vbExclamation, "CutContour"
             End If
         Else
             SangriaMiras.AplicarLinhaCorte c
@@ -909,5 +909,5 @@ Public Sub CutContourBotao()
 Falha:
     On Error Resume Next
     doc.EndCommandGroup
-    MsgBox "Erro: " & Err.Description, vbCritical, "CutContour"
+    EditorLayout.EasyMsg "Erro: " & Err.Description, vbCritical, "CutContour"
 End Sub

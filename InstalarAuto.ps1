@@ -58,9 +58,15 @@ foreach ($f in $ficheiros) {
     if (-not (Test-Path (Join-Path $pasta $f))) { throw "Falta o ficheiro $f em $pasta" }
     Copiar (Join-Path $pasta $f) (Join-Path $dest $f)
 }
-foreach ($f in 'MirasRoland.bas', 'TraceContorno.bas', 'frmTrace.frm', 'CutContour.xml', 'CutContourHelper.ps1', 'layout.ini', 'logo.png', 'logo_janela.jpg', 'mutoh_icone.png', 'easy_icone.png', 'easy_print_icone.png', 'easy_icone_v6.png', 'logo_easy_menu.bmp', 'logo_easy_canto.jpg', 'MutohPdfForm.ps1', 'MUTOH_CutContour.xml', 'AbrirEasyPrint.ps1', 'AvisosEasyPrint.ps1', 'AvisoAtualizado.ps1', 'aviso_easy_print.png', 'easy_print_icone2.png', 'easy_icone.ico') {
+foreach ($f in 'MirasRoland.bas', 'TraceContorno.bas', 'frmTrace.frm', 'frmAviso.frm', 'CutContour.xml', 'CutContourHelper.ps1', 'layout.ini', 'logo.png', 'logo_janela.jpg', 'mutoh_icone.png', 'easy_icone.png', 'easy_print_icone.png', 'easy_icone_v6.png', 'logo_easy_menu.bmp', 'logo_easy_canto.jpg', 'MutohPdfForm.ps1', 'MUTOH_CutContour.xml', 'AbrirEasyPrint.ps1', 'AvisosEasyPrint.ps1', 'AvisoAtualizado.ps1', 'aviso_easy_print.png', 'easy_print_icone2.png', 'easy_icone.ico') {
     if (Test-Path (Join-Path $pasta $f)) {
         try { Copiar (Join-Path $pasta $f) (Join-Path $dest $f) } catch { Write-Host ("Aviso: nao copiei $f (em uso pelo Corel; fica o que ja la esta)") }
+    }
+}
+# areas do menu (cada area no seu ficheiro: Bot*, Uv*, Dtf*, Cnc*, Las*, Cut*, Xrx*, Edt*): entram sozinhas, sem listas
+foreach ($pr in 'Bot', 'Uv', 'Dtf', 'Cnc', 'Las', 'Cut', 'Xrx', 'Edt') {
+    foreach ($fa in @(Get-ChildItem -LiteralPath $pasta -File -Filter "$pr*" -ErrorAction SilentlyContinue | Where-Object { @('.bas', '.cls', '.frm', '.frx') -contains $_.Extension.ToLower() })) {
+        try { Copiar $fa.FullName (Join-Path $dest $fa.Name) } catch { Write-Host ("Aviso: nao copiei " + $fa.Name) }
     }
 }
 Passo "Ficheiros copiados para $dest"

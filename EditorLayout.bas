@@ -181,10 +181,78 @@ Public Function TemFonte(ByVal frm As String, ByVal nome As String) As Boolean
     TemFonte = mFe.Exists(frm & "|" & nome)
 End Function
 
+' ---------- Janela de aviso / pergunta do EASY (em vez do MsgBox do Windows) ----------
+' Aviso("texto")                          -> janela com OK; devolve "OK" (ou "" se fechou na cruz)
+' Aviso("texto", "TITULO", "Sim|Não")     -> devolve "Sim", "Não" ou ""
+' Aviso("texto", "TITULO", "OK|Cancelar") -> devolve "OK", "Cancelar" ou ""
+' A janela (frmAviso) e chamada pelo NOME (UserForms.Add): se ainda nao estiver instalada neste PC, mostra o
+' MsgBox do Windows - nunca da erro de compilacao.
+Public Function Aviso(ByVal texto As String, Optional ByVal titulo As String = "EASY PRINT", Optional ByVal botoes As String = "OK") As String
+    Dim f As Object, b() As String, r As VbMsgBoxResult, est As VbMsgBoxStyle
+    On Error GoTo SemJanela
+    Set f = VBA.UserForms.Add("frmAviso")
+    f.Preparar texto, titulo, botoes
+    f.Show
+    Aviso = f.Resposta
+    Unload f
+    Exit Function
+SemJanela:
+    On Error Resume Next
+    If Not f Is Nothing Then Unload f
+    b = Split(Replace(IIf(Len(botoes) = 0, "OK", botoes), "*", ""), "|")
+    est = vbOKOnly
+    If UBound(b) >= 1 Then
+        If LCase$(b(0)) = "sim" Then est = vbYesNo Else est = vbOKCancel
+    End If
+    r = MsgBox(texto, est Or IIf(UBound(b) >= 1, vbQuestion, vbInformation), titulo)
+    Select Case r
+    Case vbYes, vbOK: Aviso = b(0)
+    Case vbNo, vbCancel: If UBound(b) >= 1 Then Aviso = b(1)
+    End Select
+End Function
+
+' Igual ao MsgBox do VBA (mesmos argumentos e mesmo resultado: vbOK, vbYes, vbNo, vbCancel...), mas com a janela do
+' EASY. Para trocar um MsgBox basta escrever EditorLayout.EasyMsg no lugar de MsgBox (nas janelas e modulos do EASY).
+Public Function EasyMsg(ByVal Prompt As String, Optional ByVal Buttons As Long = 0, Optional ByVal Title As String = "") As VbMsgBoxResult
+    Dim b() As String, txt As String, r As String, d As Long, i As Long
+    On Error Resume Next
+    Select Case Buttons And 7
+    Case 1: txt = "OK|Cancelar"
+    Case 2: txt = "Anular|Repetir|Ignorar"
+    Case 3: txt = "Sim|N" & ChrW(227) & "o|Cancelar"
+    Case 4: txt = "Sim|N" & ChrW(227) & "o"
+    Case 5: txt = "Repetir|Cancelar"
+    Case Else: txt = "OK"
+    End Select
+    b = Split(txt, "|")
+    d = (Buttons And &H300) \ &H100                ' vbDefaultButton2/3: o Enter vai para esse botao
+    If d > 0 And d <= UBound(b) Then b(d) = "*" & b(d): txt = Join(b, "|")
+    If Len(Trim$(Title)) = 0 Then Title = "EASY PRINT"
+    r = Aviso(Prompt, Title, txt)
+    Select Case r
+    Case "OK": EasyMsg = vbOK
+    Case "Sim": EasyMsg = vbYes
+    Case "N" & ChrW(227) & "o": EasyMsg = vbNo
+    Case "Cancelar": EasyMsg = vbCancel
+    Case "Anular": EasyMsg = vbAbort
+    Case "Repetir": EasyMsg = vbRetry
+    Case "Ignorar": EasyMsg = vbIgnore
+    Case Else                                       ' fechou na cruz / Esc: como no Windows
+        If InStr(txt, "Cancelar") > 0 Then
+            EasyMsg = vbCancel
+        ElseIf InStr(txt, "Sim") > 0 Then
+            EasyMsg = vbNo
+        Else
+            EasyMsg = vbOK
+        End If
+    End Select
+End Function
+
 Public Sub Aplicar(ByVal frm As Object)
     Dim d As Object, dp As Object, ln As Variant, p() As String, c As Object
     Dim fw As Double, fh As Double, nm As String
     On Error Resume Next
+    If mOn And frm.Name = "frmAviso" Then If Not (mForm Is frm) Then Exit Sub   ' aviso por cima do editor ligado noutra janela: nao mexe no editor
     If mOn Then Terminar True    ' editor ainda ligado noutra janela (ex.: abriu-se uma ficha): guarda, nao deita fora
     VigiarTeclas frm            ' Ctrl+Z nesta janela abre o editor
     IniciarDic
@@ -315,6 +383,7 @@ End Sub
 ' Ctrl+E na janela: liga o editor de janelas; com o editor ligado, guarda e sai.
 Public Sub FormTecla(ByVal frm As Object, ByVal KeyCode As Integer, ByVal S As Integer)
     On Error Resume Next
+    If mOn And frm.Name = "frmAviso" Then If Not (mForm Is frm) Then Exit Sub   ' aviso por cima do editor ligado noutra janela: nao mexe no editor
     If KeyCode <> 69 Then Exit Sub                 ' tecla E
     If (S And 2) = 0 Then Exit Sub                 ' sem Ctrl
     If Not PodeEditar() Then Exit Sub              ' nos outros PCs o Ctrl+E nao faz nada
@@ -326,6 +395,7 @@ End Sub
 
 Public Sub FormMouse(ByVal frm As Object, ByVal ev As Long, ByVal B As Integer, ByVal S As Integer, ByVal X As Single, ByVal Y As Single)
     On Error Resume Next
+    If mOn And frm.Name = "frmAviso" Then If Not (mForm Is frm) Then Exit Sub   ' aviso por cima do editor ligado noutra janela: nao mexe no editor
     If mOn Then
         If Not (mForm Is frm) Then Terminar True   ' guarda o que se fez na outra janela
     End If
@@ -524,7 +594,7 @@ Private Sub Iniciar(ByVal frm As Object)
     Set mUndo = New Collection
     CriarBarraEd
     IniciarTeclas
-    MsgBox "MODO EDITOR LIGADO" & vbCrLf & vbCrLf & _
+    EasyMsg "MODO EDITOR LIGADO" & vbCrLf & vbCrLf & _
         "- TECLAS: RODA do rato = zoom; botao do MEIO do rato premido e a mexer = pano (agarrar e arrastar a folha)" & vbCrLf & _
         "- BARRA no topo: Z- / Z+ (zoom), Grelha (liga a grelha e encaixa de 5 em 5), Esq / Topo (alinha os marcados), setas (1 em 1 nos marcados)" & vbCrLf & _
         "- Arrastar um item: mover" & vbCrLf & _
@@ -663,7 +733,7 @@ Private Sub Terminar(Optional ByVal calado As Boolean = False)
         End If
     End If
     mOn = False
-    If Not calado Then MsgBox "Editor desligado. Alterados: " & nAlt & IIf(nAlt > 0, vbCrLf & "Guardado em layout.ini", ""), vbInformation, "Editor"
+    If Not calado Then EasyMsg "Editor desligado. Alterados: " & nAlt & IIf(nAlt > 0, vbCrLf & "Guardado em layout.ini", ""), vbInformation, "Editor"
 End Sub
 
 ' chamado ao fechar uma janela (QueryClose): se o editor estiver ligado nessa janela, guarda sem perguntar
@@ -680,8 +750,9 @@ End Function
 
 ' move / redimensiona um item (e o seu par fx_ = sombra do botao)
 Public Sub Mover(ByVal c As Object, ByVal ov As Object, ByVal dl As Single, ByVal dt As Single, ByVal dw As Single, ByVal dh As Single)
-    Dim fx As Object
+    Dim fx As Object, g0 As Variant
     On Error Resume Next
+    g0 = Array(c.Left, c.Top, c.Width, c.Height)
     c.Left = c.Left + dl: c.Top = c.Top + dt
     If dw <> 0 Or dh <> 0 Then
         If c.Width + dw >= 4 Then c.Width = c.Width + dw
@@ -696,11 +767,34 @@ Public Sub Mover(ByVal c As Object, ByVal ov As Object, ByVal dl As Single, ByVa
         ov.Left = c.Left: ov.Top = c.Top: ov.Width = c.Width: ov.Height = c.Height
     End If
     If Left$(c.Name, 5) = "card_" Then PosPegas c
+    CaixaSegue c, g0
+End Sub
+
+' Os quadrados de selecao grandes (cxBox = quadrado, cxCat = tampa do clique) sao desenhados pela janela por cima de
+' cada visto / bolinha e nao sao itens do editor: ao mexer o visto, vao com ele (antes ficavam no sitio antigo).
+Private Sub CaixaSegue(ByVal c As Object, ByVal g0 As Variant)
+    Dim o As Object, nm As String
+    On Error Resume Next
+    If TypeName(c) <> "CheckBox" And TypeName(c) <> "OptionButton" Then Exit Sub
+    If mForm Is Nothing Then Exit Sub
+    For Each o In mForm.Controls
+        nm = Left$(o.Name, 5)
+        If nm = "cxCat" Then
+            If Abs(o.Left - g0(0)) < 0.6 And Abs(o.Top - g0(1)) < 0.6 And Abs(o.Height - g0(3)) < 0.6 Then
+                o.Left = c.Left: o.Top = c.Top: o.Width = c.Width: o.Height = c.Height
+            End If
+        ElseIf nm = "cxBox" Then
+            If Abs(o.Left - g0(0)) < 0.6 And Abs(o.Top - (g0(1) + (g0(3) - o.Height) / 2)) < 0.6 Then
+                o.Left = c.Left: o.Top = c.Top + (c.Height - o.Height) / 2
+            End If
+        End If
+    Next
 End Sub
 
 Public Sub Arredondar(ByVal c As Object, ByVal ov As Object)
-    Dim fx As Object, st As Single, l0 As Single, t0 As Single
+    Dim fx As Object, st As Single, l0 As Single, t0 As Single, g0 As Variant
     On Error Resume Next
+    g0 = Array(c.Left, c.Top, c.Width, c.Height)
     st = 1
     If mGrade Then st = PASSO
     l0 = c.Left: t0 = c.Top
@@ -716,6 +810,7 @@ Public Sub Arredondar(ByVal c As Object, ByVal ov As Object)
         ov.Left = c.Left: ov.Top = c.Top: ov.Width = c.Width: ov.Height = c.Height
     End If
     If Left$(c.Name, 5) = "card_" Then PosPegas c
+    CaixaSegue c, g0
 End Sub
 
 ' ---------- pegas dos cartoes ----------
@@ -841,7 +936,7 @@ Public Sub CoresDe(ByVal c As Object)
                 End If
             End If
             c.BackColor = v
-            If Not ParDe(c.Name) Is Nothing Then MsgBox "O fundo deste bot" & ChrW(227) & "o muda quando abrir a janela outra vez.", vbInformation, "Editor"
+            If Not ParDe(c.Name) Is Nothing Then EasyMsg "O fundo deste bot" & ChrW(227) & "o muda quando abrir a janela outra vez.", vbInformation, "Editor"
         End If
     End If
     Dim ft As String, tam As Double, neg As Boolean
@@ -996,8 +1091,8 @@ Public Sub Acao(ByVal a As String)
         Next
     Case "A"
         IniciarSel
-        If mSel.Count < 1 Then MsgBox "Marque primeiro o que quer apagar (clique no item; Ctrl + clique para varios).", vbInformation, "Editor": Exit Sub
-        If MsgBox("Apagar " & mSel.Count & " item(ns) marcado(s)?" & vbCrLf & "(Ficam escondidos. Para voltarem, apague a linha 'X|...' correspondente em layout.ini.)", vbYesNo + vbQuestion, "Editor") <> vbYes Then Exit Sub
+        If mSel.Count < 1 Then EasyMsg "Marque primeiro o que quer apagar (clique no item; Ctrl + clique para varios).", vbInformation, "Editor": Exit Sub
+        If EasyMsg("Apagar " & mSel.Count & " item(ns) marcado(s)?" & vbCrLf & "(Ficam escondidos. Para voltarem, apague a linha 'X|...' correspondente em layout.ini.)", vbYesNo + vbQuestion, "Editor") <> vbYes Then Exit Sub
         For Each k In mSel.Keys
             Set e = mSel(k)
             e.Ctl.Visible = False

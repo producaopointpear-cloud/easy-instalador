@@ -99,7 +99,7 @@ Public Sub CriarMirasRoland(Optional ByVal folgaV As Double = -1)
 
 Falha:
     doc.EndCommandGroup
-    MsgBox "Erro: " & Err.Description, vbCritical, NOME
+    EditorLayout.EasyMsg "Erro: " & Err.Description, vbCritical, NOME
 End Sub
 
 Private Function Bola(ByVal cx As Double, ByVal cy As Double) As Shape

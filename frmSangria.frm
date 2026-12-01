@@ -41,7 +41,7 @@ Public Quantidade As Long
 Public Corte As String          ' "R" = retangulo (limites), "C" = contorno da forma
 Public Voltar As Boolean           ' True = quer voltar ao objeto anterior (ou ao menu OBRA, se for o primeiro)
 Public Cor As String
-Public Destino As String          ' "CNC", "PLOT" ou "LASER" (so conta com Contorno)
+Public Destino As String          ' "CNC", "PLOT" (Roland), "LASER" ou "GRAPH" (GraphTech)
 Public Lead As Double           ' contorno: mm (0 = no limite, + para fora, - para dentro)
 Public ContPrint As Boolean     ' PRINT: desenhar contorno a volta do objeto (ou de todas as copias da quantidade)
 Public ContDist As Double       ' PRINT: distancia do contorno ao objeto, em mm
@@ -57,6 +57,7 @@ Private WithEvents optCCont As MSForms.CheckBox
 Private WithEvents optDCnc As MSForms.CheckBox
 Private WithEvents optDPlot As MSForms.CheckBox
 Private WithEvents optDLaser As MSForms.CheckBox
+Private WithEvents optDGraph As MSForms.CheckBox
 Private txtLead As MSForms.TextBox, lblLead As MSForms.Label
 Private txtQtd As MSForms.TextBox
 Private mFixo As Double      ' >0: o bleed vem do objeto anterior e não se pode mudar
@@ -127,11 +128,21 @@ End Type
 #If VBA7 Then
 Private Declare PtrSafe Function PeekMessageMR Lib "user32" Alias "PeekMessageA" (lpMsg As MSG_MR, ByVal hwnd As LongPtr, ByVal wMsgFilterMin As Long, ByVal wMsgFilterMax As Long, ByVal wRemoveMsg As Long) As Long
 Private Declare PtrSafe Sub SleepMR Lib "kernel32" Alias "Sleep" (ByVal dwMilliseconds As Long)
+' para a janela ficar invisivel enquanto se arruma (nao se ver o desenho antigo, alto, com "Objeto" a esquerda)
+Private Declare PtrSafe Function FindWindowOV Lib "user32" Alias "FindWindowA" (ByVal lpClassName As String, ByVal lpWindowName As String) As LongPtr
+Private Declare PtrSafe Function GetWindowLongOV Lib "user32" Alias "GetWindowLongPtrA" (ByVal hwnd As LongPtr, ByVal nIndex As Long) As LongPtr
+Private Declare PtrSafe Function SetWindowLongOV Lib "user32" Alias "SetWindowLongPtrA" (ByVal hwnd As LongPtr, ByVal nIndex As Long, ByVal dwNewLong As LongPtr) As LongPtr
+Private Declare PtrSafe Function SetLayeredOV Lib "user32" Alias "SetLayeredWindowAttributes" (ByVal hwnd As LongPtr, ByVal crKey As Long, ByVal bAlpha As Byte, ByVal dwFlags As Long) As Long
 #Else
+Private Declare Function FindWindowOV Lib "user32" Alias "FindWindowA" (ByVal lpClassName As String, ByVal lpWindowName As String) As Long
+Private Declare Function GetWindowLongOV Lib "user32" Alias "GetWindowLongA" (ByVal hwnd As Long, ByVal nIndex As Long) As Long
+Private Declare Function SetWindowLongOV Lib "user32" Alias "SetWindowLongA" (ByVal hwnd As Long, ByVal nIndex As Long, ByVal dwNewLong As Long) As Long
+Private Declare Function SetLayeredOV Lib "user32" Alias "SetLayeredWindowAttributes" (ByVal hwnd As Long, ByVal crKey As Long, ByVal bAlpha As Byte, ByVal dwFlags As Long) As Long
 Private Declare Function PeekMessageMR Lib "user32" Alias "PeekMessageA" (lpMsg As MSG_MR, ByVal hwnd As Long, ByVal wMsgFilterMin As Long, ByVal wMsgFilterMax As Long, ByVal wRemoveMsg As Long) As Long
 Private Declare Sub SleepMR Lib "kernel32" Alias "Sleep" (ByVal dwMilliseconds As Long)
 #End If
 Private mZAberta As Boolean
+Private mHwndOV As LongPtr          ' janela do Windows desta janela (para a esconder/mostrar enquanto se arruma)
 Private Const RODA_ATIVA As Boolean = False
 ' quadrados de selecao grandes (desenhados por cima dos normais)
 Private WithEvents cx1 As MSForms.Label
@@ -215,6 +226,7 @@ Private lblPl As MSForms.Label
 Private cboCor As MSForms.ComboBox
 Private mBusy As Boolean, mPrevOcup As Boolean
 Private mCxCnt As Long        ' numero de controlos da ultima vez que se procuraram caixas novas
+Private mRotFrente As Boolean   ' quadrado grande do Rotulos ja posto por cima da caixa preta
 Private mUltPrev As String    ' valores do ultimo preview: se nada que se veja mudou, nao volta a calcular (clicar nas caixas ficava lento)
 Private lblT As MSForms.Label
 Private Const TAM_LETRA As Single = 12.5  ' tamanho da letra da janela
@@ -389,9 +401,11 @@ Private Sub UserForm_Initialize()
         .Caption = "mm"
     End With
     Set optDCnc = Opt("optDCnc", "CNC", 150, 420, 90)
-    Set optDPlot = Opt("optDPlot", "Cut", 262, 420, 84)
+    Set optDPlot = Opt("optDPlot", "Roland", 262, 420, 84)     ' Roland: corte na plotter Roland, leva as miras Roland
     Set optDLaser = Opt("optDLaser", "Laser", 354, 420, 90)
-    optDCnc.WordWrap = False: optDPlot.WordWrap = False: optDLaser.WordWrap = False
+    Set optDGraph = Opt("optDGraph", "GraphTech", 354, 420, 90)   ' GraphTech: por configurar (para ja sem miras nem retangulo)
+    optDGraph.ControlTipText = "GraphTech (por configurar): sem miras"
+    optDCnc.WordWrap = False: optDPlot.WordWrap = False: optDLaser.WordWrap = False: optDGraph.WordWrap = False
     Set lblD = Me.Controls.Add("Forms.Label.1", "lblD", True)
     With lblD
         .Left = 140: .Top = 456: .Width = 215: .Height = 16
@@ -629,6 +643,7 @@ Public Sub Restaurar(ByVal sang As Double, ByVal pl As String, ByVal desc As Str
         mBusy = True
         optDPlot.Value = (InStr(dest, "PLOT") > 0)
         optDLaser.Value = (InStr(dest, "LASER") > 0)
+        optDGraph.Value = (InStr(dest, "GRAPH") > 0)
         optDCnc.Value = (InStr(dest, "CNC") > 0)
         mBusy = False
     End If
@@ -1123,6 +1138,12 @@ Private Sub AtualizarCaixas()
     End If
     For i = 1 To mNCx
         Set a = mAlvo(i)
+        If a Is chkRot Then                       ' Rotulos: quadrado de selecao MAIOR e POR CIMA da caixa preta (estava escondido por baixo dela)
+            If a.Font.Size <> 14 Then a.Font.Size = 14
+            ' quadrado do visto IGUAL aos outros (Sem miras...); so a palavra fica mais para a direita (05:12)
+            If Left$(a.Caption, 7) <> Space(7) Then a.Caption = Space(7) & LTrim$(a.Caption)
+            If Not mRotFrente Then mRotFrente = True: mBox(i).ZOrder 0: mCat(i).ZOrder 0
+        End If
         If a.Value Then
             If TypeName(a) = "OptionButton" Then cap = ChrW(&H25CF) Else cap = ChrW(&H2713)
         Else
@@ -1285,15 +1306,26 @@ Private Function DestJunto() As String
     If optDCnc.Value Then r = "CNC"
     If optDPlot.Value Then r = r & IIf(Len(r) > 0, ",", "") & "PLOT"
     If optDLaser.Value Then r = r & IIf(Len(r) > 0, ",", "") & "LASER"
+    If optDGraph.Value Then r = r & IIf(Len(r) > 0, ",", "") & "GRAPH"
     DestJunto = r
 End Function
 
 Private Sub ExclDest(ByVal quem As String)
-    ' CNC, Cut e Laser podem estar marcados ao mesmo tempo (ha trabalhos que passam pelas tres fases)
+    ' 01/12 (Pedro): Roland e GraphTech NUNCA os dois; CNC e Laser NUNCA os dois.
+    ' (Roland/GraphTech com CNC/Laser continua a poder: ha trabalhos que passam por duas fases)
+    On Error Resume Next
+    Select Case quem
+        Case "plot": If optDPlot.Value Then optDGraph.Value = False
+        Case "graph": If optDGraph.Value Then optDPlot.Value = False
+        Case "cnc": If optDCnc.Value Then optDLaser.Value = False
+        Case "laser": If optDLaser.Value Then optDCnc.Value = False
+    End Select
+    AtualizarCaixas
 End Sub
 Private Sub optDCnc_Click(): ExclDest "cnc": End Sub
 Private Sub optDPlot_Click(): ExclDest "plot": End Sub
 Private Sub optDLaser_Click(): ExclDest "laser": End Sub
+Private Sub optDGraph_Click(): ExclDest "graph": End Sub
 Private Sub AtualizarCorte()
     On Error Resume Next
     Dim tp As Boolean, tc As Boolean
@@ -1302,7 +1334,7 @@ Private Sub AtualizarCorte()
     optCRet.Enabled = tp: optCCont.Enabled = tp
     txtLead.Enabled = tc: lblLead.Enabled = tc: lblLeadMm.Enabled = tc
     If Not btnTrace Is Nothing Then btnTrace.Enabled = (tc And mSoImg)
-    optDCnc.Enabled = tp: optDPlot.Enabled = tp: optDLaser.Enabled = tp
+    optDCnc.Enabled = tp: optDPlot.Enabled = tp: optDLaser.Enabled = tp: optDGraph.Enabled = tp
 End Sub
 
 Private Sub AtualizarPlaca()
@@ -1390,6 +1422,7 @@ Private Sub UserForm_Activate()
         Exit Sub
     End If
     mJaAtivou = True
+    JanelaVisivel False           ' invisivel enquanto se arruma (so aparece ja com o desenho final)
     If Not mEscalada Then
         mEscalada = True
         k = FatorEcra(Me.Caption, Me.Width)      ' monitores grandes: encolhe para o mesmo tamanho fisico
@@ -1398,6 +1431,7 @@ Private Sub UserForm_Activate()
     BarraAzul Me.Caption
     BarraCriar Me, "Objeto", False, 80
     Set mTitF = Me.Controls("tit_fundo"): Set mTit = Me.Controls("tit_barra"): Set mTitX = Me.Controls("tit_x")
+    mTit.TextAlign = 1: mTit.Left = 14                ' 01/12: a palavra "Objeto" encostada a esquerda da barra (pedido do Pedro)
     CriarExtras
     CriarImpressao
     Me.Height = Me.Height + 12 * Me.Zoom / 100      ' espaco para a quantidade e os botoes grandes
@@ -1418,14 +1452,31 @@ Private Sub UserForm_Activate()
     LayoutNovo                    ' janela "Objeto": preview ao alto + 5 cartoes (descricao, impressao, bleed, placas, corte)
     EditorLayout.Aplicar Me       ' por ultimo: o que o editor gravou e a posicao final (depois de todos os ajustes acima)
     ColunaBleed                   ' cartao do Bleed: titulo ao meio, Rotulos em destaque e as opcoes numa so coluna
+    DestDuasLinhas                ' corte: Roland + GraphTech numa linha, CNC + Laser na linha de baixo
     DistribuirCartao "card_corte", "lblCorte"   ' corte: as linhas espalhadas ate ao fundo do cartao
     PorOutroLinha                 ' placas: linha do "Outro" (material + mm) por baixo do DBOND / OUTRO
     DistribuirCartao "card_placas", "lblPl", "chkRestoPlaca"   ' placas: linhas espalhadas ate a Cor
     PorIgualTodos                 ' impressao: "Igual para todos" no fundo do cartao
     AlinharCor                    ' placas: a caixa redonda da cor por tras da lista (estava desviada para cima)
     LetraFinal                    ' a mesma letra em todos os cartoes; Rotulos, Sem miras e Igual para todos a negrito
+    PorGraphTech                  ' corte: CNC / Roland / Laser / GraphTech na mesma linha (depois da letra final)
     AtualizarCaixas               ' os quadrados grandes acompanham a posicao final dos controlos
+    FilaBotoes                    ' Anterior / Seguinte / Cancelar sempre na mesma linha, sem ficarem uns em cima dos outros
     CentrarJanela Me.Caption
+    Me.Repaint
+    JanelaVisivel True
+End Sub
+
+' Mostra / esconde a janela sem a fechar (transparencia da janela do Windows: 0 = invisivel, 255 = normal)
+Private Sub JanelaVisivel(ByVal ver As Boolean)
+    Dim h As LongPtr, ex As LongPtr
+    On Error Resume Next
+    If mHwndOV = 0 Then mHwndOV = FindWindowOV("ThunderDFrame", Me.Caption)   ' a mesma janela ao esconder e ao mostrar
+    h = mHwndOV
+    If h = 0 Then Exit Sub
+    ex = GetWindowLongOV(h, -20)                          ' GWL_EXSTYLE
+    If (ex And &H80000) = 0 Then SetWindowLongOV h, -20, ex Or &H80000    ' WS_EX_LAYERED
+    SetLayeredOV h, 0, IIf(ver, 255, 0), 2               ' LWA_ALPHA
 End Sub
 
 ' Quantidade e "Mesma quantidade nos restantes": descem para ficarem a meio entre o texto do objeto e o logotipo
@@ -2101,7 +2152,7 @@ Private Sub btnOk_Click()
     ElseIf optCanto.Value Then
         v = Replace(Trim(txtCanto.Text), ",", ".")
         If Len(v) = 0 Or Val(v) <= 0 Then
-            MsgBox "Escreva os mm do bleed para a esquerda e para baixo (ex.: 5).", vbExclamation, "Bleed e miras"
+            EditorLayout.EasyMsg "Escreva os mm do bleed para a esquerda e para baixo (ex.: 5).", vbExclamation, "Bleed e miras"
             txtCanto.SetFocus
             Exit Sub
         End If
@@ -2117,7 +2168,7 @@ Private Sub btnOk_Click()
     Else
         v = Replace(Trim(txtMm.Text), ",", ".")
         If Len(v) = 0 Or (Val(v) = 0 And InStr("0.-", Left$(v, 1)) = 0) Then
-            MsgBox "Escreva o bleed em mm (ex.: 0, 5, 12,5 ou -2).", vbExclamation, "Bleed e miras"
+            EditorLayout.EasyMsg "Escreva o bleed em mm (ex.: 0, 5, 12,5 ou -2).", vbExclamation, "Bleed e miras"
             txtMm.SetFocus
             Exit Sub
         End If
@@ -2141,13 +2192,13 @@ Private Sub btnOk_Click()
             placa = "MADEIRA" & ComMm(txtMadMm.Text)
         ElseIf optOutro.Value Then
             If Len(Trim$(txtOutroNome.Text)) = 0 Then
-                MsgBox "Escreva o nome do material da placa (Outro).", vbExclamation, "Bleed e miras"
+                EditorLayout.EasyMsg "Escreva o nome do material da placa (Outro).", vbExclamation, "Bleed e miras"
                 txtOutroNome.SetFocus
                 Exit Sub
             End If
             placa = PlacaOutra()
         Else
-            MsgBox "Escolha o tipo de placa (PVC 3, 5, 8 mm, DBOND, ALVEOLAR, ACR" & ChrW(205) & "LICO, MADEIRA ou OUTRO).", vbExclamation, "Bleed e miras"
+            EditorLayout.EasyMsg "Escolha o tipo de placa (PVC 3, 5, 8 mm, DBOND, ALVEOLAR, ACR" & ChrW(205) & "LICO, MADEIRA ou OUTRO).", vbExclamation, "Bleed e miras"
             Exit Sub
         End If
     End If
@@ -2158,8 +2209,8 @@ Private Sub btnOk_Click()
     If optCCont.Value Then
         Corte = "C"
         Lead = Val(Replace(Trim(txtLead.Text), ",", "."))
-        If Not (optDCnc.Value Or optDPlot.Value Or optDLaser.Value) Then
-            MsgBox "Escolha para onde vai o contorno: CNC, Plot ou Laser.", vbExclamation, "Bleed e miras"
+        If Not (optDCnc.Value Or optDPlot.Value Or optDLaser.Value Or optDGraph.Value) Then
+            EditorLayout.EasyMsg "Escolha para onde vai o contorno: CNC, Roland, Laser ou GraphTech.", vbExclamation, "Bleed e miras"
             Exit Sub
         End If
         Destino = DestJunto()
@@ -2171,13 +2222,13 @@ Private Sub btnOk_Click()
     End If
     ' o material e obrigatorio: e por ele que se juntam os planos e se faz um PDF para cada material
     If Len(Vinil) = 0 And Len(placa) = 0 Then
-        MsgBox "Escolha o material deste objeto (vinil, lona, tecido ou roll-up).", vbExclamation, "Bleed e miras"
+        EditorLayout.EasyMsg "Escolha o material deste objeto (vinil, lona, tecido ou roll-up).", vbExclamation, "Bleed e miras"
         Exit Sub
     End If
     Cor = Trim$(cboCor.Text)
     Quantidade = Val(Trim(txtQtd.Text))
     If Quantidade < 1 Then
-        MsgBox "A quantidade tem de ser 1 ou mais.", vbExclamation, "Bleed e miras"
+        EditorLayout.EasyMsg "A quantidade tem de ser 1 ou mais.", vbExclamation, "Bleed e miras"
         txtQtd.SetFocus
         Exit Sub
     End If
@@ -2490,6 +2541,58 @@ Private Function TopoEtq(ByVal nome As String) As Single
 End Function
 
 ' move um controlo e as suas imagens de fundo (bx_ caixa preta, fx_ campo redondo, pil_/pit_ botoes)
+' 01/12 (Pedro): Anterior, Seguinte e Cancelar ficavam uns em cima dos outros (o editor tinha posto o Seguinte
+' e o Cancelar num sitio e o Anterior ficava noutro). Agora: o Seguinte fica onde esta; o Anterior encosta a
+' esquerda dele e o Cancelar a direita, todos a mesma altura, 10 de intervalo. A descricao encolhe se for preciso.
+Private Function RefBotao(ByVal nome As String) As Object
+    Dim c As Object
+    Set c = CtlN("pil_" & nome)
+    If Not c Is Nothing Then If Not c.Visible Then Set c = Nothing
+    If c Is Nothing Then Set c = CtlN(nome)
+    Set RefBotao = c
+End Function
+
+Private Sub FilaBotoes()
+    ' 01/12 (Pedro): mais curtos, dentro da largura do cartao de cima (Corte); Anterior | Seguinte | Cancelar
+    Dim cd As Object, lst(1 To 3) As String, k As Long, i As Long, ok As Object, T0 As Single
+    Dim bw As Single, x As Single, b As Object, pl As Object, pt As Object, f As String, im As Object, xMin As Single
+    On Error Resume Next
+    Set cd = CtlN("card_corte")
+    Set ok = RefBotao("btnOk")
+    If cd Is Nothing Or ok Is Nothing Then Exit Sub
+    If Not btnVoltar Is Nothing Then If btnVoltar.Visible Then k = k + 1: lst(k) = "btnVoltar"
+    k = k + 1: lst(k) = "btnOk"
+    If Not btnCancelar Is Nothing Then k = k + 1: lst(k) = "btnCancelar"
+    bw = (cd.Width - (k - 1) * 10) / k
+    T0 = ok.Top
+    x = cd.Left: xMin = x
+    For i = 1 To k
+        Set b = CtlN(lst(i)): Set pl = CtlN("pil_" & lst(i)): Set pt = CtlN("pit_" & lst(i))
+        If Not pl Is Nothing Then
+            MoverC lst(i), 0, T0 - pl.Top
+            pl.Left = x: pl.Width = bw + 4
+            f = ImagemRedonda(bw + 4, pl.Height, 0, 0, 4, 5, (pl.Height - 5) / 2, Me.BackColor, &HC7FF&, &HC7FF&)
+            If Len(f) > 0 Then pl.Picture = LoadPicture(f)
+        Else
+            MoverC lst(i), 0, T0 - b.Top
+        End If
+        b.Left = x: b.Width = bw
+        If Not pt Is Nothing Then
+            pt.Left = x: pt.Width = bw
+            If bw < 110 Then pt.Font.Size = 14
+        End If
+        x = x + bw + 10
+    Next i
+    ' a caixa da descricao nao pode ficar por baixo dos botoes
+    If txtDesc.Top + txtDesc.Height > T0 And txtDesc.Top < T0 + ok.Height Then
+        If txtDesc.Left + txtDesc.Width > xMin - 12 And xMin - 12 - txtDesc.Left > 60 Then
+            txtDesc.Width = xMin - 12 - txtDesc.Left
+            Set im = CtlN("fx_txtDesc")
+            If Not im Is Nothing Then im.Width = txtDesc.Width + 9
+        End If
+    End If
+End Sub
+
 Private Sub MoverC(ByVal nome As String, ByVal dx As Single, ByVal dy As Single)
     Dim p As Variant, c As Object
     For Each p In Array("", "bx_", "fx_", "pil_", "pit_")
@@ -2527,7 +2630,7 @@ Private Sub ColunaBleed()
     If cd Is Nothing Then Exit Sub
     L = cd.Left: T = cd.Top: W = cd.Width - 4: H = cd.Height - 4
     ' linhas espalhadas ate ao fundo do cartao (6 linhas + Rotulos [+ Bleed igual nos restantes])
-    If chkRestoBleed.Visible Then passo = (H - 14 - 30 - 6 - 48) / 8 Else passo = (H - 14 - 30 - 6 - 48) / 7
+    If chkRestoBleed.Visible Then passo = (H - 14 - 30 - 6 - 48) / 9 Else passo = (H - 14 - 30 - 6 - 48) / 8   ' Rotulos ocupa 2 linhas
     If passo < 34 Then passo = 34
     If passo > 64 Then passo = 64
     ' titulo ao meio
@@ -2563,24 +2666,25 @@ Private Sub ColunaBleed()
     End If
     y = y + passo + 6
     ' Rotulos por baixo do afastamento (pedido do Pedro, 27/11), em destaque: caixa preta, cantos redondos, letras amarelas
+    ' (01/12 04:54: caixa com o DOBRO da altura, mais larga, letra e quadrado de selecao maiores)
     With chkRot
-        .Width = 150: .Height = 24: .WordWrap = False
-        .ForeColor = &HC7FF&: .BackStyle = 0: .Font.Bold = True
+        .Width = 116: .Height = 38: .WordWrap = False       ' 05:12: um pouco mais pequena; comeca no enfiamento dos quadrados de cima
+        .ForeColor = &HC7FF&: .BackStyle = 0: .Font.Bold = True: .Font.Size = 14
     End With
-    PorC "chkRot", L + (W - 150) / 2, y
+    PorC "chkRot", x, y
     Set im = CtlN("bx_chkRot")
     If im Is Nothing Then
-        f = ImagemRedonda(162, 30, 0, 0, 0, 0, 8, &HFBFBFB, &H0&, &H0&)
-        If Len(f) > 0 Then Set im = NovaImagem("bx_chkRot", chkRot.Left - 6, chkRot.Top - 3, 162, 30, f)
+        f = ImagemRedonda(128, 46, 0, 0, 0, 0, 10, &HFBFBFB, &H0&, &H0&)
+        If Len(f) > 0 Then Set im = NovaImagem("bx_chkRot", chkRot.Left - 6, chkRot.Top - 4, 128, 46, f)
     Else
-        im.Left = chkRot.Left - 6: im.Top = chkRot.Top - 3
+        im.Left = chkRot.Left - 6: im.Top = chkRot.Top - 4
     End If
-    If Not im Is Nothing Then im.ZOrder 0: chkRot.ZOrder 0
+    If Not im Is Nothing Then im.ZOrder 0: chkRot.ZOrder 0: mRotFrente = False   ' o quadrado grande volta a ficar por cima (AtualizarCaixas)
     ' "Bleed igual nos restantes" na ultima linha do cartao
     If chkRestoBleed.Visible Then
         chkRestoBleed.WordWrap = False: chkRestoBleed.Height = 23
         chkRestoBleed.Width = L + W - 8 - x
-        PorC "chkRestoBleed", x, y + passo
+        PorC "chkRestoBleed", x, y + 46 + (passo - 23) / 2
     End If
 End Sub
 
@@ -2681,6 +2785,55 @@ End Sub
 
 ' a mesma letra em todas as opcoes, textos e campos dos cartoes (o corte tinha outro tamanho);
 ' "Rotulos", "Sem miras" e "Igual para todos" a negrito. O que o editor mudou na letra fica como o editor pos.
+' Corte (01/12, Pedro): em cima Roland e GraphTech, por baixo CNC e Laser, em duas colunas.
+' O editor nao manda nestas quatro caixas (o Pedro pediu esta arrumacao).
+Private Sub DestDuasLinhas()
+    Dim cd As Object, c As Object, n As String, t As Single, L0 As Single, R0 As Single, v As Variant
+    On Error Resume Next
+    If optDGraph Is Nothing Then Exit Sub
+    Set cd = CtlN("card_corte")
+    If cd Is Nothing Then Exit Sub
+    t = optDPlot.Top: L0 = 99999
+    For Each v In Array("optDCnc", "optDPlot", "optDLaser", "optDGraph")
+        Set c = CtlN(CStr(v))
+        If c.Top < t Then t = c.Top
+        If c.Left < L0 Then L0 = c.Left
+    Next v
+    ' o que esta por baixo da linha dos destinos, dentro do cartao, desce para dar lugar a linha nova
+    For Each c In Me.Controls
+        n = c.Name
+        If TypeName(c.Parent) <> "Frame" And Not ForaDosBlocos(n) And Left$(n, 3) <> "bx_" And Left$(n, 3) <> "fx_" And Left$(n, 3) <> "ed_" _
+           And n <> "optDCnc" And n <> "optDPlot" And n <> "optDLaser" And n <> "optDGraph" And n <> "card_corte" Then
+            If c.Left >= cd.Left - 2 And c.Left < cd.Left + cd.Width And c.Top > t + 5 And c.Top < cd.Top + cd.Height Then MoverC n, 0, 18
+        End If
+    Next c
+    R0 = cd.Left + cd.Width - 12
+    PorC "optDPlot", L0, t
+    PorC "optDGraph", L0 + (R0 - L0) / 2, t
+    PorC "optDCnc", L0, t + 18
+    PorC "optDLaser", L0 + (R0 - L0) / 2, t + 18
+End Sub
+
+' Depois da letra final: as quatro caixas com a largura certa para o texto, em duas colunas.
+Private Sub PorGraphTech()
+    Dim v As Variant, c As Object, cd As Object, L0 As Single, R0 As Single, hh As Single
+    On Error Resume Next
+    If optDGraph Is Nothing Then Exit Sub
+    Set cd = CtlN("card_corte")
+    If cd Is Nothing Then Exit Sub
+    L0 = optDPlot.Left: If optDCnc.Left < L0 Then L0 = optDCnc.Left
+    R0 = cd.Left + cd.Width - 12: hh = optDPlot.Height
+    For Each v In Array("optDCnc", "optDPlot", "optDLaser", "optDGraph")
+        Set c = CtlN(CStr(v))
+        c.WordWrap = False: c.AutoSize = True: c.AutoSize = False: c.Height = hh
+        If c.Width > (R0 - L0) / 2 - 4 Then c.Width = (R0 - L0) / 2 - 4
+    Next v
+    PorC "optDPlot", L0, optDPlot.Top
+    PorC "optDCnc", L0, optDCnc.Top
+    PorC "optDGraph", L0 + (R0 - L0) / 2, optDPlot.Top
+    PorC "optDLaser", L0 + (R0 - L0) / 2, optDCnc.Top
+End Sub
+
 Private Sub LetraFinal()
     Dim c As Object, n As String, ok As Boolean
     On Error Resume Next

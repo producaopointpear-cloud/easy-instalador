@@ -105,7 +105,7 @@ Private Function Btn(ByVal nome As String, ByVal cap As String, ByVal T As Singl
     End If
     ' texto ao meio na altura: margem por cima
     b.Top = T + 6: b.Height = 28
-    If ativo Then b.ControlTipText = "Abrir o MUTOH" Else b.ControlTipText = "EM BREVE"
+    If ativo Then b.ControlTipText = "Abrir " & cap Else b.ControlTipText = "EM BREVE"
     Set Btn = b
 End Function
 
@@ -126,13 +126,13 @@ Private Sub UserForm_Initialize()
     ' centrar os botoes na largura util (o retangulo, sem a sombra de 5 a direita)
     If Me.InsideWidth > 100 Then BX = (Me.InsideWidth - BW) / 2 - 4 Else BX = 10    ' botoes um bocadinho para a esquerda
     off = 8                      ' botoes a partir de 38 (a barra azul ocupa os primeiros 26)
-    Set bMutoh = Btn("bMutoh", "MUTOH", 38 + off, True)
-    Set bUv = Btn("bUv", "UV", 38 + off + BP, False)
-    Set bDtf = Btn("bDtf", "DTF", 38 + off + 2 * BP, False)
-    Set bCnc = Btn("bCnc", "CNC", 38 + off + 3 * BP, False)
-    Set bLaser = Btn("bLaser", "LASER", 38 + off + 4 * BP, False)
-    Set bCut = Btn("bCut", "CUT", 38 + off + 5 * BP, False)
-    Set bXerox = Btn("bXerox", "XEROX", 38 + off + 6 * BP, False)
+    Set bMutoh = Btn("bMutoh", "PRINT", 38 + off, True)          ' 01/12 13:40: o botao da area MUTOH chama-se PRINT (por dentro continua MUTOH)
+    Set bUv = Btn("bUv", "UV", 38 + off + BP, AreaExiste("UvArea"))
+    Set bDtf = Btn("bDtf", "DTF", 38 + off + 2 * BP, AreaExiste("DtfArea"))
+    Set bCnc = Btn("bCnc", "CNC", 38 + off + 3 * BP, AreaExiste("CncArea"))
+    Set bLaser = Btn("bLaser", "LASER", 38 + off + 4 * BP, AreaExiste("LasArea"))
+    Set bCut = Btn("bCut", "CUT", 38 + off + 5 * BP, AreaExiste("CutArea"))
+    Set bXerox = Btn("bXerox", "XEROX", 38 + off + 6 * BP, AreaExiste("XrxArea"))
     Set bEditar = Btn("bEditar", "EDITAR", 38 + off + 7 * BP, True)
     bEditar.ControlTipText = "Editar uma ficha antiga (abre o desenho e as janelas já preenchidas)"
     PorLogoMenu 388 + BP          ' logotipo Easy Print com sombra, por baixo do XEROX
@@ -228,36 +228,37 @@ Private Sub IniciarConcluido()
         nl = SangriaMiras.NObjetos()
         If nl < 1 Then nl = 1
         hh = nl * 26
-        Me.Width = 230
+        Me.Width = 224                           ' 13:28 mais pequena
     Else
         Me.Caption = "SERVI" & ChrW(199) & "O " & ChrW(183) & " conclu" & ChrW(237) & "do"
         hh = 0
-        Me.Width = 170
+        Me.Width = 150                           ' 13:28 mais pequena
     End If
     w = Me.InsideWidth
     If w < 100 Then w = Me.Width - 8
-    T0 = BarraHF(Me) + 8
+    T0 = BarraHF(Me) + 14                    ' 01/12: mais espaco entre o cartao branco e o fundo
     hc = 56 + hh + IIf(rev, 4, 0)                  ' altura do cartao branco
+    If Not rev Then hc = Me.Width * 1.45 - T0 - 10 - 33 - 30   ' concluido: janela AO ALTO como as outras (Pedro 01/12)
     ' altura util: faixa + cartao + botoes + margem
     Me.Height = 200
-    yb = T0 + hc + 10
-    If Me.InsideHeight > 20 Then Me.Height = Me.Height - Me.InsideHeight + yb + 19 + 14 Else Me.Height = yb + 19 + 14 + 30
+    yb = T0 + hc + 14
+    If Me.InsideHeight > 20 Then Me.Height = Me.Height - Me.InsideHeight + yb + 19 + 20 Else Me.Height = yb + 19 + 14 + 30
     ' cartao branco com sombra
-    f = ImagemRedonda(w - 16 + 4, hc + 4, 0, 0, 4, 4, 9, mFundo, &HFFFFFF, &HFFFFFF)
-    If Len(f) > 0 Then Set im = NovaImagem("fx_cartaoC", 8, T0, w - 16 + 4, hc + 4, f)
+    f = ImagemRedonda(w - 36 + 4, hc + 4, 0, 0, 4, 4, 9, mFundo, &HFFFFFF, &HFFFFFF)
+    If Len(f) > 0 Then Set im = NovaImagem("fx_cartaoC", 18, T0, w - 36 + 4, hc + 4, f)
     If Not im Is Nothing Then im.ZOrder 1
     Set l = Me.Controls.Add("Forms.Label.1", "lblConc", True)
     With l
-        .Left = 8: .Top = T0 + 8: .Width = w - 16: .Height = 22
+        .Left = 18: .Top = T0 + IIf(rev, 8, hc / 2 - 22): .Width = w - 36: .Height = 22
         .Caption = IIf(rev, "Verifique no Corel", "Conclu" & ChrW(237) & "do")
-        .Font.Name = "Segoe UI": .Font.Size = IIf(rev, 11, 13): .Font.Bold = True
+        .Font.Name = "Segoe UI": .Font.Size = IIf(rev, 10, 11): .Font.Bold = True
         .ForeColor = &H1A1A1A: .BackStyle = 0: .TextAlign = fmTextAlignCenter
     End With
     Set l = Me.Controls.Add("Forms.Label.1", "lblPlanos", True)
     With l
-        .Left = 8: .Top = T0 + 32: .Width = w - 16: .Height = 16
+        .Left = 18: .Top = T0 + IIf(rev, 32, hc / 2 + 4): .Width = w - 36: .Height = 16
         .Caption = "Planos a imprimir: " & SangriaMiras.PlanosAImprimir()
-        .Font.Name = "Segoe UI": .Font.Size = 9: .Font.Bold = True
+        .Font.Name = "Segoe UI": .Font.Size = 8: .Font.Bold = True
         .ForeColor = &H606060: .BackStyle = 0: .TextAlign = fmTextAlignCenter
     End With
     If rev Then
@@ -265,10 +266,10 @@ Private Sub IniciarConcluido()
         yy = T0 + 54
         For oi = 1 To SangriaMiras.NObjetos()
             pth = SangriaMiras.PreviewObj(oi)
-            If Len(pth) > 0 Then NovaImagem "imgOb" & oi, 18, yy, 22, 22, pth
+            If Len(pth) > 0 Then NovaImagem "imgOb" & oi, 30, yy, 22, 22, pth
             Set l = Me.Controls.Add("Forms.Label.1", "lblOb" & oi, True)
             With l
-                .Left = 46: .Top = yy + 5: .Width = w - 16 - 44: .Height = 13
+                .Left = 58: .Top = yy + 5: .Width = w - 36 - 50: .Height = 13
                 .Caption = SangriaMiras.LinhaObjeto(oi)
                 .Font.Name = "Segoe UI": .Font.Size = 8: .Font.Bold = False
                 .ForeColor = &H1A1A1A: .BackStyle = 0: .TextAlign = fmTextAlignLeft
@@ -277,7 +278,7 @@ Private Sub IniciarConcluido()
         Next oi
     End If
     ' botoes pretos com letras amarelas (como o menu)
-    bw = 70
+    bw = 62
     If rev Then
         Set bOkC = BotaoPeq("bOkC", "OK", w / 2 - bw - 5, yb, bw, &H0&, F_AMARELO)
         Set bCancC = BotaoPeq("bCancC", "Cancelar", w / 2 + 5, yb, bw, &H0&, F_AMARELO)
@@ -631,7 +632,7 @@ End Sub
 
 Private Sub EscolherFicha()
     If mSel < 0 Or mSel >= mFil.Count Then
-        MsgBox "Clique primeiro na ficha que quer editar.", vbInformation, "EDITAR FICHA"
+        EditorLayout.EasyMsg "Clique primeiro na ficha que quer editar.", vbInformation, "EDITAR FICHA"
         Exit Sub
     End If
     Escolha = CStr(mFil(mSel + 1)(0))
@@ -693,14 +694,35 @@ Private Sub bMutoh_Click()
 End Sub
 
 Private Sub EmBreve(ByVal quem As String)
-    MsgBox quem & ": EM BREVE", vbInformation, "SERVI" & ChrW(199) & "O"
+    EditorLayout.EasyMsg quem & ": EM BREVE", vbInformation, "SERVI" & ChrW(199) & "O"
 End Sub
-Private Sub bUv_Click(): EmBreve "UV": End Sub
-Private Sub bDtf_Click(): EmBreve "DTF": End Sub
-Private Sub bCnc_Click(): EmBreve "CNC": End Sub
-Private Sub bLaser_Click(): EmBreve "LASER": End Sub
-Private Sub bCut_Click(): EmBreve "CUT": End Sub
-Private Sub bXerox_Click(): EmBreve "XEROX": End Sub
+Private Sub bUv_Click(): EscolherArea "UV", "UvArea": End Sub
+Private Sub bDtf_Click(): EscolherArea "DTF", "DtfArea": End Sub
+Private Sub bCnc_Click(): EscolherArea "CNC", "CncArea": End Sub
+Private Sub bLaser_Click(): EscolherArea "LASER", "LasArea": End Sub
+Private Sub bCut_Click(): EscolherArea "CUT", "CutArea": End Sub
+Private Sub bXerox_Click(): EscolherArea "XEROX", "XrxArea": End Sub
+
+' Area do menu: se o modulo dela ja existe no Corel, fecha o menu e o SangriaMiras.MUTOH abre-a (pelo nome);
+' se ainda nao existe, "EM BREVE" como antes.
+Private Sub EscolherArea(ByVal quem As String, ByVal modulo As String)
+    If Not AreaExiste(modulo) Then EmBreve quem: Exit Sub
+    Escolha = quem
+    Me.Hide
+End Sub
+
+' O modulo da area esta instalado no GlobalMacros (e tem codigo)? Qualquer erro = nao.
+Private Function AreaExiste(ByVal modulo As String) As Boolean
+    Dim pj As Object, cp As Object
+    On Error Resume Next
+    For Each pj In Application.VBE.VBProjects
+        If StrComp(pj.Name, "GlobalMacros", vbTextCompare) = 0 Then
+            For Each cp In pj.VBComponents
+                If StrComp(cp.Name, modulo, vbTextCompare) = 0 Then AreaExiste = (cp.CodeModule.CountOfLines > 0): Exit Function
+            Next
+        End If
+    Next
+End Function
 
 Private Sub UserForm_QueryClose(Cancel As Integer, CloseMode As Integer)
     EditorLayout.GuardarSeLigado Me   ' editor de janelas ligado: guarda antes de fechar

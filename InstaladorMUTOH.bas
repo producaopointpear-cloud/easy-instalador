@@ -35,7 +35,7 @@ Public Sub Instalar()
     On Error Resume Next
     MkDir PASTA_PADRAO
     If StrComp(orig, PASTA_PADRAO, vbTextCompare) <> 0 Then
-        For Each fn In Array("SangriaMiras.bas", "frmSangria.frm", "frmMateriais.frm", "frmObra.frm", "frmBoasVindas.frm", "MirasRoland.bas", "InstaladorMUTOH.bas", "EditorLayout.bas", "CEdit.cls", "Lancador.bas", "TraceContorno.bas", "frmTrace.frm", "CutContourHelper.ps1", "CutContour.xml", "easy_print_icone.png", "easy_icone_v6.png", "logo_easy_menu.bmp", "logo_easy_canto.jpg", "logo_easy_canto_f15.jpg", "AvisoAtualizado.ps1", "aviso_easy_print.png", "easy_print_icone2.png")
+        For Each fn In Array("SangriaMiras.bas", "frmSangria.frm", "frmMateriais.frm", "frmObra.frm", "frmBoasVindas.frm", "MirasRoland.bas", "InstaladorMUTOH.bas", "EditorLayout.bas", "CEdit.cls", "Lancador.bas", "TraceContorno.bas", "frmTrace.frm", "frmAviso.frm", "CutContourHelper.ps1", "CutContour.xml", "easy_print_icone.png", "easy_icone_v6.png", "logo_easy_menu.bmp", "logo_easy_canto.jpg", "logo_easy_canto_f15.jpg", "AvisoAtualizado.ps1", "aviso_easy_print.png", "easy_print_icone2.png")
             FileCopy orig & fn, PASTA_PADRAO & fn
         Next
     End If
@@ -199,6 +199,18 @@ Public Function InstalarDe(ByVal pasta As String) As String
         passo = "atualizar MirasRoland": RegistarPasso passo
         CriarForm proj, pasta & "MirasRoland.bas", "MirasRoland", 1
     End If
+    ' areas do menu (ficheiros Bot*, Uv*, Dtf*, Cnc*, Las*, Cut*, Xrx*, Edt*): cada uma no seu modulo, entram sozinhas
+    Dim ar As Variant, qa() As String
+    For Each ar In FicheirosAreas(pasta)
+        qa = Split(CStr(ar), "|")
+        passo = "atualizar area " & qa(1): RegistarPasso passo
+        CriarForm proj, pasta & qa(0), qa(1), CLng(qa(2))
+    Next
+    ' janela de aviso do EASY (modulo 02): substitui as janelas do Windows (EditorLayout.Aviso / EasyMsg)
+    If Dir(pasta & "frmAviso.frm") <> "" Then
+        passo = "atualizar frmAviso": RegistarPasso passo
+        CriarForm proj, pasta & "frmAviso.frm", "frmAviso", 3
+    End If
 
     ' 4) botao MUTOH a cada arranque (ThisMacroStorage)
     passo = "preparar ThisMacroStorage": RegistarPasso passo
@@ -298,7 +310,8 @@ Private Function CodigoDiferente(ByVal pasta As String) As String
     If proj Is Nothing Then Exit Function
     For Each it In Array("EditorLayout.bas|EditorLayout|1", "CEdit.cls|CEdit|2", "frmObra.frm|frmObra|3", "frmBoasVindas.frm|frmBoasVindas|3", _
                          "TraceContorno.bas|TraceContorno|1", "frmTrace.frm|frmTrace|3", "SangriaMiras.bas|SangriaMiras|1", _
-                         "frmSangria.frm|frmSangria|3", "frmMateriais.frm|frmMateriais|3", "MirasRoland.bas|MirasRoland|1")
+                         "frmSangria.frm|frmSangria|3", "frmMateriais.frm|frmMateriais|3", "MirasRoland.bas|MirasRoland|1", _
+                         "frmAviso.frm|frmAviso|3")
         q = Split(CStr(it), "|")
         If Len(Dir(pasta & q(0))) > 0 Then
             Set comp = Componente(proj, q(1))
@@ -307,6 +320,14 @@ Private Function CodigoDiferente(ByVal pasta As String) As String
             If comp.CodeModule.CountOfLines > 0 Then cod = comp.CodeModule.Lines(1, comp.CodeModule.CountOfLines)
             If AssinaturaTexto(cod) <> AssinaturaTexto(TextoDoFicheiro(pasta & q(0), CLng(q(2)))) Then CodigoDiferente = q(1): Exit Function
         End If
+    Next
+    For Each it In FicheirosAreas(pasta)            ' areas do menu
+        q = Split(CStr(it), "|")
+        Set comp = Componente(proj, q(1))
+        If comp Is Nothing Then CodigoDiferente = q(1) & " (falta)": Exit Function
+        cod = ""
+        If comp.CodeModule.CountOfLines > 0 Then cod = comp.CodeModule.Lines(1, comp.CodeModule.CountOfLines)
+        If AssinaturaTexto(cod) <> AssinaturaTexto(TextoDoFicheiro(pasta & q(0), CLng(q(2)))) Then CodigoDiferente = q(1): Exit Function
     Next
     Exit Function
 Fim:
@@ -551,7 +572,7 @@ Private Sub VerificarAtualizacaoInterna()
     MkDir PASTA_PADRAO
     On Error GoTo Fim
     If StrComp(orig, PASTA_PADRAO, vbTextCompare) <> 0 Then
-        For Each fn In Array("SangriaMiras.bas", "frmSangria.frm", "frmMateriais.frm", "frmObra.frm", "frmBoasVindas.frm", "MirasRoland.bas", "InstaladorMUTOH.bas", "EditorLayout.bas", "CEdit.cls", "Lancador.bas", "TraceContorno.bas", "frmTrace.frm", "CutContourHelper.ps1", "CutContour.xml", "easy_print_icone.png", "easy_icone_v6.png", "logo_easy_menu.bmp", "logo_easy_canto.jpg", "logo_easy_aviso.jpg", "logo.png", "logo_janela.jpg", "mutoh_icone.png", "MutohPdfForm.ps1", "MUTOH_CutContour.xml", "AbrirEasyPrint.ps1", "AvisosEasyPrint.ps1", "AvisoAtualizado.ps1", "aviso_easy_print.png", "easy_print_icone2.png")
+        For Each fn In Array("SangriaMiras.bas", "frmSangria.frm", "frmMateriais.frm", "frmObra.frm", "frmBoasVindas.frm", "MirasRoland.bas", "InstaladorMUTOH.bas", "EditorLayout.bas", "CEdit.cls", "Lancador.bas", "TraceContorno.bas", "frmTrace.frm", "frmAviso.frm", "CutContourHelper.ps1", "CutContour.xml", "easy_print_icone.png", "easy_icone_v6.png", "logo_easy_menu.bmp", "logo_easy_canto.jpg", "logo_easy_aviso.jpg", "logo.png", "logo_janela.jpg", "mutoh_icone.png", "MutohPdfForm.ps1", "MUTOH_CutContour.xml", "AbrirEasyPrint.ps1", "AvisosEasyPrint.ps1", "AvisoAtualizado.ps1", "aviso_easy_print.png", "easy_print_icone2.png")
             If Len(Dir(orig & fn)) > 0 Then
                 On Error Resume Next      ' ficheiro em uso pelo Corel (ex.: CutContour.xml) nao pode travar a atualizacao do codigo
                 FileCopy orig & fn, PASTA_PADRAO & fn
@@ -559,6 +580,15 @@ Private Sub VerificarAtualizacaoInterna()
                 Err.Clear
                 On Error GoTo Fim
             End If
+        Next
+        Dim fa As String
+        For Each fn In FicheirosAreas(orig)            ' areas do menu (Bot*, Uv*, ...)
+            fa = Split(CStr(fn), "|")(0)
+            On Error Resume Next
+            FileCopy orig & fa, PASTA_PADRAO & fa
+            If Err.Number <> 0 Then RegistarLocal "nao copiei " & fa & ": " & Err.Description: mEstadoAtu = ""
+            Err.Clear
+            On Error GoTo Fim
         Next
     End If
     r = InstalarDe(PASTA_PADRAO)
@@ -660,26 +690,40 @@ End Function
 
 ' "Impressao digital" dos 3 ficheiros (tamanho + soma dos bytes): muda sempre que o codigo muda
 Public Function VersaoDe(ByVal pasta As String) As String
-    Dim fn As Variant, f As Integer, b() As Byte, i As Long, h As Double, n As Long
+    Dim fn As Variant, r As String
     On Error GoTo Erro
     If Right$(pasta, 1) <> "\" Then pasta = pasta & "\"
     For Each fn In Array("SangriaMiras.bas", "frmSangria.frm", "frmMateriais.frm", "frmObra.frm", "TraceContorno.bas", "frmTrace.frm", "InstaladorMUTOH.bas", "EditorLayout.bas", "CEdit.cls", "frmBoasVindas.frm", "CutContourHelper.ps1", "AvisoAtualizado.ps1")
-        n = FileLen(pasta & fn)
-        If n = 0 Then Exit Function
-        ReDim b(0 To n - 1)
-        f = FreeFile
-        Open pasta & fn For Binary Access Read As #f
-        Get #f, , b
-        Close #f
-        h = 0
-        For i = 0 To n - 1
-            h = h + CDbl(b(i)) * ((i Mod 251) + 1)
-        Next i
-        VersaoDe = VersaoDe & n & "." & Format(h, "0") & ";"
+        r = ResumoFicheiro(pasta & fn)
+        If Len(r) = 0 Then VersaoDe = "": Exit Function
+        VersaoDe = VersaoDe & r
+    Next
+    If Len(Dir(pasta & "frmAviso.frm")) > 0 Then VersaoDe = VersaoDe & ResumoFicheiro(pasta & "frmAviso.frm")   ' janela de aviso (so se existir)
+    For Each fn In FicheirosAreas(pasta)            ' areas do menu: uma area nova ou alterada tambem conta como versao nova
+        r = ResumoFicheiro(pasta & Split(CStr(fn), "|")(0))
+        If Len(r) = 0 Then VersaoDe = "": Exit Function
+        VersaoDe = VersaoDe & r
     Next
     Exit Function
 Erro:
     VersaoDe = ""
+End Function
+
+' tamanho + soma dos bytes de um ficheiro ("" se estiver vazio). Um erro (ficheiro em falta) passa para quem chamou.
+Private Function ResumoFicheiro(ByVal fic As String) As String
+    Dim f As Integer, b() As Byte, i As Long, h As Double, n As Long
+    n = FileLen(fic)
+    If n = 0 Then Exit Function
+    ReDim b(0 To n - 1)
+    f = FreeFile
+    Open fic For Binary Access Read As #f
+    Get #f, , b
+    Close #f
+    h = 0
+    For i = 0 To n - 1
+        h = h + CDbl(b(i)) * ((i Mod 251) + 1)
+    Next i
+    ResumoFicheiro = n & "." & Format(h, "0") & ";"
 End Function
 
 ' Botao MUTOH na barra "MUTOH". Nunca apaga a barra nem os outros botoes que o utilizador la pos
@@ -927,6 +971,39 @@ Private Function Extensao(ByVal t As Long) As String
         Case 3: Extensao = ".frm"
         Case Else: Extensao = ".cls"
     End Select
+End Function
+
+' ---------- AREAS DO MENU ----------
+' Cada area tem o seu ficheiro com prefixo (Bot* Botao, Uv* UV, Dtf* DTF, Cnc* CNC, Las* Laser, Cut* Cut, Xrx* Xerox,
+' Edt* Editar). Os ficheiros com estes prefixos entram SOZINHOS na copia, na instalacao, na versao e na conferencia:
+' para uma area nova basta por o ficheiro na pasta do instalador (nao e preciso mexer nas listas).
+' "ficheiro|modulo|tipo" de cada ficheiro de codigo das areas que esta na pasta (tipo 1 = .bas, 2 = .cls, 3 = .frm)
+Private Function FicheirosAreas(ByVal pasta As String) As Collection
+    Dim c As Collection, pr As Variant, ex As Variant, fn As String, tipo As Long, p As Long
+    Const PREF_AREAS As String = "Bot|Uv|Dtf|Cnc|Las|Cut|Xrx|Edt"
+    Set c = New Collection
+    Set FicheirosAreas = c
+    On Error Resume Next
+    If Right$(pasta, 1) <> "\" Then pasta = pasta & "\"
+    For Each pr In Split(PREF_AREAS, "|")
+        For Each ex In Array("bas", "cls", "frm")
+            Select Case CStr(ex)
+                Case "bas": tipo = 1
+                Case "cls": tipo = 2
+                Case Else: tipo = 3
+            End Select
+            fn = ""
+            fn = Dir(pasta & pr & "*." & ex)
+            Do While Len(fn) > 0
+                p = InStrRev(fn, ".")
+                If p > 1 Then
+                    If StrComp(Mid$(fn, p + 1), CStr(ex), vbTextCompare) = 0 Then c.Add fn & "|" & Left$(fn, p - 1) & "|" & tipo
+                End If
+                fn = ""
+                fn = Dir
+            Loop
+        Next
+    Next
 End Function
 
 ' Pasta de dados e instalacao do plugin: OneDrive\Claude Point Pear (igual em todos os PCs); nunca usa C:\MUTOH

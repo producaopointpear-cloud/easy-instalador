@@ -1234,7 +1234,7 @@ Private Sub btnOk_Click()
         s = s & "Laminação mate" & vbLf
     End If
     If Len(s) = 0 And Len(ImpObjetos) = 0 Then
-        MsgBox "Escolha o material de cada objeto na janela do bleed (carregue em ""Anterior"").", vbExclamation, "SERVI" & ChrW(199) & "OS"
+        EditorLayout.EasyMsg "Escolha o material de cada objeto na janela do bleed (carregue em ""Anterior"").", vbExclamation, "SERVI" & ChrW(199) & "OS"
         Exit Sub
     End If
     DataEntrega = Trim(txtEntrega.Text)
@@ -1248,12 +1248,12 @@ Private Sub btnOk_Click()
             On Error GoTo 0
         End If
         If Not okD Then
-            MsgBox "Escreva a data de entrega s" & ChrW(243) & " com n" & ChrW(250) & "meros, por exemplo 20112026 (ou deixe vazio).", vbExclamation, "SERVI" & ChrW(199) & "OS"
+            EditorLayout.EasyMsg "Escreva a data de entrega s" & ChrW(243) & " com n" & ChrW(250) & "meros, por exemplo 20112026 (ou deixe vazio).", vbExclamation, "SERVI" & ChrW(199) & "OS"
             txtEntrega.SetFocus
             Exit Sub
         End If
         If dd < Date Then
-            MsgBox "A data de entrega n" & ChrW(227) & "o pode ser anterior a hoje (" & Format(Date, "dd/mm/yyyy") & ").", vbExclamation, "SERVI" & ChrW(199) & "OS"
+            EditorLayout.EasyMsg "A data de entrega n" & ChrW(227) & "o pode ser anterior a hoje (" & Format(Date, "dd/mm/yyyy") & ").", vbExclamation, "SERVI" & ChrW(199) & "OS"
             txtEntrega.SetFocus
             Exit Sub
         End If
@@ -1262,13 +1262,13 @@ Private Sub btnOk_Click()
     Cliente = UCase$(Trim(txtCliente.Text))
     DescTrabalho = Trim(txtDescTrab.Text)
     If Len(Cliente) = 0 Or Len(DescTrabalho) = 0 Then
-        MsgBox "Preencha o Cliente e a Descrição do trabalho antes de carregar Seguinte.", vbExclamation, "SERVI" & ChrW(199) & "OS"
+        EditorLayout.EasyMsg "Preencha o Cliente e a Descrição do trabalho antes de carregar Seguinte.", vbExclamation, "SERVI" & ChrW(199) & "OS"
         If Len(Cliente) = 0 Then txtCliente.SetFocus Else txtDescTrab.SetFocus
         Exit Sub
     End If
     Responsavel = UCase$(Trim(txtResp.Text))
     If Len(Responsavel) = 0 Then
-        MsgBox "Preencha o Responsável (quem faz a ficha) antes de carregar Seguinte.", vbExclamation, "SERVI" & ChrW(199) & "OS"
+        EditorLayout.EasyMsg "Preencha o Responsável (quem faz a ficha) antes de carregar Seguinte.", vbExclamation, "SERVI" & ChrW(199) & "OS"
         txtResp.SetFocus
         Exit Sub
     End If

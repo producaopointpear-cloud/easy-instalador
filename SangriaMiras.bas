@@ -55,6 +55,12 @@ Private Type PT_BP
     X As Long
     Y As Long
 End Type
+Private Type MARGENS_BP
+    cxLeftWidth As Long
+    cxRightWidth As Long
+    cyTopHeight As Long
+    cyBottomHeight As Long
+End Type
 #If VBA7 Then
 Private Declare PtrSafe Function DwmSetWindowAttribute Lib "dwmapi" (ByVal hwnd As LongPtr, ByVal dwAttribute As Long, ByRef pvAttribute As Long, ByVal cbAttribute As Long) As Long
 Private Declare PtrSafe Function FindWindowA Lib "user32" (ByVal lpClassName As String, ByVal lpWindowName As String) As LongPtr
@@ -74,10 +80,15 @@ Private Declare PtrSafe Function PostMessageA Lib "user32" (ByVal hwnd As LongPt
 Private Declare PtrSafe Function SendMessageA Lib "user32" (ByVal hwnd As LongPtr, ByVal wMsg As Long, ByVal wParam As LongPtr, ByVal lParam As LongPtr) As LongPtr
 Private Declare PtrSafe Function ReleaseCapture Lib "user32" () As Long
 Private Declare PtrSafe Function SetForegroundWindowJ Lib "user32" Alias "SetForegroundWindow" (ByVal hwnd As LongPtr) As Long
+Private Declare PtrSafe Function DwmMargemBP Lib "dwmapi" Alias "DwmExtendFrameIntoClientArea" (ByVal hwnd As LongPtr, pMarInset As MARGENS_BP) As Long
     #If Win64 Then
     Private Declare PtrSafe Function GetWindowLongPtrA Lib "user32" (ByVal hwnd As LongPtr, ByVal nIndex As Long) As LongPtr
     Private Declare PtrSafe Function SetWindowLongPtrA Lib "user32" (ByVal hwnd As LongPtr, ByVal nIndex As Long, ByVal dwNewLong As LongPtr) As LongPtr
+    Private Declare PtrSafe Function GetClassLongBP Lib "user32" Alias "GetClassLongPtrA" (ByVal hwnd As LongPtr, ByVal nIndex As Long) As LongPtr
+    Private Declare PtrSafe Function SetClassLongBP Lib "user32" Alias "SetClassLongPtrA" (ByVal hwnd As LongPtr, ByVal nIndex As Long, ByVal dwNewLong As LongPtr) As LongPtr
     #Else
+    Private Declare PtrSafe Function GetClassLongBP Lib "user32" Alias "GetClassLongA" (ByVal hwnd As LongPtr, ByVal nIndex As Long) As LongPtr
+    Private Declare PtrSafe Function SetClassLongBP Lib "user32" Alias "SetClassLongA" (ByVal hwnd As LongPtr, ByVal nIndex As Long, ByVal dwNewLong As LongPtr) As LongPtr
     Private Declare PtrSafe Function GetWindowLongPtrA Lib "user32" Alias "GetWindowLongA" (ByVal hwnd As LongPtr, ByVal nIndex As Long) As LongPtr
     Private Declare PtrSafe Function SetWindowLongPtrA Lib "user32" Alias "SetWindowLongA" (ByVal hwnd As LongPtr, ByVal nIndex As Long, ByVal dwNewLong As LongPtr) As LongPtr
     #End If
@@ -102,6 +113,9 @@ Private Declare Function PostMessageA Lib "user32" (ByVal hwnd As Long, ByVal wM
 Private Declare Function SendMessageA Lib "user32" (ByVal hwnd As Long, ByVal wMsg As Long, ByVal wParam As Long, ByVal lParam As Long) As Long
 Private Declare Function ReleaseCapture Lib "user32" () As Long
 Private Declare Function SetForegroundWindowJ Lib "user32" Alias "SetForegroundWindow" (ByVal hwnd As Long) As Long
+Private Declare Function DwmMargemBP Lib "dwmapi" Alias "DwmExtendFrameIntoClientArea" (ByVal hwnd As Long, pMarInset As MARGENS_BP) As Long
+Private Declare Function GetClassLongBP Lib "user32" Alias "GetClassLongA" (ByVal hwnd As Long, ByVal nIndex As Long) As Long
+Private Declare Function SetClassLongBP Lib "user32" Alias "SetClassLongA" (ByVal hwnd As Long, ByVal nIndex As Long, ByVal dwNewLong As Long) As Long
 #End If
 ' Tamanho de referencia das janelas: o de um portatil de 15" (mm fisicos por "pixel" logico do Windows). Se as janelas
 ' parecerem grandes/pequenas nos monitores grandes, mude so este valor (menor = janelas mais pequenas).
@@ -197,6 +211,7 @@ Private mMatN As Long, mMatK() As String, mMatNm() As String
 Private mMatPl() As Long, mMatComp() As Double, mMatLarg() As Double, mMatPrev() As String
 Private mRots() As Boolean      ' True = objeto de rotulos: folha so dele, plano curto (50 cm, cresce ate 90) e repeticoes
 Private mCapO() As Double       ' comprimento maximo do plano de cada objeto (mm); 0 = o normal
+Private mBleedSolto As ShapeRange   ' 01/12: fundos de bleed feitos para uma FORMA SOLTA (nao agrupada): tem de ir com ela
 Private mPecaObj() As Long, mContAtivo As Boolean   ' objeto de cada peca planificada; True so ao planificar com bleed
 ' Posicao de cada peca no PRINT (para o ficheiro de corte ficar com a mesma planificacao)
 Private mPlOk As Boolean, mPlN As Long, mPlPg() As Long, mPlObj() As Long, mPlCx() As Double, mPlCy() As Double, mPlRot() As Boolean
@@ -206,6 +221,7 @@ Private mPrevAlvos As Collection, mPrevIdx As Long, mPrevModo As Long, mPrevN As
 Private Const PX_PREV_JANELA As Long = 420   ' preview da janela do bleed: menos pixeis = clicar nas setas responde mais depressa
 Private Const PALETA_CUT As String = "MUTOH CutContour"   ' nome da paleta com a cor direta CutContour
 Private Const GUID_CUT As String = "{9d4c2b7e-1a3f-4c6d-8e2b-5f7a9c1d3e5b}"
+Private Const MAX_PLANO_GRAPH As Double = 500   ' GraphTech e Roland: plano com no maximo 500 mm de comprimento (Pedro 01/12 13:50)
 Private Const MAX_PLANO As Double = 600         ' rotulos: comprimento maximo do plano (mm); vao sempre no rolo de 1,00 m
 Private Const MAX_PLANO_LONGO As Double = 100000 ' tudo o resto: um so plano, tao comprido quanto preciso (acima de 5 m entra o fator de escala)
 Private mBlkTop() As Double, mBlkBot() As Double, mBlkN As Long   ' limites de cada plano na pagina do rolo (mm, a contar do topo da pagina)
@@ -364,10 +380,14 @@ Public Sub MUTOH()
         f.Show
         esc = f.Escolha
         Unload f
-        If esc = "EDITAR" Then EditarFichaAntiga: Exit Do
+        If esc = "EDITAR" Then
+            If Not AbrirAreaMenu("EDITAR") Then EditarFichaAntiga      ' sem modulo EdtArea: o EDITAR de sempre
+            Exit Do
+        End If
         If esc <> "MUTOH" Then mManterSang = False
+        If esc <> "MUTOH" And Len(esc) > 0 Then AbrirAreaMenu esc         ' UV, DTF, CNC, LASER, CUT, XEROX
         If esc <> "MUTOH" Then Exit Do
-        SangriaMirasEPlanificar
+        If Not AbrirAreaMenu("MUTOH") Then SangriaMirasEPlanificar       ' sem modulo BotArea: o MUTOH de sempre
         LogServico "servico terminou: voltarMenu=" & mVoltarMenu & " concluiu=" & mConcluiu
         If Not mVoltarMenu Or mConcluiu Then Exit Do
         Set f = New frmObra
@@ -375,6 +395,49 @@ Public Sub MUTOH()
     mUltimoFim = Timer
     GarantirInstalador
 End Sub
+
+' NUCLEO - abrir uma area do menu pelo NOME do modulo dela (<Prefixo>Area.Abrir), com GMSManager.RunMacro:
+' nao ha ligacao direta ao modulo da area, por isso uma area que falte ou tenha erros nao estraga o resto do EASY.
+' Devolve False se o modulo da area nao existe (quem chama faz o de sempre / "EM BREVE").
+Private Function AbrirAreaMenu(ByVal area As String) As Boolean
+    Dim modulo As String, pj As Object, cp As Object, existe As Boolean, en As Long, ed As String
+    Select Case UCase$(area)
+        Case "MUTOH", "BOTAO": modulo = "BotArea"
+        Case "UV": modulo = "UvArea"
+        Case "DTF": modulo = "DtfArea"
+        Case "CNC": modulo = "CncArea"
+        Case "LASER": modulo = "LasArea"
+        Case "CUT": modulo = "CutArea"
+        Case "XEROX": modulo = "XrxArea"
+        Case "EDITAR": modulo = "EdtArea"
+        Case Else: Exit Function
+    End Select
+    On Error Resume Next
+    For Each pj In Application.VBE.VBProjects
+        If StrComp(pj.Name, "GlobalMacros", vbTextCompare) = 0 Then
+            For Each cp In pj.VBComponents
+                If StrComp(cp.Name, modulo, vbTextCompare) = 0 Then existe = (cp.CodeModule.CountOfLines > 0)
+            Next
+        End If
+    Next
+    Err.Clear
+    If Not existe Then
+        If area <> "MUTOH" And area <> "EDITAR" Then EditorLayout.EasyMsg area & ": EM BREVE", vbInformation, "SERVI" & ChrW(199) & "O"
+        AbrirAreaMenu = (area <> "MUTOH" And area <> "EDITAR")
+        Exit Function
+    End If
+    AbrirAreaMenu = True
+    LogServico "area " & area & ": abrir " & modulo & ".Abrir"
+    Application.GMSManager.RunMacro "GlobalMacros", modulo & ".Abrir"
+    en = Err.Number: ed = Err.Description
+    Err.Clear
+    On Error GoTo 0
+    If en <> 0 Then
+        LogServico "area " & area & ": ERRO " & en & " " & ed
+        EditorLayout.EasyMsg "A " & ChrW(225) & "rea " & area & " deu um erro e foi fechada:" & vbCrLf & ed & vbCrLf & vbCrLf & _
+               "O resto do EASY continua a funcionar.", vbExclamation, "EASY PRINT"
+    End If
+End Function
 
 ' O InstaladorMUTOH nunca e trocado pela atualizacao automatica (esta a correr nessa altura), por isso o Corel
 ' ficava com a versao antiga (sem o botao EASY no arranque e sem o aviso "Atualizado"). Aqui, ja fora dele e no fim
@@ -472,7 +535,7 @@ End Sub
 Private Sub Executar(ByVal modo As Long, ByVal planif As Boolean)
     If Not mRetomar And Not mEditar Then mTemCache = False
     If ActiveDocument Is Nothing Then
-        MsgBox "Abra um documento primeiro.", vbExclamation, TITULO
+        EditorLayout.EasyMsg "Abra um documento primeiro.", vbExclamation, TITULO
         Exit Sub
     End If
 
@@ -485,7 +548,7 @@ Private Sub Executar(ByVal modo As Long, ByVal planif As Boolean)
         Set mAlvosAnt = alvos
     End If
     If alvos.Count = 0 Then
-        MsgBox "Não encontrei grupos. Selecione os objetos ou agrupe-os (Ctrl+G).", _
+        EditorLayout.EasyMsg "N" & ChrW(227) & "o h" & ChrW(225) & " nenhum objeto selecionado." & vbCrLf & "Selecione os objetos e volte a carregar.", _
                vbExclamation, TITULO
         Exit Sub
     End If
@@ -562,6 +625,7 @@ Private Sub Executar(ByVal modo As Long, ByVal planif As Boolean)
         mNumero = ProximoNumero(False)
         LogServico "passo: preview do rolo"
         mPrev = GerarPreviewConteudo()
+        If Len(mPrev) = 0 Then LogServico "preview do rolo: VAZIO (sem imagem) pag=" & ActiveDocument.Pages.Count Else LogServico "preview do rolo: " & mPrev & IIf(Len(Dir(mPrev)) > 0, " (existe)", " (NAO existe)")
         LogServico "passo: previews dos planos"
         GerarPreviewsPlanos
         LogServico "passo: materiais"
@@ -622,7 +686,7 @@ Falhou:
     ActiveDocument.Unit = unidadeAntiga
     ActiveDocument.EndCommandGroup
     Application.Refresh
-    MsgBox "Erro: " & Err.Description, vbCritical, TITULO
+    EditorLayout.EasyMsg "Erro: " & Err.Description, vbCritical, TITULO
 End Sub
 
 ' REVISAO antes de criar os ficheiros finais, dentro do proprio Corel: a janela verde fica aberta (sem bloquear o Corel) com
@@ -656,7 +720,7 @@ Plano_B:
     ConfirmarModo = False: ConcluidoModo = False
     On Error Resume Next
     Unload f
-    Rever = (MsgBox("Os planos est" & ChrW(227) & "o prontos no Corel. Est" & ChrW(225) & " tudo bem?" & vbCrLf & "Sim = criar os ficheiros e a ficha   N" & ChrW(227) & "o = cancelar", vbYesNo + vbQuestion, TITULO) = vbYes)
+    Rever = (EditorLayout.EasyMsg("Os planos est" & ChrW(227) & "o prontos no Corel. Est" & ChrW(225) & " tudo bem?" & vbCrLf & "Sim = criar os ficheiros e a ficha   N" & ChrW(227) & "o = cancelar", vbYesNo + vbQuestion, TITULO) = vbYes)
 End Function
 
 
@@ -676,7 +740,7 @@ Private Sub MostrarConcluido(ByVal resumo As String)
 
     If InStr(1, resumo, "consegui gravar", vbTextCompare) > 0 Then LogServico "PDF falhou (janela verde mostrada na mesma)"
     If InStr(1, resumo, "cabem", vbTextCompare) > 0 Then
-        MsgBox resumo, vbExclamation, TITULO
+        EditorLayout.EasyMsg resumo, vbExclamation, TITULO
         Exit Sub
     End If
     On Error GoTo Plano_B
@@ -688,7 +752,7 @@ Private Sub MostrarConcluido(ByVal resumo As String)
     Exit Sub
 Plano_B:
     ConcluidoModo = False
-    MsgBox "Conclu" & ChrW(237) & "do.", vbInformation, TITULO
+    EditorLayout.EasyMsg "Conclu" & ChrW(237) & "do.", vbInformation, TITULO
 End Sub
 
 ' Pergunta a sangria de CADA objeto, um a um (cada janela mostra a imagem desse objeto).
@@ -1296,13 +1360,11 @@ End Function
 Private Function ObterAlvos() As Collection
     Dim c As New Collection
     Dim s As Shape
+    ' So o que esta SELECIONADO. Sem nada selecionado devolve vazio e aparece o aviso (Pedro 01/12 13:45:
+    ' "nao quero que selecione automaticamente" - antes apanhava todos os grupos da pagina).
     If ActiveSelectionRange.Count > 0 Then
         For Each s In ActiveSelectionRange
             c.Add s
-        Next s
-    Else
-        For Each s In ActivePage.Shapes
-            If s.Type = cdrGroupShape Then c.Add s
         Next s
     End If
     Set ObterAlvos = c
@@ -1316,6 +1378,7 @@ Private Function SemMDe(ByVal i As Long) As Boolean
     If mRots(i) Then SemMDe = True
     If CorteDe(i) = "C" Then SemMDe = True
     If Entra(i, "PLOT") Then SemMDe = True
+    If Entra(i, "GRAPH") Then SemMDe = True     ' GraphTech (por configurar): sem miras
 End Function
 Private Function AfastX() As Double
     If mAfSet Then AfastX = mAfX Else AfastX = ESPACO_PECAS
@@ -1382,7 +1445,9 @@ Private Function AplicarSangriaEMiras(ByVal alvos As Collection, ByVal modo As L
                 ' uma imagem, é a própria imagem que cresce.
                 Set fundo = FundoMaior(s)
                 fundo.GetBoundingBox fx, fy, fw, fh, False
+                Set mBleedSolto = Nothing
                 CrescerFundo s, fundo, mSangria    ' vetores: refaz sempre do zero
+                Set sw = JuntarBleed(s)            ' 01/12: forma solta -> agrupa com o fundo do bleed (senao o bleed ficava para tras no rolo)
             Case MODO_PROPORCIONAL
                 f = (w + 2 * sa) / w
                 If (h + 2 * sa) / h > f Then f = (h + 2 * sa) / h
@@ -1498,6 +1563,10 @@ Private Function CrescerExteriores(ByVal s As Shape, ByVal sang As Double) As Lo
                 dup.Outline.SetNoOutline
                 dup.Name = "BleedEasy"
                 If Not atras Is Nothing Then dup.OrderBackOf atras Else dup.OrderBackOf sh
+                If s.Type <> cdrGroupShape Then
+                    If mBleedSolto Is Nothing Then Set mBleedSolto = New ShapeRange
+                    mBleedSolto.Add dup
+                End If
                 CrescerExteriores = CrescerExteriores + 1
                 LogServico "bleed " & Format(sang, "0.#") & " mm: fundo atras de " & Format(bw(i), "0") & "x" & Format(bh(i), "0") & _
                            " com " & Format(bw(i) + 2 * sang, "0") & "x" & Format(bh(i) + 2 * sang, "0")
@@ -1606,7 +1675,7 @@ Private Sub CortesNoRolo()
     For r = 1 To mPlN
         i = mPlObj(r)
         If TemLinhaCorte(mOrig(i)) Then GoTo ProxR     ' o ficheiro ja tem a sua linha de corte: nao cria uma segunda
-        If Entra(i, "CNC") Or Entra(i, "PLOT") Or Entra(i, "LASER") Then
+        If Entra(i, "CNC") Or Entra(i, "PLOT") Or Entra(i, "LASER") Or Entra(i, "GRAPH") Then   ' 01/12 15:45: GraphTech tambem leva o CutContour no plano do print
             Set pg = mPlPagina(mPlPg(r))
             If Not pg Is Nothing Then
                 Set lyr = pg.ActiveLayer
@@ -1659,27 +1728,39 @@ Private Sub CortesNoRolo()
 ProxR:
     Next r
     ' ficheiro Cut escolhido: miras da Roland so nas paginas do PRINT (rolo)
+    ' 01/12 15:40 (Pedro): decide PAGINA A PAGINA. Um plano so com pecas GraphTech NAO leva miras Roland nem cresce
+    ' (antes bastava uma peca Roland no trabalho para todos os planos levarem miras).
     Dim temPlot As Boolean, temContPrint As Boolean, gx As Double, gy As Double, gw As Double, gh As Double
+    Dim plotI() As Boolean, rr As Long
+    ReDim plotI(1 To n)
     For i = 1 To n
-        If Entra(i, "PLOT") Then temPlot = True
-        If ContOn(i) Then temContPrint = True
+        If Entra(i, "PLOT") Then plotI(i) = True
         ' peca com contorno de corte e maior que 50 cm: leva sempre miras da Roland (o corte faz-se pelas miras)
-        If mCortes(i) = "C" Then
+        If mCortes(i) = "C" And Not Entra(i, "GRAPH") Then
             gw = 0: gh = 0
             mOrig(i).GetBoundingBox gx, gy, gw, gh, False
-            If gw > 500 Or gh > 500 Then temPlot = True
+            If gw > 500 Or gh > 500 Then plotI(i) = True
         End If
     Next i
-    If temPlot Then
-        For k = 1 To mPlNPag
-            If mPlPgW(k) > 0 And Not mPlPagina(k) Is Nothing Then
+    For k = 1 To mPlNPag
+        If mPlPgW(k) > 0 And Not mPlPagina(k) Is Nothing Then
+            temPlot = False: temContPrint = False
+            For rr = 1 To mPlN
+                If mPlPg(rr) = k Then
+                    If plotI(mPlObj(rr)) Then temPlot = True
+                    If ContOn(mPlObj(rr)) Then temContPrint = True
+                End If
+            Next rr
+            If temPlot Then
                 mPlPagina(k).Activate
                 MirasEntrePlanos mPlPagina(k)
                 MirasRoland.CriarMirasRoland IIf(temContPrint, 9.5, -1)     ' com retangulo de contorno: bolas a 10 mm do retangulo (a pagina tem +0,5 mm)
                 ' a pagina do print cresce com as miras; a pagina de corte fica do tamanho original (mPlPgW/H, mPlCx/Cy nao mudam)
+            Else
+                LogServico "plano " & k & ": sem miras Roland (nenhuma peca para a Roland neste plano)"
             End If
-        Next k
-    End If
+        End If
+    Next k
     ' alinha cada linha de corte pela posicao REAL da sua peca (depois de a pagina crescer com as miras)
     Dim bx As Double, by As Double, bw As Double, bh As Double, sx As Double, sy As Double, sw2 As Double, sh2 As Double
     For r = 1 To mPlN
@@ -1905,6 +1986,42 @@ Private Sub VerPreviewCorel(ByVal sang As Double, ByVal corte As String, ByVal l
     ActiveWindow.Refresh
 End Sub
 
+' converte em curvas, se puder (sem erro se nao der: grupos, ja curvas...)
+Private Sub EmCurvas(ByVal s As Shape)
+    On Error Resume Next
+    If s Is Nothing Then Exit Sub
+    If s.Type <> cdrCurveShape And s.Type <> cdrGroupShape Then s.ConvertToCurves
+    Err.Clear
+End Sub
+' preview que falhou a meio: apaga o que ficou criado
+Private Sub ApagarRestoPrev(ByVal sr As ShapeRange, ByVal d As Shape, ByVal lc As Shape)
+    On Error Resume Next
+    If Not sr Is Nothing Then sr.Delete
+    Err.Clear
+    If Not lc Is Nothing Then lc.Delete
+    Err.Clear
+    If Not d Is Nothing Then d.Delete
+    Err.Clear
+    If Not mBleedSolto Is Nothing Then mBleedSolto.Delete: Set mBleedSolto = Nothing
+    Err.Clear
+End Sub
+
+' Forma solta com bleed: junta a forma e os fundos "BleedEasy" num grupo, para andarem sempre juntos.
+' Se nao for preciso (ja era grupo, ou nao houve fundos), devolve a propria forma.
+Private Function JuntarBleed(ByVal s As Shape) As Shape
+    Dim sr As ShapeRange, g As Shape
+    On Error Resume Next
+    Set JuntarBleed = s
+    If mBleedSolto Is Nothing Then Exit Function
+    If mBleedSolto.Count > 0 And s.Type <> cdrGroupShape Then
+        Set sr = New ShapeRange
+        sr.Add s
+        sr.AddRange mBleedSolto
+        Set g = sr.Group
+        If Not g Is Nothing Then Set JuntarBleed = g: LogServico "bleed: forma solta agrupada com o fundo do bleed"
+    End If
+    Set mBleedSolto = Nothing
+End Function
 Public Function PreviewObjeto(ByVal sang As Double, ByVal corte As String, ByVal lead As Double, _
                               ByVal semM As Boolean, ByVal temCorte As Boolean) As String
     Dim s As Shape, d As Shape, sr As ShapeRange, lc As Shape, fundo As Shape, lyr As Layer
@@ -1936,15 +2053,20 @@ Public Function PreviewObjeto(ByVal sang As Double, ByVal corte As String, ByVal
         Else
             Set fundo = FundoMaior(d)
             fundo.GetBoundingBox fx, fy, fw, fh, False
+            Set mBleedSolto = Nothing
             CrescerFundo d, fundo, sang
         End If
     End If
     Set sr = CreateShapeRange
     sr.Add d
+    If Not mBleedSolto Is Nothing Then sr.AddRange mBleedSolto: Set mBleedSolto = Nothing   ' 01/12: o bleed da forma solta tambem entra no preview
     ' no preview as linhas (miras e corte) vao proporcionais ao tamanho da peca, para se verem na janela pequena
     Dim lwP As Double, mrP As ShapeRange, ishp As Long
     lwP = w: If h > lwP Then lwP = h
     lwP = lwP / 300: If lwP < 0.25 Then lwP = 0.25
+    Dim lwV As Double                     ' linha bem visivel no preview: ~3 pixeis da imagem da janela
+    lwV = w: If h > lwV Then lwV = h
+    lwV = (lwV + 2 * Abs(sang)) / PX_PREV_JANELA * 3: If lwV < 0.3 Then lwV = 0.3
     If corte = "C" Then semM = True          ' contorno: sem miras (so a Roland), igual ao trabalho final
     If Not semM Then
         Set mrP = DesenharMiras(lyr, x, y, w, h)
@@ -1966,14 +2088,28 @@ Public Function PreviewObjeto(ByVal sang As Double, ByVal corte As String, ByVal
             Else
                 Set lc = ContornoObj(mPrevIdx, s, lead, lyr)
                 Set mPrevCutCrv = Nothing: mPrevCutKey = ""
-                If Not lc Is Nothing And Not man Then Set mPrevCutCrv = lc.Curve.GetCopy: mPrevCutKey = ck
+                If Not lc Is Nothing And Not man Then If lc.Type = cdrCurveShape Then Set mPrevCutCrv = lc.Curve.GetCopy: mPrevCutKey = ck
             End If
         End If
         If lc Is Nothing Then LogServico "preview: contorno nao calculado, uso o retangulo": Set lc = lyr.CreateRectangle(x, y + h, x + w, y)
         LinhaCorte lc
-        If Not mManterPrev Then lc.Outline.SetProperties lwP
+        If Not mManterPrev Then
+            ' 01/12 (Pedro): o corte tem de se VER no preview pequeno - linha mais grossa (~3 pixeis) e cor magenta
+            lc.Outline.SetProperties lwV
+            lc.Outline.Color.RGBAssign 236, 0, 140
+        End If
         lc.OrderToFront
         sr.Add lc
+    ElseIf sang > 0.001 And Not mManterPrev Then
+        ' 01/12 (Pedro): sem corte, o bleed tem a mesma cor do desenho e nao se via. Linha cinzenta no tamanho
+        ' real da peca: o que fica por fora dela e o bleed.
+        Dim lb As Shape
+        Set lb = lyr.CreateRectangle(x, y + h, x + w, y)
+        lb.Fill.ApplyNoFill
+        lb.Outline.SetProperties lwV * 0.6
+        lb.Outline.Color.RGBAssign 90, 90, 90
+        lb.OrderToFront
+        sr.Add lb
     End If
     mPrevN = 1 - mPrevN
     If mManterPrev Then
@@ -1984,7 +2120,10 @@ Public Function PreviewObjeto(ByVal sang As Double, ByVal corte As String, ByVal
         sr.Delete
     End If
 Fim:
-    If Err.Number <> 0 Then LogServico "preview erro: " & Err.Number & " " & Err.Description
+    If Err.Number <> 0 Then
+        LogServico "preview erro: " & Err.Number & " " & Err.Description
+        ApagarRestoPrev sr, d, lc        ' 01/12: as copias do preview ja nao ficam esquecidas no desenho
+    End If
     mSangria = ant
     ActiveDocument.Unit = und
 End Function
@@ -2087,9 +2226,11 @@ Private Function MaxPl(ByVal obj As Long) As Double
     MaxPl = MAX_PLANO_LONGO
     On Error Resume Next
     If obj < 1 Then Exit Function
-    If Not RotOn(obj) Then Exit Function
-    MaxPl = MAX_PLANO
-    If mCapO(obj) > 0 Then MaxPl = mCapO(obj)
+    If RotOn(obj) Then
+        MaxPl = MAX_PLANO
+        If mCapO(obj) > 0 Then MaxPl = mCapO(obj)
+    End If
+    If Entra(obj, "GRAPH") Or Entra(obj, "PLOT") Then If MaxPl > MAX_PLANO_GRAPH Then MaxPl = MAX_PLANO_GRAPH   ' GraphTech e Roland: planos ate 500 mm de comprimento (Pedro 01/12 13:50)
 End Function
 
 Private Function ContOn(ByVal i As Long) As Boolean
@@ -2139,7 +2280,7 @@ Private Function PlanificarPecas(ByVal pecas As Collection) As String
     Dim pl() As Long, nPl As Long, planAtual As Long, compPl() As Double, idxP() As Long, mP As Long, p As Long, iPag As Long, offPl() As Double, acc As Double, nPlTot As Long, plO() As Long, pp As Long, compO() As Double, mgb As Double, maxd As Double
     Dim rotd() As Boolean, pgW As Double, pgH As Double, ox As Double, oy As Double, objAnt As Long
     Dim cntM(0 To 24) As Long, seqM(0 To 24) As Long, gPg As Long, gg As Long, nmPg As String
-    Dim ux0 As Double, uy0 As Double, ux1 As Double, uy1 As Double, g2 As Boolean, d2 As Double, algCont As Boolean
+    Dim ux0 As Double, uy0 As Double, ux1 As Double, uy1 As Double, g2 As Boolean, d2 As Double, algCont As Boolean, algLinha As Boolean
     ReDim rotd(1 To n)
     mPlOk = False: mPlN = 0
     mPlNPag = 0
@@ -2309,13 +2450,14 @@ Private Function PlanificarPecas(ByVal pecas As Collection) As String
 
             ' tamanho da pagina: pelos objetos que lá estão (nunca mais larga que o rolo), com a margem do rolo de cada lado;
             ' com "Contorno plano" a pagina passa a ser exatamente o retangulo de contorno
-            pgW = rolos(k): pgH = comp + 2 * mg: ox = mg: oy = mg: algCont = False
+            pgW = rolos(k): pgH = comp + 2 * mg: ox = mg: oy = mg: algCont = False: algLinha = False
             g2 = False
             For i = 1 To mP
                 T = idxP(i)
                 d2 = 0
                 If mContAtivo Then
                     If ContOn(mPecaObj(T)) Then d2 = ContDist(mPecaObj(T)): algCont = True
+                    If ContOn(mPecaObj(T)) And Not Entra(mPecaObj(T), "GRAPH") Then algLinha = True   ' GraphTech: sem retangulo desenhado
                 End If
                 If Not g2 Then
                     ux0 = mg + px(T) - d2: uy0 = mg + py(T) - d2: ux1 = mg + px(T) + pw(T) + d2: uy1 = mg + py(T) + ph(T) + d2: g2 = True
@@ -2326,7 +2468,11 @@ Private Function PlanificarPecas(ByVal pecas As Collection) As String
                     If mg + py(T) + ph(T) + d2 > uy1 Then uy1 = mg + py(T) + ph(T) + d2
                 End If
             Next i
-            If algCont Then
+            If algCont And Not algLinha Then
+                ' so GraphTech: a pagina fica EXATAMENTE do tamanho do contorno (objeto + distancia), sem retangulo desenhado
+                pgW = (ux1 - ux0): pgH = (uy1 - uy0)
+                ox = mg - ux0: oy = mg - uy0
+            ElseIf algCont Then
                 pgW = (ux1 - ux0) + 1: pgH = (uy1 - uy0) + 1          ' +0,5 mm de cada lado: a linha de 1 mm fica toda dentro da pagina
                 ox = mg - ux0 + 0.5: oy = mg - uy0 + 0.5
             ElseIf g2 Then
@@ -2401,7 +2547,7 @@ Private Function PlanificarPecas(ByVal pecas As Collection) As String
                                 End If
                             End If
                         Next i
-                        If got Then DesenharContorno pg, c0 - ContDist(oo), c1 - ContDist(oo), c2 + ContDist(oo), c3 + ContDist(oo)
+                        If got And Not Entra(oo, "GRAPH") Then DesenharContorno pg, c0 - ContDist(oo), c1 - ContDist(oo), c2 + ContDist(oo), c3 + ContDist(oo)
                     End If
                   Next pp
                 Next oo
@@ -2423,7 +2569,7 @@ End Function
 
 
 Public Sub TestePDF()
-    MsgBox "Pags=" & ActiveDocument.Pages.Count & vbCrLf & ExportarPDFPartes()
+    EditorLayout.EasyMsg "Pags=" & ActiveDocument.Pages.Count & vbCrLf & ExportarPDFPartes()
 End Sub
 
 
@@ -2841,7 +2987,7 @@ Private Function ProximoNumero(Optional ByVal gravar As Boolean = True) As Strin
         n = Val(r)
         If n > 0 Then ProximoNumero = Format(n, "0000"): Exit Function
         LogServico "numero: servidor sem resposta (" & UrlEasyPrint() & ")"
-        If MsgBox("N" & ChrW(227) & "o consegui obter o n" & ChrW(250) & "mero da ficha do servidor EasyPrint." & vbCrLf & _
+        If EditorLayout.EasyMsg("N" & ChrW(227) & "o consegui obter o n" & ChrW(250) & "mero da ficha do servidor EasyPrint." & vbCrLf & _
                   "Endere" & ChrW(231) & "o: " & UrlEasyPrint() & vbCrLf & vbCrLf & _
                   "Confirme que o PC PRODU" & ChrW(199) & ChrW(195) & "O est" & ChrW(225) & " ligado e o Tailscale ativo neste PC." & vbCrLf & _
                   "Tentar de novo?  (Cancelar = n" & ChrW(227) & "o cria a ficha)", vbRetryCancel + vbExclamation, TITULO) = vbCancel Then
@@ -3206,7 +3352,9 @@ Private Sub PerguntarFolha()
     mDFicha = Now
     Set f = New frmMateriais
     LogServico "passo: janela da ficha"
-    f.Preparar PreviewJanela(), "Servi" & ChrW(231) & "o n.º " & mNumero
+    Dim pvJ As String: pvJ = PreviewJanela()
+    LogServico "preview da janela da ficha: " & IIf(Len(pvJ) = 0, "VAZIO", pvJ) & " planos=" & mPrevPagN
+    f.Preparar pvJ, "Servi" & ChrW(231) & "o n.º " & mNumero
     If Len(mInfoImp) > 0 Then f.DefinirResumo mResRolo, mResLg, mResTot, mResTot, mResAreaP, mApr, CLng(mEscala): f.DefinirPlacasM2 ListaPlacasM2()
     If mTemCache Then f.Restaurar mcMat, mcCli, mcDesc, mcEnt, mcResp, mcObs
     f.ImpObjetos = ImpObjetosTxt()       ' a impressao (vinil/laminacao) ja foi escolhida objeto a objeto
@@ -3650,7 +3798,7 @@ Private Function FolhaDeObra(ByVal resumo As String) As String
         For fsI = 1 To mOrig.Count
             If Entra(fsI, "CNC") Then fsUsa(3) = True
             If Entra(fsI, "LASER") Then fsUsa(4) = True
-            If Entra(fsI, "PLOT") Then fsUsa(5) = True
+            If Entra(fsI, "PLOT") Or Entra(fsI, "GRAPH") Then fsUsa(5) = True
         Next fsI
     End If
     For fsJ = 0 To 6
@@ -3859,6 +4007,8 @@ Private Sub EnviarParaEasyPrint(ByVal orig As Document, ByVal mat As String, ByV
                 kv = kv & o & "maquina=Laser" & vbLf
             ElseIf Entra(i, "PLOT") Then
                 kv = kv & o & "maquina=Cut" & vbLf
+            ElseIf Entra(i, "GRAPH") Then
+                kv = kv & o & "maquina=GraphTech" & vbLf
             Else
                 kv = kv & o & "maquina=CNC" & vbLf
             End If
@@ -4169,7 +4319,7 @@ Public Sub EditarFichaAntiga()
     If Not mPendD Is Nothing Then
         If Application.Documents.Count > 0 Then
             If ActiveDocument.Name = mPendDoc Then
-                If MsgBox("Continuar a edi" & ChrW(231) & ChrW(227) & "o da ficha " & mPendNum & "?" & vbCrLf & vbCrLf & "Sim = abrir as janelas com as suas altera" & ChrW(231) & ChrW(245) & "es ao desenho" & vbCrLf & "N" & ChrW(227) & "o = escolher outra ficha", vbYesNo + vbQuestion, TITULO) = vbYes Then retomar = True
+                If EditorLayout.EasyMsg("Continuar a edi" & ChrW(231) & ChrW(227) & "o da ficha " & mPendNum & "?" & vbCrLf & vbCrLf & "Sim = abrir as janelas com as suas altera" & ChrW(231) & ChrW(245) & "es ao desenho" & vbCrLf & "N" & ChrW(227) & "o = escolher outra ficha", vbYesNo + vbQuestion, TITULO) = vbYes Then retomar = True
             End If
         End If
         If Not retomar Then Set mPendD = Nothing
@@ -4210,7 +4360,7 @@ Public Sub EditarFichaAntiga()
     End If
     lista = HttpGetTxt(UrlEasyPrint() & "/api/fichas.txt")
     LogServico "EDITAR: servidor " & UrlEasyPrint() & " (" & Len(lista) & " caracteres)"
-    If Len(lista) = 0 Then MsgBox "N" & ChrW(227) & "o consegui ligar ao EasyPrint (servidor desligado ou endere" & ChrW(231) & "o errado)." & vbCrLf & "Endere" & ChrW(231) & "o usado: " & UrlEasyPrint(), vbExclamation, TITULO: Exit Sub
+    If Len(lista) = 0 Then EditorLayout.EasyMsg "N" & ChrW(227) & "o consegui ligar ao EasyPrint (servidor desligado ou endere" & ChrW(231) & "o errado)." & vbCrLf & "Endere" & ChrW(231) & "o usado: " & UrlEasyPrint(), vbExclamation, TITULO: Exit Sub
     For Each ln In Split(Replace(lista, vbCr, ""), vbLf)
         p = Split(ln, "|")
         If UBound(p) >= 4 Then
@@ -4220,23 +4370,23 @@ Public Sub EditarFichaAntiga()
             End If
         End If
     Next ln
-    If k = 0 Then MsgBox "Ainda n" & ChrW(227) & "o h" & ChrW(225) & " fichas com o desenho Corel ligado." & vbCrLf & "(Grave o desenho .cdr antes de carregar em Finalizar.)", vbInformation, TITULO: Exit Sub
+    If k = 0 Then EditorLayout.EasyMsg "Ainda n" & ChrW(227) & "o h" & ChrW(225) & " fichas com o desenho Corel ligado." & vbCrLf & "(Grave o desenho .cdr antes de carregar em Finalizar.)", vbInformation, TITULO: Exit Sub
     sel = EscolherFichaTabela(lista)
     If sel = "#ERRO#" Then sel = InputBox("Fichas com desenho Corel (mais recentes):" & vbCrLf & vbCrLf & txt & vbCrLf & "Escreva o n" & ChrW(250) & "mero da ficha a editar:", TITULO)
     num = Trim$(sel)
     If Len(num) = 0 Or Val(num) <= 0 Then Exit Sub
     num = CStr(CLng(Val(num)))
     kv = HttpGetTxt(UrlEasyPrint() & "/api/fichas/" & num & "/kv.txt")
-    If Len(kv) = 0 Then MsgBox "Ficha " & num & " n" & ChrW(227) & "o encontrada no EasyPrint.", vbExclamation, TITULO: Exit Sub
+    If Len(kv) = 0 Then EditorLayout.EasyMsg "Ficha " & num & " n" & ChrW(227) & "o encontrada no EasyPrint.", vbExclamation, TITULO: Exit Sub
     Set d = KvParse(kv)
     corel = DV(d, "ficheiro_corel")
     mPdfAnt = DV(d, "ficheiro_pdf"): mEditOk = False
     tIni = Now
-    If Len(corel) = 0 Then MsgBox "Esta ficha n" & ChrW(227) & "o tem o desenho Corel ligado.", vbExclamation, TITULO: Exit Sub
+    If Len(corel) = 0 Then EditorLayout.EasyMsg "Esta ficha n" & ChrW(227) & "o tem o desenho Corel ligado.", vbExclamation, TITULO: Exit Sub
     Dim tLoc As String
     If Len(Dir(corel)) = 0 Then
         tLoc = LocalizarDesenho(corel)
-        If Len(tLoc) = 0 Then MsgBox "N" & ChrW(227) & "o encontro o desenho:" & vbCrLf & corel & vbCrLf & vbCrLf & "(procurei tamb" & ChrW(233) & "m no Ambiente de Trabalho e nos Documentos deste PC)", vbExclamation, TITULO: Exit Sub
+        If Len(tLoc) = 0 Then EditorLayout.EasyMsg "N" & ChrW(227) & "o encontro o desenho:" & vbCrLf & corel & vbCrLf & vbCrLf & "(procurei tamb" & ChrW(233) & "m no Ambiente de Trabalho e nos Documentos deste PC)", vbExclamation, TITULO: Exit Sub
         corel = tLoc
     End If
     ' --- se o ficheiro aberto esta em branco: copia para la so as pecas da ficha (nao abre o desenho todo) ---
@@ -4304,7 +4454,7 @@ Public Sub EditarFichaAntiga()
             srS.Add alvos(i)
         Next i
         srS.CreateSelection
-        MsgBox "As pe" & ChrW(231) & "as da ficha " & num & " j" & ChrW(225) & " est" & ChrW(227) & "o no desenho." & vbCrLf & vbCrLf & "1) Fa" & ChrW(231) & "a agora as altera" & ChrW(231) & ChrW(245) & "es (cores, tamanhos, imagem...)." & vbCrLf & "2) Depois carregue em EASY " & ChrW(8594) & " EDITAR para continuar: as janelas abrem j" & ChrW(225) & " preenchidas e o n" & ChrW(250) & "mero da ficha mant" & ChrW(233) & "m-se.", vbInformation, TITULO
+        EditorLayout.EasyMsg "As pe" & ChrW(231) & "as da ficha " & num & " j" & ChrW(225) & " est" & ChrW(227) & "o no desenho." & vbCrLf & vbCrLf & "1) Fa" & ChrW(231) & "a agora as altera" & ChrW(231) & ChrW(245) & "es (cores, tamanhos, imagem...)." & vbCrLf & "2) Depois carregue em EASY " & ChrW(8594) & " EDITAR para continuar: as janelas abrem j" & ChrW(225) & " preenchidas e o n" & ChrW(250) & "mero da ficha mant" & ChrW(233) & "m-se.", vbInformation, TITULO
         Exit Sub
     End If
     ' trabalha numa copia: o desenho original nao e tocado
@@ -4370,8 +4520,8 @@ Public Sub EditarFichaAntiga()
     End If
     n = alvos.Count
 PosAlvos:
-    If n = 0 Then MsgBox "N" & ChrW(227) & "o encontrei objetos na p" & ChrW(225) & "gina 1 do desenho.", vbExclamation, TITULO: Exit Sub
-    If nk <> n Then MsgBox "A ficha tinha " & nk & " pe" & ChrW(231) & "a(s), mas n" & ChrW(227) & "o consegui identific" & ChrW(225) & "-las pelas medidas no desenho." & vbCrLf & "Vou abrir os " & n & " objetos da p" & ChrW(225) & "gina 1; confirme nas janelas.", vbInformation, TITULO
+    If n = 0 Then EditorLayout.EasyMsg "N" & ChrW(227) & "o encontrei objetos na p" & ChrW(225) & "gina 1 do desenho.", vbExclamation, TITULO: Exit Sub
+    If nk <> n Then EditorLayout.EasyMsg "A ficha tinha " & nk & " pe" & ChrW(231) & "a(s), mas n" & ChrW(227) & "o consegui identific" & ChrW(225) & "-las pelas medidas no desenho." & vbCrLf & "Vou abrir os " & n & " objetos da p" & ChrW(225) & "gina 1; confirme nas janelas.", vbInformation, TITULO
     ReDim mLista(1 To n): ReDim mPlacas(1 To n): ReDim mDescs(1 To n): ReDim mQtd(1 To n): ReDim mCortes(1 To n): ReDim mLeads(1 To n): ReDim mDests(1 To n): ReDim mCores(1 To n): ReDim mSemM(1 To n): ReDim mContP(1 To n): ReDim mContD(1 To n): ReDim mTraceT(1 To n): ReDim mManShp(1 To n): ReDim mManDx(1 To n): ReDim mManDy(1 To n): ReDim mRots(1 To n): ReDim mCapO(1 To n): ReDim mPrevObj(1 To n): ReDim mVin(1 To n): ReDim mLam(1 To n): ReDim mBlAp(1 To n): ReDim mCanto(1 To n)
     For i = 1 To n
         If i <= nk Then
@@ -4403,6 +4553,7 @@ PosAlvos:
             Select Case DV(d, o & "maquina")
                 Case "Laser": mDests(i) = "LASER"
                 Case "Cut": mDests(i) = "PLOT"
+                Case "GraphTech": mDests(i) = "GRAPH"
                 Case "CNC": mDests(i) = "CNC"
             End Select
             mLeads(i) = Val(DV(d, o & "lead"))
@@ -4453,7 +4604,7 @@ PosAlvos:
     Exit Sub
 Erro:
     mEditar = False: mEditNum = ""
-    MsgBox "Editar ficha: " & Err.Description, vbCritical, TITULO
+    EditorLayout.EasyMsg "Editar ficha: " & Err.Description, vbCritical, TITULO
 End Sub
 
 ' Resumo das placas para a folha de obra: por tipo (PVC 3/5/8 mm, DBOND, Alveolar), pecas e m2 (medida real, sem bleed)
@@ -4950,16 +5101,18 @@ End Function
 
 ' O objeto i vai para o ficheiro dest? PLOT = contorno marcado como Plot; CNC = placas (exceto as do Plot)
 Private Function Entra(ByVal i As Long, ByVal dest As String) As Boolean
-    Dim d As String, hp As Boolean, hl As Boolean
+    Dim d As String, hp As Boolean, hl As Boolean, hg As Boolean
     On Error Resume Next
     d = mDests(i)
-    hp = (InStr(d, "PLOT") > 0): hl = (InStr(d, "LASER") > 0)
+    hp = (InStr(d, "PLOT") > 0): hl = (InStr(d, "LASER") > 0): hg = (InStr(d, "GRAPH") > 0)
     If dest = "PLOT" Then
         Entra = (TemCorte(i) And hp)
     ElseIf dest = "LASER" Then
         Entra = (TemCorte(i) And hl)
+    ElseIf dest = "GRAPH" Then
+        Entra = (TemCorte(i) And hg)
     Else      ' CNC: marcado CNC, ou sem destino escolhido (por defeito)
-        Entra = (TemCorte(i) And ((InStr(d, "CNC") > 0) Or (Not hp And Not hl)))
+        Entra = (TemCorte(i) And ((InStr(d, "CNC") > 0) Or (Not hp And Not hl And Not hg)))
     End If
 End Function
 ' Corte escolhido para o objeto i ("R" se nao houver escolha)
@@ -5166,6 +5319,7 @@ Private Function ContornoVetor(ByVal src As Shape, ByVal lead As Double, ByVal l
         On Error GoTo Erro
     End If
     b.Fill.ApplyNoFill
+    EmCurvas b                  ' 01/12: forma simples (retangulo, elipse...) sozinha vinha sem curva -> o preview dava erro
     LogServico "corte por soldadura de vetores: " & lst.Count & " formas, lead " & Format(lead, "0.#") & _
                " mm" & IIf(soldou, " (weld)", " (boundary)")
     Set ContornoVetor = b
@@ -5524,7 +5678,7 @@ Public Sub BarraCriar(ByVal frm As Object, ByVal titulo As String, ByVal desloca
     End If
     Set lf = frm.Controls.Add("Forms.Label.1", "tit_fundo", True)
     With lf
-        .Left = 0: .Top = 0: .Width = w: .Height = BarraHF(frm)
+        .Left = -6: .Top = -6: .Width = w * 2 + 40: .Height = BarraHF(frm) + 6   ' passa um pouco para fora: nunca fica uma tira branca em cima/a direita (01/12)
         .BackStyle = 1: .BackColor = &HC7FF&: .BorderStyle = 0: .SpecialEffect = 0
         .Caption = ""
     End With
@@ -5596,9 +5750,10 @@ Public Sub BarraCortar(ByVal frm As Object)
     st = GetWindowLongPtrA(h, -16)
     st = st And Not &HC40000                               ' tira WS_CAPTION e moldura de redimensionar
     SetWindowLongPtrA h, -16, st
+    st = GetWindowLongPtrA(h, -20)                         ' estilo estendido: tira a moldura clara a volta (DLGMODALFRAME, WINDOWEDGE,
+    SetWindowLongPtrA h, -20, st And Not &H20301           ' CLIENTEDGE, STATICEDGE) - era a tira branca a volta das janelas (01/12)
     SetWindowPos h, 0, rw.Left + bx, rw.Top + ty, rc.Right, rc.Bottom, &H24 Or &H20     ' NOZORDER|NOACTIVATE|FRAMECHANGED
-    rg = CreateRoundRectRgn(0, 0, rc.Right + 1, rc.Bottom + 1, 12, 12)
-    If rg <> 0 Then rr = SetWindowRgn(h, rg, 1)
+    CantosEasy h, rc.Right, rc.Bottom
     BarraLog "  rg=" & rg & " ret=" & rr & " err=" & Err.LastDllError & " h=" & h
 Fim:
 End Sub
@@ -5795,9 +5950,11 @@ End Function
 ' (a janela SERVICOS mostra um bloco por material)
 Private Sub CalcularMateriais()
     Dim i As Long, g As Long, o As Long, und As cdrUnit, rp As Long, hp As Double, wp As Double
+    Dim lst() As String, nImg() As Long, pv As String, r As Long, pj As String
     On Error Resume Next
     If mMatN < 1 Then Exit Sub
     ReDim mMatPl(1 To mMatN): ReDim mMatComp(1 To mMatN): ReDim mMatLarg(1 To mMatN): ReDim mMatPrev(1 To mMatN)
+    ReDim lst(1 To mMatN): ReDim nImg(1 To mMatN)
     und = ActiveDocument.Unit: ActiveDocument.Unit = cdrMillimeter
     For i = 2 To ActiveDocument.Pages.Count
         o = ObjDaPagina(i)
@@ -5810,10 +5967,40 @@ Private Sub CalcularMateriais()
             mMatComp(g) = mMatComp(g) + hp * rp
             If wp > mMatLarg(g) Then mMatLarg(g) = wp
             If Len(mMatPrev(g)) = 0 Then mMatPrev(g) = PrevDaPagina(i)
+            ' 01/12 (Pedro): o preview do material mostra cada plano diferente UMA vez, um por baixo do outro
+            ' (uma imagem por pagina, sem repetir pelas copias; no maximo 30 imagens)
+            pv = PrevDaPagina(i)
+            If Len(pv) > 0 Then
+                If Len(Dir(pv)) > 0 Then
+                    If nImg(g) < 30 Then lst(g) = lst(g) & IIf(Len(lst(g)) > 0, ",", "") & "'" & pv & "'": nImg(g) = nImg(g) + 1
+                End If
+            End If
         End If
     Next i
     ActiveDocument.Unit = und
+    For g = 1 To mMatN
+        If nImg(g) >= 2 Then
+            pj = JuntarImagens(lst(g), "mutoh_mat" & g)
+            If Len(pj) > 0 Then mMatPrev(g) = pj
+            LogServico "preview do material " & g & ": " & nImg(g) & " planos diferentes juntos" & IIf(Len(pj) = 0, " (FALHOU, fica so o 1.o)", "")
+        End If
+    Next g
 End Sub
+
+' Junta varias imagens (lista "'a.jpg','b.jpg'") numa so, umas por baixo das outras. Devolve "" se falhar.
+Private Function JuntarImagens(ByVal lista As String, ByVal nome As String) As String
+    Dim outp As String, ps As String
+    On Error GoTo Fim
+    outp = Environ("TEMP") & "\" & nome & "_" & Format(Now, "hhnnss") & ".jpg"
+    ps = "Add-Type -AssemblyName System.Drawing; $f=@(" & lista & "); $im=@($f | ForEach-Object { [Drawing.Image]::FromFile($_) }); " & _
+         "$g=24; $w=($im | Measure-Object -Property Width -Maximum).Maximum; $h=($im | Measure-Object -Property Height -Sum).Sum + $g*($im.Count-1); " & _
+         "$b=New-Object Drawing.Bitmap ([int]$w),([int]$h); $gr=[Drawing.Graphics]::FromImage($b); $gr.Clear([Drawing.Color]::White); $y=0; " & _
+         "foreach($i in $im){ $gr.DrawImage($i,[int](($w-$i.Width)/2),[int]$y,$i.Width,$i.Height); $y+=$i.Height+$g }; " & _
+         "$b.Save('" & outp & "',[Drawing.Imaging.ImageFormat]::Jpeg); $gr.Dispose(); $b.Dispose(); $im | ForEach-Object { $_.Dispose() }"
+    CreateObject("WScript.Shell").Run "powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command """ & ps & """", 0, True
+    If Len(Dir(outp)) > 0 Then JuntarImagens = outp
+Fim:
+End Function
 
 Public Function NMateriais() As Long
     NMateriais = mMatN
@@ -5914,11 +6101,23 @@ End Function
 
 ' Volta a recortar (cantos redondos) uma janela sem barra do Windows depois de ela mudar de tamanho
 Public Sub RefazerRegiao(ByVal frm As Object)
-    Dim h As LongPtr, rw As RECT, rg As LongPtr
+    Dim h As LongPtr, rw As RECT
     On Error Resume Next
     h = FindWindowA(vbNullString, frm.Caption)
     If h = 0 Then Exit Sub
     GetWindowRect h, rw
-    rg = CreateRoundRectRgn(0, 0, rw.Right - rw.Left + 1, rw.Bottom - rw.Top + 1, 12, 12)
+    CantosEasy h, rw.Right - rw.Left, rw.Bottom - rw.Top
+End Sub
+
+' CANTOS REDONDOS + SOMBRA de todas as janelas do EASY sem barra do Windows (menu, concluido, rever, objeto...).
+' Um so sitio para todas: o Windows 11 arredonda os cantos e poe a sombra (lisos, sem serrilhado). No Windows 10
+' (nao ha cantos do Windows) recorta a janela com cantos redondos como antes.
+Public Sub CantosEasy(ByVal h As LongPtr, ByVal ww As Long, ByVal hh As Long)
+    Dim rg As LongPtr
+    On Error Resume Next
+    If h = 0 Then Exit Sub
+    ' (01/12 04:38: os cantos do proprio Windows 11 NAO pegam nestas janelas sem moldura - ficavam quadradas)
+    SetClassLongBP h, -26, GetClassLongBP(h, -26) Or &H20000          ' sombra (CS_DROPSHADOW): segue a forma recortada
+    rg = CreateRoundRectRgn(0, 0, ww + 1, hh + 1, 48, 48)              ' cantos redondos sempre
     If rg <> 0 Then SetWindowRgn h, rg, 1
 End Sub
