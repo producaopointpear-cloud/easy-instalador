@@ -16,11 +16,12 @@ $logI = Join-Path $Dados 'instalar-agora.log'
 function Reg($t) { try { Add-Content -LiteralPath (Join-Path $Dados 'atualizacao-pendente.log') -Value ((Get-Date -f 'yyyy-MM-dd HH:mm:ss') + ' | ' + $t) } catch { } }
 function Adiar { try { Set-Content -LiteralPath (Join-Path $Dados 'adiar-atualizacao.txt') -Value ((Get-Date).AddHours(1).ToString('yyyyMMddHHmm')) -Encoding ASCII } catch { } }
 
-$j = NovaJanelaEasy -Titulo 'EASY PRINT' -Largura 380 -Altura 200 -Canto
+$j = NovaJanelaEasy -Titulo 'EASY PRINT' -Largura 400 -Altura 250 -Canto
 $f = $j.Form; $txt = $j.Texto
-$txt.Text = "Há uma atualização do EASY PRINT$vTxt.`n`nPara a instalar, o CorelDRAW fecha e volta a abrir (1 a 2 minutos). Grave o seu trabalho antes."
-$bOk = BotaoEasy $j 'Atualizar agora' 12 172
-$bDepois = BotaoEasy $j 'Daqui a 1 hora' 196 172
+$TXT_INICIO = "Há uma atualização do EASY PRINT$vTxt.`n`nPara atualizar, o CorelDRAW tem de FECHAR durante 1 a 2 minutos.`nSe está a meio de um trabalho, escolha Daqui a 1 hora."
+$txt.Text = $TXT_INICIO
+$bOk = BotaoEasy $j 'Atualizar agora' 12 182
+$bDepois = BotaoEasy $j 'Daqui a 1 hora' 206 182
 $f.Add_FormClosing({ if ($script:estado -eq 'inicio') { Adiar; Reg 'fechada sem escolher: adiada 1 hora' } })
 
 $bDepois.Add_Click({ Adiar; Reg 'adiada 1 hora'; $script:estado = 'adiada'; $f.Close() })
@@ -32,7 +33,7 @@ $tm.Add_Tick({
         'fechar' {
             if (@(Get-Process CorelDRW -ErrorAction SilentlyContinue).Count -eq 0) {
                 $script:estado = 'instalar'
-                $txt.Text = "A instalar o EASY PRINT$vTxt.`n`nAguarde 1 a 2 minutos, sem abrir o CorelDRAW."
+                $txt.Text = "A atualizar o EASY PRINT$vTxt.`n`nNÃO abra nem mexa no CorelDRAW.`nEle volta a abrir sozinho daqui a 1 a 2 minutos."
                 Reg 'Corel fechado: a instalar'
                 Remove-Item -LiteralPath $logI -Force -ErrorAction SilentlyContinue   # o registo antigo dizia "EASY instalado" e enganava
                 $script:inicioInst = Get-Date
@@ -41,8 +42,8 @@ $tm.Add_Tick({
                 if (-not $script:proc) { Reg ('nao consegui correr ' + $scr) }
             } elseif (((Get-Date) - $script:t0).TotalMinutes -gt 10) {
                 $script:estado = 'inicio'
-                $txt.Text = "O CorelDRAW não fechou.`n`nGrave o trabalho, feche o CorelDRAW e carregue outra vez em Atualizar agora."
-                $bOk.Visible = $true; $bDepois.Visible = $true
+                $txt.Text = "O CorelDRAW não fechou.`n`nGrave o trabalho, feche o CorelDRAW e carregue outra vez em Já gravei, atualizar."
+                $bSim.Visible = $true; $bVoltar.Visible = $true
                 Reg 'o Corel nao fechou em 10 min'
             }
         }
@@ -60,12 +61,23 @@ $tm.Add_Tick({
         'fim' { if (((Get-Date) - $script:t0).TotalSeconds -gt 10) { $tm.Stop(); $f.Close() } }
     }
 })
+# 1.o clique: AVISO antes de fechar o Corel (a pessoa pode estar a meio de um trabalho) -> confirmar ou voltar
+$bSim = BotaoEasy $j 'Já gravei, atualizar' 12 182 186; $bSim.Visible = $false
+$bVoltar = BotaoEasy $j 'Voltar' 206 182 120; $bVoltar.Visible = $false
 $bOk.Add_Click({
+    $bOk.Visible = $false; $bDepois.Visible = $false; $bSim.Visible = $true; $bVoltar.Visible = $true
+    $txt.Text = "ATENÇÃO: o CorelDRAW vai FECHAR agora.`n`nGrave o seu trabalho no CorelDRAW antes de continuar.`nDurante a atualização não abra nem mexa no CorelDRAW."
+})
+$bVoltar.Add_Click({
+    $bSim.Visible = $false; $bVoltar.Visible = $false; $bOk.Visible = $true; $bDepois.Visible = $true
+    $txt.Text = $TXT_INICIO
+})
+$bSim.Add_Click({
     $p = @(Get-Process CorelDRW -ErrorAction SilentlyContinue)
     if ($p.Count -gt 0 -and $p[0].Path) { $script:exe = $p[0].Path }
-    $bOk.Visible = $false; $bDepois.Visible = $false
-    $txt.Text = "A fechar o CorelDRAW...`n`nSe o CorelDRAW perguntar, grave o seu trabalho."
-    Reg 'Atualizar agora'
+    $bSim.Visible = $false; $bVoltar.Visible = $false
+    $txt.Text = "A fechar o CorelDRAW...`n`nSe o CorelDRAW perguntar se quer gravar, responda.`nNão abra o CorelDRAW até ele voltar a abrir sozinho."
+    Reg 'Atualizar agora (confirmado)'
     foreach ($x in $p) { [void]$x.CloseMainWindow() }
     $script:t0 = Get-Date; $script:estado = 'fechar'
     $tm.Start()
