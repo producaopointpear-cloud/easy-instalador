@@ -122,6 +122,26 @@ try {
     if ($local -and $difPasta.Count -gt 0) { [void]$problemas.Add('Pasta do instalador diferente do GitHub: ' + ($difPasta -join ', ')) }
     $porInstalar = if ($difCorel.Count -gt 0) { 'sim: ' + ($difCorel -join ', ') + ' (instala ao abrir o Corel)' } else { 'nao (o Corel tem a versao do GitHub)' }
 
+    # ---------- 2c) INSTALAR COM O COREL FECHADO (02/12, pedido do Pedro) ----------
+    # Instalar o EASY por cima de si proprio com o Corel aberto deixava o Corel parado (era preciso fecha-lo no
+    # Gestor de Tarefas e abrir outra vez). Agora, quando ha versao nova e o Corel esta FECHADO, instala-a aqui com o
+    # InstalarAuto.ps1 (abre o Corel, instala e volta a fecha-lo). So uma tentativa por versao (auto-instalar.txt).
+    if (-not $SoVer -and $difCorel.Count -gt 0 -and $local -and $vPasta -eq $vGit -and -not (Get-Process CorelDRW -ErrorAction SilentlyContinue)) {
+        $fa = Join-Path $dados 'auto-instalar.txt'
+        $tentada = if (Test-Path -LiteralPath $fa) { [string](Get-Content -LiteralPath $fa -TotalCount 1) } else { '' }
+        $lockI = Join-Path $env:TEMP 'easy_instalador.lock'
+        $lockVivo = (Test-Path -LiteralPath $lockI) -and (((Get-Date) - (Get-Item -LiteralPath $lockI).LastWriteTime).TotalMinutes -lt 15)
+        $scrI = Join-Path $local 'InstalarAuto.ps1'
+        if ($tentada.Trim() -ne $vGit -and -not $lockVivo -and (Test-Path -LiteralPath $scrI)) {
+            Set-Content -LiteralPath $fa -Value $vGit -Encoding ASCII
+            $logI = Join-Path $dados 'instalar-agora.log'
+            $cmdI = "& '" + $scrI + "' *>&1 | Out-File -LiteralPath '" + $logI + "' -Encoding UTF8"
+            Start-Process powershell.exe -WindowStyle Hidden -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', $cmdI
+            [void]$correcoes.Add('Versao nova a instalar no Corel com o Corel fechado (' + $vGit + ')')
+            Reg "instalacao automatica com o Corel fechado: $vGit"
+        }
+    }
+
     function Ultimas($f, [int]$n) { if (Test-Path -LiteralPath $f) { @(Get-Content -LiteralPath $f -Tail $n -ErrorAction SilentlyContinue) } else { @() } }
     $versaoCorel = ''
     foreach ($l in (Ultimas (Join-Path $dados 'verificacao.log') 10)) { if ($l -match '(CorelDRAW Version [0-9.]+)') { $versaoCorel = $Matches[1] } }
