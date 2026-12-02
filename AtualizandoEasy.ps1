@@ -1,4 +1,4 @@
-# Janela "EASY PRINT - a atualizar" (02/12/2026, pedido do Pedro).
+﻿# Janela "EASY PRINT - a atualizar" (02/12/2026, pedido do Pedro).
 # O EASY corre-a (sem esperar por ela) quando se instala uma versao nova com o Corel aberto. Fica num canto do ecra,
 # por cima das outras janelas mas sem tirar o foco ao Corel, e a barra avanca com os passos que o EASY escreve em
 # instalacao_passos.log. No fim diz "atualizado" e fecha-se sozinha. Nunca prende o Corel: e um programa a parte.
@@ -37,8 +37,8 @@ $tm.Add_Tick({
     if (-not $script:fim -and $acabou) {
         $script:fim = Get-Date
         $pb.Value = $pb.Maximum
-        if ($acabou -match 'fim \(instalado\)') { $txt.Text = 'EASY PRINT atualizado' + $(if ($Versao) { " (v$Versao)" } else { '' }) + '.' + "`n" + 'Carregue outra vez em SERVICO para continuar.' }
-        else { $txt.Text = 'A atualizacao do EASY PRINT nao acabou bem.' + "`n" + 'Feche e volte a abrir o CorelDRAW.' }
+        if ($acabou -match 'fim \(instalado\)') { $txt.Text = 'EASY PRINT atualizado' + $(if ($Versao) { " (v$Versao)" } else { '' }) + '.' + "`n" + 'Carregue outra vez em SERVIÇO para continuar.' }
+        else { $txt.Text = 'A atualização do EASY PRINT não acabou bem.' + "`n" + 'Feche e volte a abrir o CorelDRAW.' }
     }
     if ($script:fim -and ((Get-Date) - $script:fim).TotalSeconds -gt 6) { $tm.Stop(); $f.Close() }
     if (((Get-Date) - $t0).TotalSeconds -gt 240) { $tm.Stop(); $f.Close() }

@@ -120,7 +120,7 @@ try {
     $difPasta = Diferentes $local
     $difCorel = Diferentes $dados
     if ($local -and $difPasta.Count -gt 0) { [void]$problemas.Add('Pasta do instalador diferente do GitHub: ' + ($difPasta -join ', ')) }
-    $porInstalar = if ($difCorel.Count -gt 0) { 'sim: ' + ($difCorel -join ', ') + ' (instala-se sozinha com o Corel fechado e o PC parado 15 min)' } else { 'nao (o Corel tem a versao do GitHub)' }
+    $porInstalar = if ($difCorel.Count -gt 0) { 'sim: ' + ($difCorel -join ', ') + ' (pergunta para atualizar; ou instala-se sozinha com o Corel fechado)' } else { 'nao (o Corel tem a versao do GitHub)' }
 
     # ---------- 2b0) O EASY NUNCA SE INSTALA DENTRO DE UM COREL ABERTO (02/12 22:50, Pedro: "o Corel nao pode parar") ----------
     # O EASY que ja esta no Corel (versoes antigas incluidas) nao instala nada enquanto existir %TEMP%\easy_instalador.lock
@@ -163,6 +163,20 @@ try {
             Start-Process powershell.exe -WindowStyle Hidden -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', $cmdI
             [void]$correcoes.Add('Versao nova a instalar no Corel com o Corel fechado (' + $vGit + ')')
             Reg "instalacao automatica com o Corel fechado: $vGit"
+        }
+    }
+
+    # ---------- 2d) VERSAO NOVA COM O COREL ABERTO (02/12 23:00, Pedro: "quero que atualize logo") ----------
+    # Pergunta numa janela do EASY: [Atualizar agora] fecha o Corel (pergunta se quer gravar), instala e volta a abri-lo;
+    # [Daqui a 1 hora] volta a perguntar depois (C:\EASY\Dados\adiar-atualizacao.txt). So uma janela de cada vez.
+    if (-not $SoVer -and $difCorel.Count -gt 0 -and $local -and $vPasta -eq $vGit -and @(Get-Process CorelDRW -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 }).Count) {
+        $fad = Join-Path $dados 'adiar-atualizacao.txt'
+        $adiado = $false
+        if (Test-Path -LiteralPath $fad) { try { $adiado = [datetime]::ParseExact(([string](Get-Content -LiteralPath $fad -TotalCount 1)).Trim(), 'yyyyMMddHHmm', $null) -gt (Get-Date) } catch { } }
+        $scrP = Join-Path $local 'AtualizacaoPendente.ps1'
+        if (-not $adiado -and (Test-Path -LiteralPath $scrP)) {
+            $nvP = ''; try { $nvP = ([string](Get-Content -LiteralPath (Join-Path $inst 'versao.txt') -TotalCount 1)).Trim() } catch { }
+            Start-Process powershell.exe -WindowStyle Hidden -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $scrP + '"'), '-Local', ('"' + $local + '"'), '-Dados', ('"' + $dados + '"'), '-Versao', $nvP
         }
     }
 
