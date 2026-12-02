@@ -34,9 +34,11 @@ $tm.Add_Tick({
                 $script:estado = 'instalar'
                 $txt.Text = "A instalar o EASY PRINT$vTxt.`n`nAguarde 1 a 2 minutos, sem abrir o CorelDRAW."
                 Reg 'Corel fechado: a instalar'
+                Remove-Item -LiteralPath $logI -Force -ErrorAction SilentlyContinue   # o registo antigo dizia "EASY instalado" e enganava
+                $script:inicioInst = Get-Date
                 $scr = Join-Path $Local 'InstalarAuto.ps1'
-                $cmd = "& '" + $scr + "' *>&1 | Out-File -LiteralPath '" + $logI + "' -Encoding UTF8"
-                $script:proc = Start-Process powershell.exe -WindowStyle Hidden -PassThru -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', $cmd
+                $script:proc = Start-Process powershell.exe -NoNewWindow -PassThru -RedirectStandardOutput $logI -RedirectStandardError ($logI + '.erros') -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $scr + '"')
+                if (-not $script:proc) { Reg ('nao consegui correr ' + $scr) }
             } elseif (((Get-Date) - $script:t0).TotalMinutes -gt 10) {
                 $script:estado = 'inicio'
                 $txt.Text = "O CorelDRAW não fechou.`n`nGrave o trabalho, feche o CorelDRAW e carregue outra vez em Atualizar agora."
@@ -45,9 +47,10 @@ $tm.Add_Tick({
             }
         }
         'instalar' {
-            if ($script:proc.HasExited) {
+            if (-not $script:proc -or $script:proc.HasExited) {
                 $script:estado = 'fim'
-                $ok = (Get-Content -LiteralPath $logI -ErrorAction SilentlyContinue | Select-String 'EASY instalado') -ne $null
+                if ($script:proc) { Reg ('InstalarAuto terminou (codigo ' + $script:proc.ExitCode + ')') }
+                $ok = (Test-Path -LiteralPath $logI) -and ((Get-Item -LiteralPath $logI).LastWriteTime -ge $script:inicioInst) -and ((Get-Content -LiteralPath $logI -ErrorAction SilentlyContinue | Select-String 'EASY instalado') -ne $null)
                 if ($script:exe -and -not (Get-Process CorelDRW -ErrorAction SilentlyContinue)) { Start-Process $script:exe }
                 if ($ok) { $txt.Text = "EASY PRINT atualizado$vTxt.`n`nO CorelDRAW está a abrir."; Reg 'instalado' }
                 else { $txt.Text = "A atualização não acabou bem.`n`nO CorelDRAW está a abrir com a versão anterior."; Reg 'falhou (ver instalar-agora.log)' }

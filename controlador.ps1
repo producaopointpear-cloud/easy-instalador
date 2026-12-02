@@ -250,7 +250,7 @@ try {
     [void]$t.Add('QUEDAS DO COREL (24 h, registo do Windows):'); if ($quedas.Count) { $quedas | ForEach-Object { [void]$t.Add("- $_") } } else { [void]$t.Add('- nenhuma') }
     [void]$t.Add('CONTROLADOR (ultimas linhas):'); $hist | ForEach-Object { [void]$t.Add("  $_") }
     [void]$t.Add('')
-    foreach ($par in @(@('sincronizar.log', 12), @('verificacao.log', 8), @('instalacao_passos.log', 25), @('instalar-agora.log', 10), @('atualizar-github.log', 6), @('servico.log', 25))) {
+    foreach ($par in @(@('sincronizar.log', 12), @('verificacao.log', 8), @('instalacao_passos.log', 25), @('instalar-agora.log', 10), @('atualizacao-pendente.log', 8), @('atualizar-github.log', 6), @('servico.log', 25))) {
         $ls = Ultimas (Join-Path $dados $par[0]) $par[1]
         if ($ls.Count) { [void]$t.Add('== ' + $par[0] + ' =='); $ls | ForEach-Object { [void]$t.Add("  $_") } }
     }

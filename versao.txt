@@ -1,2 +1,2 @@
-202612022305
+202612022320
 Numero da versao publicada do EASY (aaaammddhhnn). Sobe sozinho (sincronizar.ps1) cada vez que um PC administrador envia uma alteracao.

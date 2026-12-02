@@ -1,6 +1,6 @@
 ﻿# DESIGN DAS JANELAS DO EASY PRINT (regra do Pedro, 02/12/2026): TODAS as janelas do EASY usam isto, nunca a janela
 # normal do Windows. Igual ao frmAviso do Corel:
-#   fundo cinzento clarinho (#E4E4E4), barra de cima AMARELA (#FFC700) com o titulo a PRETO e o X,
+#   fundo cinzento clarinho (#E4E4E4), barra de cima AMARELA (#FFC700) com o titulo a PRETO a ESQUERDA, o - e o X,
 #   caixa BRANCA com contorno cinzento (#C8C8C8) e cantos redondos com o texto, botoes PRETOS redondos com letras AMARELAS.
 # Uso (noutro .ps1 da mesma pasta):  $je = @((Join-Path $PSScriptRoot 'JanelaEasy.ps1'), ('C:\EASY\Instalador Servi' + [char]0x00E7 + 'os\JanelaEasy.ps1')) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
 . $je
@@ -34,13 +34,18 @@ function NovaJanelaEasy([string]$Titulo = 'EASY PRINT', [int]$Largura = 380, [in
     # barra amarela (arrastar a janela por ela)
     $barra = New-Object Windows.Forms.Panel; $barra.Dock = 'Top'; $barra.Height = 32; $barra.BackColor = $EASY_AMARELO
     $tit = New-Object Windows.Forms.Label; $tit.Text = $Titulo; $tit.ForeColor = $EASY_TEXTO
-    $tit.Font = New-Object Drawing.Font('Segoe UI', 10.5, [Drawing.FontStyle]::Bold); $tit.Dock = 'Fill'; $tit.TextAlign = 'MiddleCenter'
+    $tit.Font = New-Object Drawing.Font('Segoe UI', 10.5, [Drawing.FontStyle]::Bold); $tit.Dock = 'Fill'; $tit.TextAlign = 'MiddleLeft'
+    $tit.Padding = New-Object Windows.Forms.Padding(10, 0, 0, 0)
     $barra.Controls.Add($tit)
     if (-not $SemFechar) {
         $x = New-Object Windows.Forms.Label; $x.Text = [char]0x2715; $x.Width = 32; $x.Dock = 'Right'; $x.TextAlign = 'MiddleCenter'
         $x.Font = New-Object Drawing.Font('Segoe UI', 11, [Drawing.FontStyle]::Bold); $x.ForeColor = $EASY_TEXTO; $x.Cursor = 'Hand'
         $x.Add_Click({ $this.FindForm().Close() }); $barra.Controls.Add($x); $x.BringToFront()
     }
+    # minimizar (-) sempre, a esquerda do X
+    $mn = New-Object Windows.Forms.Label; $mn.Text = [char]0x2013; $mn.Width = 32; $mn.Dock = 'Right'; $mn.TextAlign = 'MiddleCenter'
+    $mn.Font = New-Object Drawing.Font('Segoe UI', 11, [Drawing.FontStyle]::Bold); $mn.ForeColor = $EASY_TEXTO; $mn.Cursor = 'Hand'
+    $mn.Add_Click({ $this.FindForm().WindowState = 'Minimized' }); $barra.Controls.Add($mn); $mn.BringToFront()
     $arrastar = { param($s, $e) if ($e.Button -eq 'Left') { $script:__ea = $e.Location } }
     $mover = { param($s, $e) if ($e.Button -eq 'Left' -and $script:__ea) { $fm = $s.FindForm(); $fm.Left += $e.X - $script:__ea.X; $fm.Top += $e.Y - $script:__ea.Y } }
     foreach ($c in @($barra, $tit)) { $c.Add_MouseDown($arrastar); $c.Add_MouseMove($mover) }
