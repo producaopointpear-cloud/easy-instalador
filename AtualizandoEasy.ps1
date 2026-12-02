@@ -1,44 +1,37 @@
-﻿# Janela "EASY PRINT - a atualizar" (02/12/2026, pedido do Pedro).
-# O EASY corre-a (sem esperar por ela) quando se instala uma versao nova com o Corel aberto. Fica num canto do ecra,
-# por cima das outras janelas mas sem tirar o foco ao Corel, e a barra avanca com os passos que o EASY escreve em
-# instalacao_passos.log. No fim diz "atualizado" e fecha-se sozinha. Nunca prende o Corel: e um programa a parte.
+﻿# Janela "EASY PRINT - a atualizar" (02/12/2026), com o design do EASY (JanelaEasy.ps1).
+# Programa à parte (não prende o Corel). A barra avança com os passos que o EASY escreve em instalacao_passos.log;
+# no fim diz "atualizado" e fecha-se sozinha.
 param([string]$Pasta = 'C:\EASY\Dados', [string]$Versao = '')
 $ErrorActionPreference = 'SilentlyContinue'
 $m = New-Object System.Threading.Mutex($false, 'EasyPrintAtualizando')
 if (-not $m.WaitOne(0)) { exit }
-Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-[Windows.Forms.Application]::EnableVisualStyles()
+$je = @((Join-Path $PSScriptRoot 'JanelaEasy.ps1'), ('C:\EASY\Instalador Servi' + [char]0x00E7 + 'os\JanelaEasy.ps1')) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+. $je
 $log = Join-Path $Pasta 'instalacao_passos.log'
 $inicio = if (Test-Path $log) { @(Get-Content $log).Count } else { 0 }
 if ($Versao -match '^(\d{4})(\d\d)(\d\d)(\d\d)(\d\d)$') { $Versao = $Matches[1] + '.' + $Matches[2] + '.' + $Matches[3] + '-' + $Matches[4] + $Matches[5] }
+$vTxt = if ($Versao) { " (v$Versao)" } else { '' }
 
-$f = New-Object Windows.Forms.Form
-$f.FormBorderStyle = 'None'; $f.ShowInTaskbar = $false; $f.TopMost = $true; $f.StartPosition = 'Manual'
-$f.Size = New-Object Drawing.Size(340, 112); $f.BackColor = [Drawing.Color]::White
-$wa = [Windows.Forms.Screen]::PrimaryScreen.WorkingArea
-$f.Location = New-Object Drawing.Point(($wa.Right - 360), ($wa.Bottom - 132))
-$barra = New-Object Windows.Forms.Panel; $barra.Dock = 'Top'; $barra.Height = 30; $barra.BackColor = [Drawing.Color]::FromArgb(255, 212, 0)
-$tit = New-Object Windows.Forms.Label; $tit.Text = 'EASY PRINT'; $tit.Font = New-Object Drawing.Font('Segoe UI', 10, [Drawing.FontStyle]::Bold)
-$tit.ForeColor = [Drawing.Color]::Black; $tit.AutoSize = $true; $tit.Location = New-Object Drawing.Point(10, 6); $barra.Controls.Add($tit)
-$txt = New-Object Windows.Forms.Label; $txt.Font = New-Object Drawing.Font('Segoe UI', 9.5); $txt.AutoSize = $false
-$txt.Size = New-Object Drawing.Size(320, 36); $txt.Location = New-Object Drawing.Point(10, 36)
-$txt.Text = 'A atualizar o EASY PRINT' + $(if ($Versao) { " (v$Versao)" } else { '' }) + '.' + "`n" + 'Aguarde uns segundos, sem mexer no CorelDRAW.'
-$pb = New-Object Windows.Forms.ProgressBar; $pb.Location = New-Object Drawing.Point(10, 80); $pb.Size = New-Object Drawing.Size(320, 18)
-$pb.Minimum = 0; $pb.Maximum = 20; $pb.Style = 'Continuous'
-$f.Controls.AddRange(@($txt, $pb, $barra))
-$f.Add_Shown({ $f.TopMost = $true })
+$j = NovaJanelaEasy -Titulo 'EASY PRINT' -Largura 360 -Altura 190 -Canto -SemFechar
+$f = $j.Form; $txt = $j.Texto
+$txt.Text = "A atualizar o EASY PRINT$vTxt.`n`nAguarde uns segundos, sem mexer no CorelDRAW."
+# barra de progresso amarela sobre cinzento, na faixa de baixo
+$fundoPb = New-Object Windows.Forms.Panel; $fundoPb.BackColor = $EASY_BORDA; $fundoPb.Location = New-Object Drawing.Point(12, ($f.Height - 34)); $fundoPb.Size = New-Object Drawing.Size(($f.Width - 24), 12)
+$pb = New-Object Windows.Forms.Panel; $pb.BackColor = $EASY_AMARELO; $pb.Location = New-Object Drawing.Point(0, 0); $pb.Size = New-Object Drawing.Size(0, 12)
+$fundoPb.Controls.Add($pb); $f.Controls.Add($fundoPb)
+$total = 20
 
 $t0 = Get-Date; $fim = $null
 $tm = New-Object Windows.Forms.Timer; $tm.Interval = 400
 $tm.Add_Tick({
     $linhas = if (Test-Path $log) { @(Get-Content $log | Select-Object -Skip $inicio) } else { @() }
-    $pb.Value = [Math]::Min($pb.Maximum, [Math]::Max($pb.Value, $linhas.Count))
+    $pb.Width = [int]([Math]::Min(1, $linhas.Count / $total) * $fundoPb.Width)
     $acabou = $linhas | Where-Object { $_ -match 'fim \(instalado\)|NAO FICOU|Erro' } | Select-Object -Last 1
     if (-not $script:fim -and $acabou) {
         $script:fim = Get-Date
-        $pb.Value = $pb.Maximum
-        if ($acabou -match 'fim \(instalado\)') { $txt.Text = 'EASY PRINT atualizado' + $(if ($Versao) { " (v$Versao)" } else { '' }) + '.' + "`n" + 'Carregue outra vez em SERVIÇO para continuar.' }
-        else { $txt.Text = 'A atualização do EASY PRINT não acabou bem.' + "`n" + 'Feche e volte a abrir o CorelDRAW.' }
+        $pb.Width = $fundoPb.Width
+        if ($acabou -match 'fim \(instalado\)') { $txt.Text = "EASY PRINT atualizado$vTxt.`n`nCarregue outra vez em SERVIÇO para continuar." }
+        else { $txt.Text = "A atualização do EASY PRINT não acabou bem.`n`nFeche e volte a abrir o CorelDRAW." }
     }
     if ($script:fim -and ((Get-Date) - $script:fim).TotalSeconds -gt 6) { $tm.Stop(); $f.Close() }
     if (((Get-Date) - $t0).TotalSeconds -gt 240) { $tm.Stop(); $f.Close() }
