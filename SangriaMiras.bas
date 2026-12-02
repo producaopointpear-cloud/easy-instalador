@@ -5506,7 +5506,7 @@ End Function
 ' Grava um .cdr novo so com os objetos do servico (os grupos que o utilizador escolheu), em vez de
 ' copiar o desenho todo. Devolve False se nao conseguir - nesse caso o chamador copia o desenho inteiro.
 Private Function GravarSoObjetos(ByVal dst As String) As Boolean
-    Dim sr As ShapeRange, i As Long, oOrig As Object, oNovo As Object, d As Document, dAnt As Document
+    Dim sr As ShapeRange, i As Long, n As Long, d As Document, dAnt As Document, metodo As String
     Dim sr2 As ShapeRange, x As Double, y As Double, w As Double, h As Double, und As cdrUnit
     On Error GoTo Falhou
     If mOrig Is Nothing Then Exit Function
@@ -5517,34 +5517,40 @@ Private Function GravarSoObjetos(ByVal dst As String) As Boolean
     For i = 1 To mOrig.Count
         sr.Add mOrig(i)
     Next i
-    If sr.Count = 0 Then Exit Function
-    ' copia os objetos do servico para um documento novo (o "ClipboardCopy" do Documento nao existe no Corel:
-    ' dava o erro 438 e gravava-se o desenho todo). 1.o CopyToLayer; se falhar, copiar/colar pela area de transferencia.
+    n = sr.Count
+    If n = 0 Then Exit Function
+    ' copia os objetos do servico para um documento novo. 02/12 (Pedro: "no ficheiro dos CLIENTES aparecem todos os
+    ' objetos da folha"): cada maneira de copiar so conta se o documento novo ficar com EXACTAMENTE os objetos escolhidos.
+    ' Antes, se o CopyToLayer falhasse e o "Copiar" tambem, colava-se o que estivesse na area de transferencia (muitas
+    ' vezes a folha toda) e o registo dizia na mesma "so os N objetos".
     Set d = CreateDocument()
-    Dim feito As Boolean
     On Error Resume Next
     Err.Clear
     sr.CopyToLayer d.ActiveLayer
-    feito = (Err.Number = 0 And d.ActivePage.Shapes.Count > 0)
-    If Not feito Then
+    If Err.Number = 0 And d.ActivePage.Shapes.Count = n Then metodo = "CopyToLayer"
+    If Len(metodo) = 0 Then
+        d.ActivePage.Shapes.All.Delete
         Err.Clear
-        For i = 1 To sr.Count
+        For i = 1 To n
             sr(i).CopyToLayer d.ActiveLayer
         Next i
-        feito = (d.ActivePage.Shapes.Count > 0)
+        If Err.Number = 0 And d.ActivePage.Shapes.Count = n Then metodo = "CopyToLayer um a um"
     End If
-    If Not feito Then
+    If Len(metodo) = 0 Then
+        d.ActivePage.Shapes.All.Delete
         Err.Clear
         dAnt.Activate
         sr(1).Page.Activate
         sr.CreateSelection
         sr.Copy
-        d.Activate
-        d.ActiveLayer.Paste
-        feito = (d.ActivePage.Shapes.Count > 0)
+        If Err.Number = 0 Then
+            d.Activate
+            d.ActiveLayer.Paste
+            If Err.Number = 0 And d.ActivePage.Shapes.Count = n Then metodo = "copiar/colar"
+        End If
     End If
     On Error GoTo Falhou
-    If Not feito Then Err.Raise vbObjectError + 1, , "nao consegui copiar os objetos para o ficheiro novo"
+    If Len(metodo) = 0 Then Err.Raise vbObjectError + 1, , "a copia nao ficou so com os " & n & " objeto(s) escolhidos (ficou com " & d.ActivePage.Shapes.Count & ")"
     ' pagina do tamanho dos objetos (nao fica nada fora da pagina)
     On Error Resume Next
     d.Unit = cdrMillimeter
@@ -5565,7 +5571,7 @@ Private Function GravarSoObjetos(ByVal dst As String) As Boolean
     dAnt.Activate
     dAnt.Unit = und
     GravarSoObjetos = True
-    LogServico "desenho Corel do cliente: so os " & sr.Count & " objeto(s) do servico"
+    LogServico "desenho Corel do cliente: so os " & n & " objeto(s) do servico (" & metodo & ")"
     Exit Function
 Falhou:
     LogServico "nao consegui gravar so os objetos (" & Err.Description & "): fica o desenho todo"

@@ -469,6 +469,10 @@ End Sub
 Public Sub VerificarAtualizacao()
     mEstadoAtu = ""
     VerificarAtualizacaoInterna
+    ' 02/12 (Pedro: "cada vez que atualiza, o Corel para"): o botao SERVICO (Lancador.Abrir) chamava logo a seguir o
+    ' SangriaMiras.MUTOH acabado de trocar, no mesmo clique, e o Corel encravava. Agora, se acabou de instalar, o clique
+    ' termina aqui (End) e a janela "EASY PRINT atualizado" pede para carregar outra vez em SERVICO.
+    If Left$(mEstadoAtu, 10) = "atualizado" Then End
     On Error Resume Next
     MostrarBoasVindas
 End Sub
@@ -572,7 +576,7 @@ Private Sub VerificarAtualizacaoInterna()
     MkDir PASTA_PADRAO
     On Error GoTo Fim
     If StrComp(orig, PASTA_PADRAO, vbTextCompare) <> 0 Then
-        For Each fn In Array("SangriaMiras.bas", "frmSangria.frm", "frmMateriais.frm", "frmObra.frm", "frmBoasVindas.frm", "MirasRoland.bas", "InstaladorMUTOH.bas", "EditorLayout.bas", "CEdit.cls", "Lancador.bas", "TraceContorno.bas", "frmTrace.frm", "frmAviso.frm", "CutContourHelper.ps1", "CutContour.xml", "easy_print_icone.png", "easy_icone_v6.png", "logo_easy_menu.bmp", "logo_easy_canto.jpg", "logo_easy_aviso.jpg", "logo.png", "logo_janela.jpg", "mutoh_icone.png", "MutohPdfForm.ps1", "MUTOH_CutContour.xml", "AbrirEasyPrint.ps1", "AvisosEasyPrint.ps1", "AvisoAtualizado.ps1", "aviso_easy_print.png", "easy_print_icone2.png")
+        For Each fn In Array("SangriaMiras.bas", "frmSangria.frm", "frmMateriais.frm", "frmObra.frm", "frmBoasVindas.frm", "MirasRoland.bas", "InstaladorMUTOH.bas", "EditorLayout.bas", "CEdit.cls", "Lancador.bas", "TraceContorno.bas", "frmTrace.frm", "frmAviso.frm", "CutContourHelper.ps1", "CutContour.xml", "easy_print_icone.png", "easy_icone_v6.png", "logo_easy_menu.bmp", "logo_easy_canto.jpg", "logo_easy_aviso.jpg", "logo.png", "logo_janela.jpg", "mutoh_icone.png", "MutohPdfForm.ps1", "MUTOH_CutContour.xml", "AbrirEasyPrint.ps1", "AvisosEasyPrint.ps1", "AvisoAtualizado.ps1", "aviso_easy_print.png", "easy_print_icone2.png", "AtualizandoEasy.ps1", "versao.txt")
             If Len(Dir(orig & fn)) > 0 Then
                 On Error Resume Next      ' ficheiro em uso pelo Corel (ex.: CutContour.xml) nao pode travar a atualizacao do codigo
                 FileCopy orig & fn, PASTA_PADRAO & fn
@@ -591,6 +595,7 @@ Private Sub VerificarAtualizacaoInterna()
             On Error GoTo Fim
         Next
     End If
+    JanelaAtualizar orig
     r = InstalarDe(PASTA_PADRAO)
     If Left$(r, 14) = "EASY instalado" Then
         SaveSetting "MUTOH", "Atualizar", "Versao", v
@@ -601,6 +606,19 @@ Private Sub VerificarAtualizacaoInterna()
         RegistarLocal "FALHOU: " & Left$(Replace(r, vbCrLf, " "), 120)
     End If
 Fim:
+End Sub
+
+' Janela "EASY PRINT - a atualizar" (AtualizandoEasy.ps1): um programa a parte, que nao prende o Corel. Mostra uma barra
+' que avanca com os passos do instalacao_passos.log e no fim "EASY PRINT atualizado - carregue outra vez em SERVICO".
+Private Sub JanelaAtualizar(ByVal orig As String)
+    Dim ps As String, ver As String, ff As Integer
+    On Error Resume Next
+    ps = PASTA_PADRAO & "AtualizandoEasy.ps1"
+    If Len(Dir(ps)) = 0 Then ps = orig & "AtualizandoEasy.ps1"
+    If Len(Dir(ps)) = 0 Then Exit Sub
+    If Len(Dir(orig & "versao.txt")) > 0 Then ff = FreeFile: Open orig & "versao.txt" For Input As #ff: Line Input #ff, ver: Close #ff
+    CreateObject("WScript.Shell").Run "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File """ & ps & """ -Pasta """ & Left$(PASTA_PADRAO, Len(PASTA_PADRAO) - 1) & """ -Versao """ & Trim$(ver) & """", 0, False
+    Err.Clear
 End Sub
 
 ' O InstalarAuto.ps1 cria %TEMP%\easy_instalador.lock enquanto instala: a verificacao do arranque espera pela vez
