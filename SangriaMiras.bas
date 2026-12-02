@@ -196,7 +196,7 @@ Private mResRolo As Double, mResLg As Double, mResTot As Double, mResAreaP As Do
 Private mFolhaOk As Boolean, mCli As String, mDescT As String, mDFicha As Date, mDEntrega As String
 Private Const PASTA_AREA As String = "MUTOH"      ' area desta ficha: PRODUCAO\MUTOH\CLIENTE
 Private Const SERVIDOR_EP As String = "http://192.168.1.8:3000"   ' servidor EasyPrint (fichas e contador) no PC PRODUCAO
-Private Const PASTA_REDE As String = "\\192.168.1.8\PRODUCAO"      ' pasta partilhada dos trabalhos no PC PRODUCAO
+Private mPastaRede As String, mPastaRedeFalhou As Double   ' pasta partilhada da PRODUCAO na rede da empresa (ver PASTA_REDE)
 Private Const SERVIDOR_TS As String = "http://100.69.173.78:3000"   ' o mesmo servidor pelo Tailscale (PCs de casa)
 Private Const PASTA_TS As String = "\\100.69.173.78\PRODUCAO"      ' a mesma pasta pelo Tailscale (PCs de casa)
 Private mCncLaserCli As String
@@ -4377,7 +4377,7 @@ Private Function UrlEasyPrint() As String
         If EpResponde(s) Then mUrlEP = s: UrlEasyPrint = s: Exit Function
     End If
     ' o servidor verdadeiro (PRODUCAO, SERVIDOR_EP) primeiro; GRAPHICPRODUCER serve de ponte para o HP em casa; o localhost so serve no proprio GRAPHICPRODUCER e nunca fica guardado (um PC com um EasyPrint de exemplo nao o apanha por engano)
-    For Each c In Array(SERVIDOR_EP, SERVIDOR_TS, "http://GRAPHICPRODUCER:3000", "http://localhost:3000")
+    For Each c In Array(SERVIDOR_EP, SERVIDOR_TS, "http://192.168.1.5:3000", "http://GRAPHICPRODUCER:3000", "http://localhost:3000")
         If EpResponde(CStr(c)) Then
             UrlEasyPrint = CStr(c)
             If InStr(1, CStr(c), "localhost", vbTextCompare) = 0 Then mUrlEP = CStr(c)
@@ -5295,6 +5295,21 @@ End Sub
 ' Raiz = 1.a linha de C:\MUTOH\pasta_cloud.txt (ex.: C:\Users\...\OneDrive\Cloud Point Pear): um so sitio para mudar.
 ' Sem ficheiro, ou pasta que nao existe: Ambiente de trabalho\PRODUCAO\CLIENTE (disco local).
 ' True so se a pasta existir mesmo e estiver acessivel (um erro conta como "nao": o Dir() com On Error Resume Next dava "sim" quando a rede falhava)
+' 02/12 (PRINT): o PC PRODUCAO mudou de IP (192.168.1.8 -> 192.168.1.5) e os PCs da empresa deixaram de encontrar a
+' pasta partilhada (os PDFs ficavam no ambiente de trabalho). Procura pelo nome do PC e pelos IPs conhecidos; a pasta
+' encontrada fica guardada ate fechar o Corel. Sem nenhuma (ex.: PCs de casa) so volta a procurar ao fim de 5 min.
+Private Function PASTA_REDE() As String
+    Dim c As Variant
+    On Error Resume Next
+    If Len(mPastaRede) > 0 Then PASTA_REDE = mPastaRede: Exit Function
+    PASTA_REDE = "\\PRODUCAO\PRODUCAO"
+    If mPastaRedeFalhou > 0 And Abs(Timer - mPastaRedeFalhou) < 300 Then Exit Function
+    For Each c In Array("\\PRODUCAO\PRODUCAO", "\\192.168.1.5\PRODUCAO", "\\192.168.1.8\PRODUCAO")
+        If PastaAcessivel(CStr(c)) Then mPastaRede = CStr(c): PASTA_REDE = mPastaRede: Exit Function
+    Next
+    mPastaRedeFalhou = Timer
+End Function
+
 Private Function PastaAcessivel(ByVal p As String) As Boolean
     On Error GoTo Nao
     PastaAcessivel = ((GetAttr(p) And vbDirectory) <> 0)

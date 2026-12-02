@@ -281,7 +281,7 @@ End Function
 Private Function PastaHistRede() As String
     Dim raiz As Variant, p As String
     On Error Resume Next
-    For Each raiz In Array("\\192.168.1.8\PRODUCAO", "\\100.69.173.78\PRODUCAO")
+    For Each raiz In Array("\\PRODUCAO\PRODUCAO", "\\192.168.1.5\PRODUCAO", "\\192.168.1.8\PRODUCAO", "\\100.69.173.78\PRODUCAO")   ' 02/12: a PRODUCAO mudou de IP
         If PastaExiste(CStr(raiz)) Then
             p = raiz & "\EASY"
             MkDir p
