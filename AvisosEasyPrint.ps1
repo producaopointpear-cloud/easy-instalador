@@ -3,7 +3,9 @@
 # e volta a procurar se a ligacao cair (ex.: portatil que vai do escritorio para casa).
 param([string]$Utilizador = $env:USERNAME, [string]$Pin = "")
 $ErrorActionPreference = "SilentlyContinue"
-$servidores = 'http://192.168.1.8:3000', 'http://100.69.173.78:3000', 'http://GRAPHICPRODUCER:3000', 'http://localhost:3000'
+# 02/12: a PRODUCAO mudou de IP (192.168.1.8 -> 192.168.1.5). Primeiro o endereco de C:\EASY\Dados\easyprint.txt (se existir).
+$servidores = @('http://192.168.1.8:3000', 'http://192.168.1.5:3000', 'http://100.69.173.78:3000', 'http://GRAPHICPRODUCER:3000', 'http://localhost:3000')
+try { $ep = (Get-Content -LiteralPath 'C:\EASY\Dados\easyprint.txt' -TotalCount 1 -ErrorAction Stop).Trim().TrimEnd('/'); if ($ep -match '^https?://') { $servidores = @($ep) + ($servidores | Where-Object { $_ -ne $ep }) } } catch { }
 # uma so copia a correr
 $m = New-Object System.Threading.Mutex($false, 'EasyPrintAvisos')
 if (-not $m.WaitOne(0)) { exit }
