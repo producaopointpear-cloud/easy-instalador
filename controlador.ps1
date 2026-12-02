@@ -182,9 +182,11 @@ try {
             $quedas += ($e.TimeCreated.ToString('dd/MM HH:mm') + " $tipo" + $(if ($mod) { " - modulo com falha: $mod" } else { '' }) + $(if ($cod) { " ($cod)" } else { '' }))
         }
     } catch { }
-    # 02/12 (Pedro): uma queda so conta como problema enquanto o Corel nao voltou a ser aberto depois dela. Se ha um Corel
-    # aberto que arrancou depois da queda, o PC esta a trabalhar: a queda fica so na lista QUEDAS DO COREL.
+    # 02/12 (Pedro): uma queda so conta como problema enquanto o Corel nao voltou a ser usado depois dela (um Corel aberto
+    # que arrancou depois da queda, ou o EASY escreveu nos seus registos depois dela). A queda fica na lista QUEDAS DO COREL.
     $voltou = @(Get-Process CorelDRW -ErrorAction SilentlyContinue | Where-Object { $_.Responding } | ForEach-Object { try { $_.StartTime } catch { } } | Where-Object { $_ })
+    # (o Corel tambem pode ter voltado e ja estar fechado outra vez: o EASY escreveu nos registos depois da queda)
+    foreach ($lg in 'servico.log', 'verificacao.log', 'instalacao_passos.log') { $fl = Join-Path $dados $lg; if (Test-Path -LiteralPath $fl) { $voltou += (Get-Item -LiteralPath $fl).LastWriteTime } }
     foreach ($q in $quedas) { if ($q -match '^(\d\d/\d\d \d\d:\d\d)') { $quando = [datetime]::ParseExact((Get-Date -f 'yyyy') + '/' + $Matches[1], 'yyyy/dd/MM HH:mm', $null); if (((Get-Date) - $quando).TotalHours -lt 3 -and -not $voltou.Where({ $_ -gt $quando.AddMinutes(1) }).Count) { [void]$problemas.Add($q) } } }
 
     # ---------- 3) ESCREVER O ESTADO ----------
