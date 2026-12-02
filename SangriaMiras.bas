@@ -218,6 +218,9 @@ Private mPecaObj() As Long, mContAtivo As Boolean   ' objeto de cada peca planif
 Private mPlOk As Boolean, mPlN As Long, mPlPg() As Long, mPlObj() As Long, mPlCx() As Double, mPlCy() As Double, mPlRot() As Boolean
 Private mPlPgW() As Double, mPlPgH() As Double, mPlPagina() As Page, mPlNPag As Long
 Private mPlShp() As Shape
+Private Const ESCALA_NASCE As Boolean = True    ' 02/12: a pagina do print nasce a escala (False = como antes: tamanho real, escala so no PDF)
+Private mPlEsc() As Long, mPlIdx() As Long
+Private Const ESCALA_NO_NOME As Boolean = False   ' 02/12: NAO por a escala no nome da pagina - com o nome comprido o Corel rebentava (VGCore 0xc0000409) ao abrir a janela SERVICOS          ' 01/12 21:30: escala com que cada pagina do plano NASCEU (1 = tamanho real; 4 = 1:4)
 Private mPrevAlvos As Collection, mPrevIdx As Long, mPrevModo As Long, mPrevN As Long
 Private Const PX_PREV_JANELA As Long = 420   ' preview da janela do bleed: menos pixeis = clicar nas setas responde mais depressa
 Private Const PALETA_CUT As String = "MUTOH CutContour"   ' nome da paleta com a cor direta CutContour
@@ -526,7 +529,7 @@ Private Sub LimparPlanosAntigos()
         nm = ActiveDocument.Pages(i).Name
         ' as paginas dos planos chamam-se "<material> - 1,00 m" (ou "... - plano 2"); antes so se apagavam as "Rolo"/"Corte",
         ' por isso cada servico no mesmo ficheiro acrescentava mais paginas "VINIL POLIMERICO - 1,00 m"
-        If Left$(nm, 5) = "Rolo " Or Left$(nm, 5) = "Corte" Or nm Like "* - #*[.,]## m" Or nm Like "* - #*[.,]## m - plano *" Then
+        If Left$(nm, 5) = "Rolo " Or Left$(nm, 5) = "Corte" Or nm Like "* - #*[.,]## m" Or nm Like "* - #*[.,]## m - plano *" Or nm Like "* - #*[.,]## m* - ESCALA 1:*" Then
             ActiveDocument.Pages(i).Delete
         End If
     Next i
@@ -633,8 +636,11 @@ Private Sub Executar(ByVal modo As Long, ByVal planif As Boolean)
         CalcularMateriais      ' planos, comprimento, largura e preview de cada material
         LogServico "passo: previews prontos"
         If cortesFeitos Then ActiveDocument.Undo      ' so serviu para o preview; refaz-se depois de confirmar
+        LogServico "passo: undo dos cortes feito"
         mEscala = CalcEscala()
+        LogServico "passo: escala " & mEscala
         InfoImpressao
+        LogServico "passo: info impressao"
         PerguntarFolha
         If Not mFolhaOk Then
             ' cancelado: nenhum PDF, nao gasta numero e desfaz o que a macro fez no documento
@@ -1844,6 +1850,7 @@ Private Sub CortesNoRolo()
     Dim sh As Shape, pg As Page, lyr As Layer, cont() As Shape, usado() As Boolean, und As cdrUnit
     Dim ofx() As Double, ofy() As Double, ddx As Double, ddy As Double
     Dim shR() As Shape, dxR() As Double, dyR() As Double
+    Dim eP As Long, sx0 As Double, sy0 As Double, sw0 As Double, sh0 As Double
     If Not mPlOk Or mOrig Is Nothing Then Exit Sub
     On Error Resume Next
     n = mOrig.Count
@@ -1891,22 +1898,28 @@ Private Sub CortesNoRolo()
                         If refBz > 0 Then refCnt.Delete
                     End If
                 End If
-                cx = pg.LeftX + mPlCx(r): cy = pg.TopY - mPlCy(r)
+                eP = 1
+                If mPlPg(r) >= 1 And mPlPg(r) <= UBound(mPlEsc) Then eP = mPlEsc(mPlPg(r))
+                If eP < 1 Then eP = 1
+                cx = pg.LeftX + mPlCx(r) / eP: cy = pg.TopY - mPlCy(r) / eP
                 Set sh = Nothing
                 If cont(i) Is Nothing Then
                     mOrig(i).GetBoundingBox x, y, w, h, False
                     If mPlRot(r) Then t = w: w = h: h = t
+                    w = w / eP: h = h / eP
                     Set sh = lyr.CreateRectangle(cx - w / 2, cy + h / 2, cx + w / 2, cy - h / 2)
                 Else
-                    If usado(i) Then
-                        Set sh = cont(i).Duplicate
-                    Else
-                        Set sh = cont(i): usado(i) = True
-                    End If
+                    ' o contorno-mestre fica sempre com o tamanho real; cada peca leva uma copia (reduzida se a pagina for a escala)
+                    Set sh = cont(i).Duplicate
+                    usado(i) = True
                     sh.MoveToLayer lyr
+                    If eP > 1 Then
+                        sh.GetBoundingBox sx0, sy0, sw0, sh0, False
+                        sh.SetSizeEx sx0 + sw0 / 2, sy0 + sh0 / 2, sw0 / eP, sh0 / eP
+                    End If
                     If mPlRot(r) Then sh.Rotate 90
                     sh.GetBoundingBox x, y, w, h, False
-                    ddx = ofx(i): ddy = ofy(i)
+                    ddx = ofx(i) / eP: ddy = ofy(i) / eP
                     If mPlRot(r) Then t = ddx: ddx = -ddy: ddy = t
                     sh.Move cx + ddx - (x + w / 2), cy + ddy - (y + h / 2)
                 End If
@@ -1943,7 +1956,11 @@ ProxR:
             If temPlot Then
                 mPlPagina(k).Activate
                 MirasEntrePlanos mPlPagina(k)
-                MirasRoland.CriarMirasRoland IIf(temContPrint, 9.5, -1)     ' com retangulo de contorno: bolas a 10 mm do retangulo (a pagina tem +0,5 mm)
+                If mPlEsc(k) > 1 Then
+                    MirasRolandEscala IIf(temContPrint, 9.5, 10), mPlEsc(k)   ' pagina a escala 1:N: miras tambem a 1:N
+                Else
+                    MirasRoland.CriarMirasRoland IIf(temContPrint, 9.5, -1)     ' com retangulo de contorno: bolas a 10 mm do retangulo (a pagina tem +0,5 mm)
+                End If
                 ' a pagina do print cresce com as miras; a pagina de corte fica do tamanho original (mPlPgW/H, mPlCx/Cy nao mudam)
             Else
                 LogServico "plano " & k & ": sem miras Roland (nenhuma peca para a Roland neste plano)"
@@ -1963,9 +1980,61 @@ ProxR:
             Err.Clear
         End If
     Next r
+    ' contornos-mestre (tamanho real) ja nao fazem falta: so ficam as copias colocadas nas pecas
+    For i = 1 To n
+        If Not cont(i) Is Nothing Then cont(i).Delete
+        Set cont(i) = Nothing
+    Next i
     ActiveDocument.EndCommandGroup
     ActiveDocument.Unit = und
 End Sub
+
+' Miras Roland numa pagina que ja nasceu a escala 1:N (mesmo desenho do MirasRoland.CriarMirasRoland, tudo dividido por N:
+' depois de impresso a N x 100 % as bolas ficam com 12 mm e a 10 mm, como as normais). Copia local de proposito: assim nao
+' depende de uma versao nova do modulo MirasRoland.
+Private Sub MirasRolandEscala(ByVal folgaV As Double, ByVal esc As Long)
+    Dim doc As Document, pg As Page, fv As Double, d As Double
+    Dim x As Double, y As Double, w As Double, h As Double
+    Dim esq As Double, dir_ As Double, inf As Double, sup As Double
+    Dim marcas As ShapeRange, s As Shape, bx As Double, by As Double, bw As Double, bh As Double, dx As Double, dy As Double
+    On Error GoTo Falha
+    If esc < 1 Then esc = 1
+    Set doc = ActiveDocument
+    Set pg = ActivePage
+    doc.Unit = cdrMillimeter
+    fv = folgaV / esc: d = 12 / esc
+    x = pg.LeftX: y = pg.BottomY: w = pg.SizeWidth: h = pg.SizeHeight
+    esq = x + d / 2: dir_ = x + w - d / 2
+    inf = y - fv - d / 2: sup = y + h + fv + d / 2
+    Set marcas = CreateShapeRange
+    marcas.Add BolaEsc(esq, sup, d)
+    marcas.Add BolaEsc(dir_, sup, d)
+    marcas.Add BolaEsc(esq, inf, d)
+    marcas.Add BolaEsc(dir_, inf, d)
+    Set s = ActiveLayer.CreateRectangle2(esq + d / 2 + 9 / esc, sup - d / 2 + 4 / esc, 15 / esc, 5 / esc)
+    s.Fill.ApplyUniformFill CreateCMYKColor(0, 0, 0, 100): s.Outline.SetNoOutline
+    marcas.Add s
+    Set s = marcas.Group
+    s.Name = "Miras Roland"
+    pg.SetSize w, h + 2 * (fv + d)
+    s.GetBoundingBox bx, by, bw, bh
+    dx = pg.LeftX - bx: dy = pg.BottomY - by
+    If Abs(dx) > 0.0001 Or Abs(dy) > 0.0001 Then pg.Shapes.All.Move dx, dy
+    doc.DrawingOriginX = doc.DrawingOriginX + pg.LeftX
+    doc.DrawingOriginY = doc.DrawingOriginY + pg.BottomY
+    LogServico "miras Roland a escala 1:" & esc
+    Exit Sub
+Falha:
+    LogServico "miras Roland a escala: erro " & Err.Number & " " & Err.Description
+End Sub
+
+Private Function BolaEsc(ByVal cx As Double, ByVal cy As Double, ByVal d As Double) As Shape
+    Dim s As Shape
+    Set s = ActiveLayer.CreateEllipse2(cx, cy, d / 2, d / 2)
+    s.Fill.ApplyUniformFill CreateCMYKColor(0, 0, 0, 100)
+    s.Outline.SetNoOutline
+    Set BolaEsc = s
+End Function
 
 ' Miras Roland de cada plano dentro da pagina unica do rolo: as de cima do 1o plano e as de baixo do
 ' ultimo plano sao as da propria macro da Roland (a volta da pagina); aqui ficam as do meio.
@@ -2538,12 +2607,13 @@ Private Function MargemPlan() As Double
     Next i
 End Function
 ' retangulo de contorno do PRINT: sem enchimento, linha PRETA de 1 mm (nao e CutContour)
-Private Sub DesenharContorno(ByVal pg As Page, ByVal l As Double, ByVal b As Double, ByVal r As Double, ByVal tp As Double)
+Private Sub DesenharContorno(ByVal pg As Page, ByVal l As Double, ByVal b As Double, ByVal r As Double, ByVal tp As Double, Optional ByVal esc As Long = 1)
     Dim s As Shape
     On Error Resume Next
+    If esc < 1 Then esc = 1
     Set s = pg.ActiveLayer.CreateRectangle(l, tp, r, b)
     s.Fill.ApplyNoFill
-    s.Outline.SetProperties 1
+    s.Outline.SetProperties 1 / esc      ' pagina a escala 1:N: a linha fica com 1 mm depois de impressa a N x 100 %
     s.Outline.Color.CMYKAssign 0, 0, 0, 100
     s.OverprintOutline = False
     s.Name = "CONTORNO PRINT"
@@ -2566,10 +2636,11 @@ Private Function PlanificarPecas(ByVal pecas As Collection) As String
     Dim rotd() As Boolean, pgW As Double, pgH As Double, ox As Double, oy As Double, objAnt As Long
     Dim cntM(0 To 24) As Long, seqM(0 To 24) As Long, gPg As Long, gg As Long, nmPg As String
     Dim ux0 As Double, uy0 As Double, ux1 As Double, uy1 As Double, g2 As Boolean, d2 As Double, algCont As Boolean, algLinha As Boolean
+    Dim escP As Long, mxL As Double
     ReDim rotd(1 To n)
     mPlOk = False: mPlN = 0
     mPlNPag = 0
-    ReDim mPlPgW(1 To n + 1): ReDim mPlPgH(1 To n + 1): ReDim mPlPagina(1 To n + 1)
+    ReDim mPlPgW(1 To n + 1): ReDim mPlPgH(1 To n + 1): ReDim mPlPagina(1 To n + 1): ReDim mPlEsc(1 To n + 1): ReDim mPlIdx(1 To n + 1)
     If mContAtivo Then ReDim mPlPg(1 To n): ReDim mPlObj(1 To n): ReDim mPlCx(1 To n): ReDim mPlCy(1 To n): ReDim mPlRot(1 To n): ReDim mPlShp(1 To n)
 
     ' 1) Ver em que rolo cabe cada peça (o mais estreito possível)
@@ -2765,8 +2836,18 @@ Private Function PlanificarPecas(ByVal pecas As Collection) As String
                 If pgW > rolos(k) Then pgW = rolos(k)                  ' nunca mais larga que o rolo
                 ox = 2 * mg - ux0: oy = 2 * mg - uy0
             End If
-            Set pg = ActiveDocument.AddPagesEx(1, pgW, pgH)
+            ' 01/12 21:30 (Pedro): a pagina do print JA NASCE a escala - nunca tem mais de 5 m no Corel. Antes nascia com o
+            ' tamanho real (ex.: 30 m) e era reduzida de uma vez so para o PDF: era ai que o Corel prendia ou rebentava.
+            ' A escala e a mesma regra do PDF (lado maior / 5 m, arredondado para cima). Contas de m2 usam o tamanho real.
+            escP = 1
+            If PDF_LONGO_ESCALA And ESCALA_NASCE Then
+                mxL = pgH: If pgW > mxL Then mxL = pgW
+                If mxL > 5000 Then escP = -Int(-mxL / 5000)
+            End If
+            Set pg = ActiveDocument.AddPagesEx(1, pgW / escP, pgH / escP)
             iPag = iPag + 1: mPlNPag = iPag
+            mPlEsc(iPag) = escP
+            If escP > 1 Then LogServico "plano " & iPag & ": " & Format(pgW, "0") & " x " & Format(pgH, "0") & " mm reais - pagina criada ja a escala 1:" & escP
             ' limites de cada plano (para as miras Roland de cada plano)
             mBlkN = nPlTot
             If PLANOS_SEPARADOS Then mBlkN = 1      ' cada plano tem a sua pagina: nao ha miras entre planos
@@ -2794,19 +2875,27 @@ Private Function PlanificarPecas(ByVal pecas As Collection) As String
             If Len(nmPg) = 0 Then nmPg = "Rolo"
             pg.Name = nmPg & " - " & Format(rolos(k) / 1000, "0.00") & " m" & _
                       IIf(gPg >= 0 And gPg <= 24, IIf(cntM(gPg) > 1, " - plano " & seqM(gPg), ""), "")
+            If escP > 1 And ESCALA_NO_NOME Then pg.Name = Left$(pg.Name & " - ESCALA 1:" & escP & " (imprimir a " & (escP * 100) & " pc)", 120)
+            mPlIdx(iPag) = pg.Index
             On Error GoTo 0
 
             For i = 1 To mP
                 T = idxP(i)
                 shp(T).MoveToLayer pg.ActiveLayer
                 shp(T).GetBoundingBox x, y, w, h, False
-                shp(T).Move (pg.LeftX + ox + px(T)) - x, _
-                            (pg.TopY - oy - py(T)) - (y + h)
+                If escP > 1 Then
+                    ' peca a peca (nunca a pagina toda de uma vez)
+                    shp(T).SetSizeEx x + w / 2, y + h / 2, w / escP, h / escP
+                    shp(T).GetBoundingBox x, y, w, h, False
+                End If
+                shp(T).Move (pg.LeftX + (ox + px(T)) / escP) - x, _
+                            (pg.TopY - (oy + py(T)) / escP) - (y + h)
                 If mContAtivo Then
                     shp(T).GetBoundingBox x, y, w, h, False
                     mPlN = mPlN + 1
                     mPlPg(mPlN) = iPag: mPlObj(mPlN) = mPecaObj(T): mPlRot(mPlN) = rotd(T): Set mPlShp(mPlN) = shp(T)
-                    mPlCx(mPlN) = (x + w / 2) - pg.LeftX: mPlCy(mPlN) = pg.TopY - (y + h / 2)
+                    ' posicoes guardadas SEMPRE em mm reais (o ficheiro de corte e feito com o tamanho real)
+                    mPlCx(mPlN) = ((x + w / 2) - pg.LeftX) * escP: mPlCy(mPlN) = (pg.TopY - (y + h / 2)) * escP
                     mPlPgW(iPag) = pgW: mPlPgH(iPag) = pgH: Set mPlPagina(iPag) = pg: mPlOk = True
                 End If
             Next i
@@ -2832,7 +2921,7 @@ Private Function PlanificarPecas(ByVal pecas As Collection) As String
                                 End If
                             End If
                         Next i
-                        If got And Not Entra(oo, "GRAPH") Then DesenharContorno pg, c0 - ContDist(oo), c1 - ContDist(oo), c2 + ContDist(oo), c3 + ContDist(oo)
+                        If got And Not Entra(oo, "GRAPH") Then DesenharContorno pg, c0 - ContDist(oo) / escP, c1 - ContDist(oo) / escP, c2 + ContDist(oo) / escP, c3 + ContDist(oo) / escP, escP
                     End If
                   Next pp
                 Next oo
@@ -2892,11 +2981,10 @@ Public Function ExportarPDFEscala() As String
     If n < 2 Then Exit Function
     und = ActiveDocument.Unit
     ActiveDocument.Unit = cdrMillimeter
-    For i = 2 To n
-        If MaiorLado(ActiveDocument.Pages(i)) > maxH Then maxH = MaiorLado(ActiveDocument.Pages(i))
-    Next i
     fator = 1
-    If maxH > 5000 Then fator = Int(maxH / 5000) + 1
+    For i = 2 To n
+        If FatorPdf(ActiveDocument.Pages(i)) > fator Then fator = FatorPdf(ActiveDocument.Pages(i))
+    Next i
     desk = CreateObject("WScript.Shell").SpecialFolders("Desktop")
     nome = ActiveDocument.Name
     If InStrRev(nome, ".") > 0 Then nome = Left$(nome, InStrRev(nome, ".") - 1)
@@ -2904,9 +2992,8 @@ Public Function ExportarPDFEscala() As String
     ficheiro = desk & "\MUTOH_" & nome & sufixo & "_" & Format(Now, "yyyymmdd_hhnnss") & ".pdf"
     If fator > 1 Then
         ActiveDocument.BeginCommandGroup "Easy Print escala PDF"
-        escalou = True
         For i = 2 To n
-            EscalarPagina ActiveDocument.Pages(i), fator
+            If EscalarPagina(ActiveDocument.Pages(i), fator) Then escalou = True
         Next i
         ActiveDocument.EndCommandGroup
     End If
@@ -2951,8 +3038,27 @@ Private Function MaiorLado(ByVal pg As Page) As Double
     ActiveDocument.Unit = und
 End Function
 
+' Escala com que a pagina ja esta desenhada no Corel (o nome da pagina diz "ESCALA 1:N"). 1 = tamanho real.
+Private Function EscalaNasc(ByVal pg As Page) As Long
+    Dim nm As String, p As Long
+    On Error Resume Next
+    EscalaNasc = 1
+    Dim kk As Long
+    If mPlNPag > 0 Then
+        For kk = 1 To mPlNPag
+            If mPlIdx(kk) = pg.Index And mPlEsc(kk) > 1 Then EscalaNasc = mPlEsc(kk): Exit Function
+        Next kk
+    End If
+    nm = pg.Name
+    p = InStr(1, nm, "ESCALA 1:", vbTextCompare)
+    If p > 0 Then EscalaNasc = CLng(Val(Mid$(nm, p + 9)))
+    If EscalaNasc < 1 Then EscalaNasc = 1
+End Function
+
 ' fator de escala para a pagina caber num PDF (1 = escala real; 2 = 1:2 ...)
+' Pagina que ja nasceu a escala: o fator e essa escala (o PDF sai como esta, so o nome do ficheiro diz a escala).
 Private Function FatorPdf(ByVal pg As Page) As Long
+    If EscalaNasc(pg) > 1 Then FatorPdf = EscalaNasc(pg): Exit Function
     FatorPdf = -Int(-MaiorLado(pg) / 5000)
     If FatorPdf < 1 Then FatorPdf = 1
     If Not PDF_LONGO_ESCALA Then FatorPdf = 1
@@ -2965,7 +3071,7 @@ End Function
 ' Grava as paginas pIni..pFim num PDF; se alguma passar dos 5 m grava-as a escala 1:N (o nome do ficheiro diz a escala)
 ' e volta a por as paginas ao tamanho real. Devolve N (1 = escala real).
 Private Function PubPDFLimite(ByVal doc As Document, ByVal pIni As Long, ByVal pFim As Long, ByRef ficheiro As String) As Long
-    Dim i As Long, esc As Long, f As Long
+    Dim i As Long, esc As Long, f As Long, mexeu As Boolean
     esc = 1
     For i = pIni To pFim
         f = FatorPdf(doc.Pages(i))
@@ -2975,13 +3081,13 @@ Private Function PubPDFLimite(ByVal doc As Document, ByVal pIni As Long, ByVal p
         ficheiro = Left$(ficheiro, Len(ficheiro) - 4) & "_ESCALA_1-" & esc & "_imprimir_a_" & (esc * 100) & "pc.pdf"
         doc.BeginCommandGroup "Easy Print escala PDF"
         For i = pIni To pFim
-            EscalarPagina doc.Pages(i), esc
+            If EscalarPagina(doc.Pages(i), esc) Then mexeu = True
         Next i
         doc.EndCommandGroup
         LogServico "PDF com mais de 5 m: gravado a escala 1:" & esc & " (" & ficheiro & ")"
     End If
     PubPDF doc, ficheiro
-    If esc > 1 Then doc.Undo
+    If mexeu Then doc.Undo
     PubPDFLimite = esc
 End Function
 
@@ -3001,7 +3107,7 @@ Private Function ReduzirPaginasGrandes() As String
             If Not aberto Then ActiveDocument.BeginCommandGroup "Easy Print reduzir a escala": aberto = True
             EscalarPagina ActiveDocument.Pages(i), f
             nm = ActiveDocument.Pages(i).Name
-            If InStr(1, nm, "ESCALA 1:", vbTextCompare) = 0 Then ActiveDocument.Pages(i).Name = Left$(nm & " - ESCALA 1:" & f & " (imprimir a " & (f * 100) & " %)", 120)
+            If InStr(1, nm, "ESCALA 1:", vbTextCompare) = 0 Then ActiveDocument.Pages(i).Name = Left$(nm & " - ESCALA 1:" & f & " (imprimir a " & (f * 100) & " pc)", 120)
             LogServico "Corel: pagina " & i & " reduzida a escala 1:" & f
             n = n + 1
         End If
@@ -3020,7 +3126,7 @@ Erro:
     ActiveDocument.Unit = und
 End Function
 
-Private Sub EscalarPagina(ByVal pg As Page, ByVal f As Long)
+Private Function EscalarPagina(ByVal pg As Page, ByVal f As Long) As Boolean
     Dim sr As ShapeRange, g As Shape
     Dim x As Double, y As Double, w As Double, h As Double
     Dim x2 As Double, y2 As Double, w2 As Double, h2 As Double
@@ -3028,18 +3134,20 @@ Private Sub EscalarPagina(ByVal pg As Page, ByVal f As Long)
     pg.Activate
     Set sr = ConteudoPagina(pg)
     l0 = pg.LeftX: t0 = pg.TopY
+    If EscalaNasc(pg) > 1 Then Exit Function      ' ja nasceu a escala: nao se mexe (e quem chama nao faz Undo)
     If sr.Count > 0 Then
         Set g = sr.Group
         g.GetBoundingBox x, y, w, h
     End If
     pg.SetSize pg.SizeWidth / f, pg.SizeHeight / f
+    EscalarPagina = True
     l1 = pg.LeftX: t1 = pg.TopY
     If Not g Is Nothing Then
         g.SetSizeEx x + w / 2, y + h / 2, w / f, h / f
         g.GetBoundingBox x2, y2, w2, h2
         g.Move (l1 + (x - l0) / f) - x2, (t1 - (t0 - (y + h)) / f) - (y2 + h2)
     End If
-End Sub
+End Function
 
 
 ' Objeto (1..n) a que pertence a pagina de impressao i (2..n): cada plano tem so um objeto
@@ -3081,7 +3189,7 @@ Public Function ExportarPDFPartes() As String
     Dim n As Long, i As Long, j As Long, k As Long, ph As Double, g As Long, ng As Long
     Dim desk As String, base As String, ficheiro As String, lista As String, msg As String
     Dim und As cdrUnit, aberto As Boolean, esc As Long, rng As String, nP As Long, grande As Boolean
-    Dim suf As String, seq As Long
+    Dim suf As String, seq As Long, mexeu As Boolean
     On Error GoTo Erro
     n = ActiveDocument.Pages.Count
     If n < 2 Then Exit Function
@@ -3136,10 +3244,11 @@ Public Function ExportarPDFPartes() As String
                             ActiveDocument.EndCommandGroup
                             aberto = False
                         End If
+                        mexeu = False
                         If esc > 1 Then
                             ActiveDocument.BeginCommandGroup "Easy Print escala PDF"
                             aberto = True
-                            EscalarPagina ActiveDocument.Pages(i), esc
+                            mexeu = EscalarPagina(ActiveDocument.Pages(i), esc)
                             ActiveDocument.EndCommandGroup
                             aberto = False
                         End If
@@ -3149,7 +3258,7 @@ Public Function ExportarPDFPartes() As String
                             .PageRange = CStr(i)
                         End With
                         PubPDF ActiveDocument, ficheiro
-                        If k > 1 Or esc > 1 Then ActiveDocument.Undo
+                        If k > 1 Or mexeu Then ActiveDocument.Undo
                         lista = lista & vbCrLf & ficheiro & ResumoPlanosObj(i)
                         If esc > 1 Then lista = lista & vbCrLf & "   (escala 1:" & esc & ": no RIP imprimir a " & (esc * 100) & " %)"
                     Next j
@@ -3189,7 +3298,7 @@ Private Sub InfoImpressao()
     und = ActiveDocument.Unit
     ActiveDocument.Unit = cdrMillimeter
     For k = 2 To ActiveDocument.Pages.Count
-        wp = ActiveDocument.Pages(k).SizeWidth / 1000: hp = ActiveDocument.Pages(k).SizeHeight / 1000
+        wp = ActiveDocument.Pages(k).SizeWidth * EscalaNasc(ActiveDocument.Pages(k)) / 1000: hp = ActiveDocument.Pages(k).SizeHeight * EscalaNasc(ActiveDocument.Pages(k)) / 1000
         tot = tot + wp * hp
         If k = 2 Then rolo = wp: lg = hp
     Next k
@@ -3699,9 +3808,17 @@ Private Sub PerguntarFolha()
     Dim pvJ As String: pvJ = PreviewJanela()
     LogServico "preview da janela da ficha: " & IIf(Len(pvJ) = 0, "VAZIO", pvJ) & " planos=" & mPrevPagN
     f.Preparar pvJ, "Servi" & ChrW(231) & "o n.º " & mNumero
+    LogServico "passo: janela preparada"
     If Len(mInfoImp) > 0 Then f.DefinirResumo mResRolo, mResLg, mResTot, mResTot, mResAreaP, mApr, CLng(mEscala): f.DefinirPlacasM2 ListaPlacasM2()
+    LogServico "passo: resumo na janela"
     If mTemCache Then f.Restaurar mcMat, mcCli, mcDesc, mcEnt, mcResp, mcObs
     f.ImpObjetos = ImpObjetosTxt()       ' a impressao (vinil/laminacao) ja foi escolhida objeto a objeto
+    LogServico "passo: a redesenhar o Corel"
+    On Error Resume Next
+    ActiveWindow.Refresh
+    DoEvents
+    On Error GoTo 0
+    LogServico "passo: a mostrar a janela"
     Do
         f.PedirVer = False
         f.Show
@@ -3955,16 +4072,16 @@ Private Function FolhaDeObra(ByVal resumo As String) As String
 
     ' Rolo(s) usado(s) e metros quadrados gastos (largura do rolo x comprimento da página)
     For k = 2 To orig.Pages.Count
-        wp = orig.Pages(k).SizeWidth / 1000: hp = orig.Pages(k).SizeHeight / 1000
+        wp = orig.Pages(k).SizeWidth * EscalaNasc(orig.Pages(k)) / 1000: hp = orig.Pages(k).SizeHeight * EscalaNasc(orig.Pages(k)) / 1000
         rolTxt = rolTxt & "Vinil de " & Format(wp, "0.00") & " m de largura: " & Format(hp, "0.00") & _
                  " m de comprimento = " & Format(wp * hp, "0.00") & " m²" & vbCr
         tot = tot + wp * hp
     Next k
-    If orig.Pages.Count >= 2 Then rolo1 = orig.Pages(2).SizeWidth / 1000
+    If orig.Pages.Count >= 2 Then rolo1 = orig.Pages(2).SizeWidth * EscalaNasc(orig.Pages(2)) / 1000
     Dim escF As Long, kkF As Long, compTot As Double
     escF = 1
     For k = 2 To orig.Pages.Count
-        compTot = compTot + orig.Pages(k).SizeHeight / 1000
+        compTot = compTot + orig.Pages(k).SizeHeight * EscalaNasc(orig.Pages(k)) / 1000
         kkF = FatorPdf(orig.Pages(k))
         If kkF > escF Then escF = kkF
     Next k
@@ -5920,6 +6037,7 @@ Private Function ExportarPDFPlacasPlan(ByVal dest As String) As String
     Dim cont() As Shape, usado() As Boolean, pgs() As Page
     Dim ofx() As Double, ofy() As Double, ddx As Double, ddy As Double
     Dim ficheiro As String, msg As String, aberto As Boolean, tem As Boolean
+    Dim objFeito() As Boolean, novo As Boolean
     If mOrig Is Nothing Then Exit Function
     n = mOrig.Count
     For i = 1 To n
@@ -5929,24 +6047,32 @@ Private Function ExportarPDFPlacasPlan(ByVal dest As String) As String
     On Error GoTo Erro
     Set orig = ActiveDocument
     und = orig.Unit: orig.Unit = cdrMillimeter
-    ReDim cont(1 To n): ReDim usado(1 To n): ReDim pgs(1 To mPlNPag + 1): ReDim ofx(1 To n): ReDim ofy(1 To n)
+    ReDim cont(1 To n): ReDim usado(1 To n): ReDim pgs(1 To mPlNPag + 1): ReDim ofx(1 To n): ReDim ofy(1 To n): ReDim objFeito(1 To n)
     orig.Pages(orig.Pages.Count).Activate
     orig.BeginCommandGroup "Easy Print placas"
     aberto = True
-    ' uma pagina por rolo (mesmo tamanho do print) que tenha pecas para este ficheiro
+    ' uma pagina por plano (mesmo tamanho do print, tamanho real) que tenha pecas para este ficheiro.
+    ' 01/12 21:50 (Pedro: "havia 2 com cut e so apareceu um"): desde as 17:03 cada objeto tem o SEU plano, por isso o
+    ' ficheiro de corte leva o primeiro plano de CADA objeto (os planos repetidos do mesmo objeto o RIP/Graphtec repete).
     For k = 1 To mPlNPag
         If mPlPgW(k) > 0 Then
-            tem = False
+            novo = False
             For r = 1 To mPlN
                 If mPlPg(r) = k Then
-                    If Entra(mPlObj(r), dest) Then tem = True
+                    If Entra(mPlObj(r), dest) Then
+                        If Not objFeito(mPlObj(r)) Then novo = True
+                    End If
                 End If
             Next r
-            If tem And k0 = 0 Then
-                ' o ficheiro de corte leva so UM plano (o primeiro): a Graphtec repete-o depois
+            If novo Then
+                For r = 1 To mPlN
+                    If mPlPg(r) = k Then
+                        If Entra(mPlObj(r), dest) Then objFeito(mPlObj(r)) = True
+                    End If
+                Next r
                 Set pgs(k) = orig.AddPagesEx(1, mPlPgW(k), mPlPgH(k))
                 nNovas = nNovas + 1
-                k0 = k
+                If k0 = 0 Then k0 = k
             End If
         End If
     Next k
@@ -5963,7 +6089,9 @@ Private Function ExportarPDFPlacasPlan(ByVal dest As String) As String
     ' cada linha de corte no centro da peca impressa
     For r = 1 To mPlN
         i = mPlObj(r)
-        If Entra(i, dest) And mPlPg(r) = k0 Then
+        tem = False
+        If Entra(i, dest) Then tem = Not (pgs(mPlPg(r)) Is Nothing)
+        If tem Then
             Set pg = pgs(mPlPg(r))
             pg.Activate
             Set lyr = pg.ActiveLayer
@@ -6357,8 +6485,8 @@ Private Sub CalcularMateriais()
         If o > 0 Then
             g = MatIdx(o)
             rp = PlanosDe(o): If rp < 1 Then rp = 1
-            wp = ActiveDocument.Pages(i).SizeWidth / 1000
-            hp = ActiveDocument.Pages(i).SizeHeight / 1000
+            wp = ActiveDocument.Pages(i).SizeWidth * EscalaNasc(ActiveDocument.Pages(i)) / 1000
+            hp = ActiveDocument.Pages(i).SizeHeight * EscalaNasc(ActiveDocument.Pages(i)) / 1000
             mMatPl(g) = mMatPl(g) + rp
             mMatComp(g) = mMatComp(g) + hp * rp
             If wp > mMatLarg(g) Then mMatLarg(g) = wp
