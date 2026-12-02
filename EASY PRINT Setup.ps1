@@ -12,6 +12,7 @@
 #  Feito a 02/12/2026 (Claude) a pedido do Pedro, para substituir INSTALAR EASY / INSTALAR TUDO EASY / LIGAR ESTE PC.
 # ============================================================================================
 param([ValidateSet('ClienteRede', 'ClienteWeb', 'Administrador')][string]$Modo = 'ClienteRede')
+$VERSAO_SETUP = '1.1 (02/12/2026)'   # sobe quando os .bat ou este Setup mudam de forma importante
 $ErrorActionPreference = 'Continue'
 try { $host.UI.RawUI.WindowTitle = "EASY PRINT Setup - $Modo" } catch { }
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
@@ -41,7 +42,7 @@ function Atalho($pasta, $nome, $alvo, $argumentos = '', $icone = '', $estilo = 1
 }
 
 Write-Host ''
-Write-Host '  EASY PRINT  -  Setup' -ForegroundColor Black -BackgroundColor Yellow
+Write-Host ('  EASY PRINT  -  Setup ' + $VERSAO_SETUP) -ForegroundColor Black -BackgroundColor Yellow
 Write-Host ("  Modo: " + @{ ClienteRede = 'CLIENTE - rede da empresa'; ClienteWeb = 'CLIENTE - fora da empresa (Tailscale)'; Administrador = 'ADMINISTRADOR (envia alteracoes)' }[$Modo])
 Write-Host ("  PC: " + $env:COMPUTERNAME + "   Utilizador: " + $env:USERNAME)
 
@@ -162,6 +163,10 @@ if ($origemPs) {
     $res['EasyPrint e Painel'] = 'OK (atalhos no Ambiente de Trabalho; o Painel e os avisos abrem com o Windows)'
 } else { $res['EasyPrint e Painel'] = 'FALTA: nao encontrei o AbrirEasyPrint.ps1' }
 
+# versao do EASY que ficou instalada (numero aaaammddhhnn do versao.txt)
+$fv = @((Join-Path $trab 'versao.txt'), (Join-Path $repo 'instalador-easy\versao.txt')) | Where-Object { Test-Path $_ } | Select-Object -First 1
+if ($fv) { $nv = [string](Get-Content -LiteralPath $fv -TotalCount 1); if ($nv -match '^(\d{4})(\d\d)(\d\d)(\d\d)(\d\d)$') { $nv = $Matches[1] + '.' + $Matches[2] + '.' + $Matches[3] + '-' + $Matches[4] + $Matches[5] }; $res['Versao do EASY'] = "OK ($nv)" }
+
 # ---------- 5) Verificacao final ----------
 Titulo '5/5  Resultado'
 $tudo = $true
@@ -170,7 +175,7 @@ foreach ($k in $res.Keys) {
     if (-not $bom) { $tudo = $false }
     Write-Host ('  ' + $k.PadRight(28) + $v) -ForegroundColor $(if ($bom) { 'Green' } else { 'Red' })
 }
-Add-Content -LiteralPath (Join-Path $dados 'setup.log') -Value ((Get-Date -f 'yyyy-MM-dd HH:mm') + " | $Modo | " + (($res.Keys | ForEach-Object { "$_=" + $res[$_] }) -join ' ; ')) -Encoding UTF8
+Add-Content -LiteralPath (Join-Path $dados 'setup.log') -Value ((Get-Date -f 'yyyy-MM-dd HH:mm') + " | Setup $VERSAO_SETUP | $Modo | " + (($res.Keys | ForEach-Object { "$_=" + $res[$_] }) -join ' ; ')) -Encoding UTF8
 Write-Host ''
 if ($tudo) { Write-Host '  TUDO PRONTO. Este PC aparece no Controlador EASY daqui a 5 a 10 minutos.' -ForegroundColor Green }
 else { Write-Host '  Ficou alguma coisa por fazer (a vermelho). Tire uma fotografia a esta janela e mostre ao Claude.' -ForegroundColor Red }

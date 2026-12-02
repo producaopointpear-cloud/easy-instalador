@@ -1,2 +1,2 @@
-202611291800
-Numero da versao publicada do EASY (aaaammddhhnn). Quem publica uma versao nova sobe este numero; a atualizacao automatica nunca instala um numero mais baixo do que o que ja esta instalado.
+202612022215
+Numero da versao publicada do EASY (aaaammddhhnn). Sobe sozinho (sincronizar.ps1) cada vez que um PC administrador envia uma alteracao.

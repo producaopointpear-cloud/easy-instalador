@@ -197,6 +197,8 @@ try {
     [void]$t.Add('ESTADO: ' + $(if ($problemas.Count) { 'PROBLEMAS' } else { 'OK' }))
     [void]$t.Add("GITHUB: $commit")
     [void]$t.Add("VERSAO_GITHUB: $vGit")
+    $numV = ''; try { $numV = [string](Get-Content -LiteralPath (Join-Path $inst 'versao.txt') -TotalCount 1 -ErrorAction Stop) } catch { }
+    [void]$t.Add("VERSAO_EASY: " + $numV.Trim())
     [void]$t.Add("VERSAO_PASTA: $vPasta")
     [void]$t.Add("VERSAO_COREL: $vCorel")
     [void]$t.Add("POR_INSTALAR_NO_COREL: $porInstalar")
