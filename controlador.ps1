@@ -1,0 +1,232 @@
+﻿# CONTROLADOR DE ATUALIZACOES do EASY PRINT
+# Corre no fim de cada sincronizacao automatica (de 5 em 5 minutos), em TODOS os PCs.
+#  1) Corrige sozinho o que se sabe corrigir:
+#     - Corel "Nao responde" ha 10 minutos ou mais -> fecha-o (fica escrito no registo)
+#     - bloqueios do git esquecidos (index.lock com mais de 10 minutos) -> apaga-os
+#  2) Escreve o estado deste PC em estado\<PC>.txt no GitHub: versao que tem, se o Corel ja a instalou,
+#     se o Corel esta preso, erros e as ultimas linhas dos registos. Assim, da GRAPHICPRODUCER (e o Claude)
+#     ve-se se o HP, a PRODUCAO e o PRINT estao atualizados e porque param, sem ir la.
+#  Nunca faz parar a sincronizacao: qualquer erro aqui so fica escrito em C:\EASY\Dados\controlador.log
+param([string]$Repo, [string]$ErroSinc = '', [switch]$SoVer, [string]$PastaEstado = '', [string]$PastaCodigo = '')
+# -PastaEstado / -PastaCodigo (PCs SEM GitHub, ex. PRINT da empresa): o controlador corre a partir da pasta partilhada
+#         \\PRODUCAO\Instalador Servicos (tarefa criada por "LIGAR ESTE PC AO CONTROLADOR.bat"), escreve o estado em
+#         <PastaEstado>\<PC>.txt e nao usa o git. A PRODUCAO leva esses ficheiros para o GitHub (passo 3b).
+# -SoVer (usado pelo "Controlador EASY.bat"): so le o estado deste PC agora e escreve-o em estado\<PC>.txt;
+#         nao fecha o Corel, nao apaga nada e nao envia nada para o GitHub.
+$ErrorActionPreference = 'Continue'
+$semGit = [bool]$PastaEstado
+if (-not $Repo) { $Repo = if ($semGit) { $PSScriptRoot } else { Split-Path -Parent $PSScriptRoot } }
+$pc = $env:COMPUTERNAME.ToUpper()
+$dados = if (Test-Path 'C:\EASY\Dados') { 'C:\EASY\Dados' } else { Join-Path $env:LOCALAPPDATA 'EASY PRINT' }
+New-Item -ItemType Directory -Force $dados | Out-Null
+$logC = Join-Path $dados 'controlador.log'
+if ((Test-Path $logC) -and (Get-Item $logC).Length -gt 512KB) { Remove-Item $logC -Force }
+function Reg($m) { try { Add-Content -LiteralPath $logC -Value ((Get-Date -f 'dd/MM HH:mm:ss') + ' ' + $m) -Encoding UTF8 } catch { } }
+$correcoes = New-Object Collections.ArrayList
+$problemas = New-Object Collections.ArrayList
+
+try {
+    # ---------- 1) COREL PRESO ----------
+    $fx = Join-Path $dados 'controlador-corel.txt'
+    $estadoCorel = 'fechado'
+    $cor = @(Get-Process CorelDRW -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 })
+    if ($cor.Count -gt 0) {
+        # 3 olhadelas em 6 segundos: so conta como preso se nao responder em nenhuma
+        $preso = $true
+        for ($i = 0; $i -lt 3; $i++) {
+            foreach ($p in $cor) { $p.Refresh(); if ($p.Responding) { $preso = $false } }
+            if (-not $preso) { break }
+            Start-Sleep 3
+        }
+        if ($preso) {
+            $desde = $null
+            if (Test-Path $fx) { try { $desde = [datetime]::ParseExact((Get-Content $fx -TotalCount 1).Trim(), 'yyyy-MM-dd HH:mm:ss', $null) } catch { } }
+            if (-not $desde -and $SoVer) { $desde = Get-Date }
+            if (-not $desde) { $desde = Get-Date; Set-Content -LiteralPath $fx -Value ($desde.ToString('yyyy-MM-dd HH:mm:ss')) }
+            $min = [int]((Get-Date) - $desde).TotalMinutes
+            if ($min -ge 10 -and -not $SoVer) {
+                $cor | Stop-Process -Force -ErrorAction SilentlyContinue
+                Remove-Item $fx -Force -ErrorAction SilentlyContinue
+                [void]$correcoes.Add("Corel preso (Nao responde) desde " + $desde.ToString('HH:mm') + ": fechado as " + (Get-Date -f 'HH:mm'))
+                Reg "Corel preso desde $($desde.ToString('HH:mm')) ($min min): FECHADO"
+                $estadoCorel = 'FECHADO pelo controlador (estava preso ' + $min + ' min)'
+            } else {
+                $estadoCorel = 'aberto, NAO RESPONDE desde ' + $desde.ToString('HH:mm') + ' (fecha sozinho aos 10 min)'
+                [void]$problemas.Add('Corel nao responde desde ' + $desde.ToString('HH:mm'))
+                Reg "Corel nao responde desde $($desde.ToString('HH:mm'))"
+            }
+        } else {
+            if (-not $SoVer) { Remove-Item $fx -Force -ErrorAction SilentlyContinue }
+            $estadoCorel = 'aberto, responde'
+        }
+    } elseif (-not $SoVer) { Remove-Item $fx -Force -ErrorAction SilentlyContinue }
+
+    # ---------- 1b) BLOQUEIOS DO GIT ESQUECIDOS ----------
+    if (-not $SoVer -and -not $semGit -and -not (Get-Process git -ErrorAction SilentlyContinue)) {
+        foreach ($r in @($Repo, (Join-Path (Split-Path -Parent $Repo) 'easy-instalador'))) {
+            $lk = Join-Path $r '.git\index.lock'
+            if ((Test-Path -LiteralPath $lk) -and ((Get-Date) - (Get-Item -LiteralPath $lk).LastWriteTime).TotalMinutes -gt 10) {
+                Remove-Item -LiteralPath $lk -Force -ErrorAction SilentlyContinue
+                [void]$correcoes.Add("Bloqueio do git esquecido apagado: $lk"); Reg "apagado $lk"
+            }
+        }
+    }
+
+    # ---------- 1c) ATALHO NO AMBIENTE DE TRABALHO (pedido do Pedro 01/12) ----------
+    try {
+        $ambiente = [Environment]::GetFolderPath('Desktop')
+        $lnk = Join-Path $ambiente 'Controlador EASY.lnk'
+        $bat = Join-Path $Repo 'Controlador EASY.bat'
+        if (-not $semGit -and $ambiente -and (Test-Path -LiteralPath $bat) -and -not (Test-Path -LiteralPath $lnk)) {
+            $w = New-Object -ComObject WScript.Shell
+            $s = $w.CreateShortcut($lnk)
+            $s.TargetPath = $bat
+            $s.WorkingDirectory = $Repo
+            $s.WindowStyle = 7
+            $ico = Join-Path $Repo 'instalador-easy\easy_icone.ico'
+            if (Test-Path -LiteralPath $ico) { $s.IconLocation = $ico }
+            $s.Description = 'EASY PRINT - estado das atualizacoes em todos os PCs'
+            $s.Save()
+            Reg "atalho criado: $lnk"
+        }
+    } catch { Reg ('nao criei o atalho: ' + $_.Exception.Message) }
+
+    # ---------- 2) VERSOES ----------
+    $inst = if ($PastaCodigo) { $PastaCodigo } else { Join-Path $Repo 'instalador-easy' }
+    $nomeInst = 'Instalador Servi' + [char]0x00E7 + 'os'
+    $local = @("C:\EASY\$nomeInst", (Join-Path $env:USERPROFILE "OneDrive\$nomeInst"),
+               (Join-Path $env:USERPROFILE "OneDrive\Claude Point Pear\$nomeInst"), (Join-Path $env:USERPROFILE "Desktop\$nomeInst")) |
+             Where-Object { Test-Path (Join-Path $_ 'InstaladorMUTOH.bas') } | Select-Object -First 1
+    # "versao" = resumo do conteudo dos ficheiros de codigo do plugin (igual em todos os PCs se estiverem iguais)
+    $codigo = @(Get-ChildItem -LiteralPath $inst -File | Where-Object { '.bas', '.cls', '.frm' -contains $_.Extension.ToLower() } | Sort-Object Name)
+    function Versao($pasta) {
+        if (-not $pasta) { return 'sem pasta' }
+        $falta = @(); $sb = New-Object Text.StringBuilder
+        foreach ($f in $codigo) {
+            $c = Join-Path $pasta $f.Name
+            if (Test-Path -LiteralPath $c) { [void]$sb.Append($f.Name + ':' + (Get-FileHash -LiteralPath $c -Algorithm MD5).Hash + ';') }
+            else { $falta += $f.Name; [void]$sb.Append($f.Name + ':FALTA;') }
+        }
+        $h = [BitConverter]::ToString((New-Object Security.Cryptography.SHA1Managed).ComputeHash([Text.Encoding]::UTF8.GetBytes($sb.ToString()))).Replace('-', '').Substring(0, 8)
+        return $h
+    }
+    function Diferentes($pasta) {
+        if (-not $pasta) { return @() }
+        @($codigo | Where-Object { $c = Join-Path $pasta $_.Name; -not (Test-Path -LiteralPath $c) -or ((Get-FileHash -LiteralPath $c -Algorithm MD5).Hash -ne (Get-FileHash -LiteralPath $_.FullName -Algorithm MD5).Hash) } | ForEach-Object { $_.Name })
+    }
+    $vGit = Versao $inst
+    $vPasta = Versao $local
+    $vCorel = Versao $dados
+    $difPasta = Diferentes $local
+    $difCorel = Diferentes $dados
+    if ($local -and $difPasta.Count -gt 0) { [void]$problemas.Add('Pasta do instalador diferente do GitHub: ' + ($difPasta -join ', ')) }
+    $porInstalar = if ($difCorel.Count -gt 0) { 'sim: ' + ($difCorel -join ', ') + ' (instala ao abrir o Corel)' } else { 'nao (o Corel tem a versao do GitHub)' }
+
+    function Ultimas($f, [int]$n) { if (Test-Path -LiteralPath $f) { @(Get-Content -LiteralPath $f -Tail $n -ErrorAction SilentlyContinue) } else { @() } }
+    $versaoCorel = ''
+    foreach ($l in (Ultimas (Join-Path $dados 'verificacao.log') 10)) { if ($l -match '(CorelDRAW Version [0-9.]+)') { $versaoCorel = $Matches[1] } }
+
+    # ultima instalacao no Corel: correu bem?
+    $passos = Ultimas (Join-Path $dados 'instalacao_passos.log') 60
+    $iniUlt = -1; for ($i = $passos.Count - 1; $i -ge 0; $i--) { if ($passos[$i] -like '*| inicio *') { $iniUlt = $i; break } }
+    $ultInst = 'nenhuma registada'
+    if ($iniUlt -ge 0) {
+        $bloco = @($passos[$iniUlt..($passos.Count - 1)])
+        $quando = ($bloco[0] -split ' \| ')[0]
+        $fim = @($bloco | Where-Object { $_ -like '*| fim*' })
+        # ("o GlobalMacros nao gravou" aparece em todas as instalacoes de todos os PCs e o arranque seguinte confirma que ficou
+    #  instalado - nao conta como problema, so fica nos registos)
+    $avisos = @($bloco | Where-Object { ($_ -cmatch 'AVISO|ERRO' -or $_ -match 'falhou') -and $_ -notmatch 'nao gravou|sem gravar' })
+        if (-not $fim) { $ultInst = "$quando NAO CHEGOU AO FIM (ultimo passo: " + (($bloco[-1] -split ' \| ', 2)[-1]) + ')'; [void]$problemas.Add('Ultima instalacao no Corel parou a meio: ' + (($bloco[-1] -split ' \| ', 2)[-1])) }
+        elseif ($avisos) { $ultInst = "$quando acabou com avisos"; foreach ($a in ($avisos | Select-Object -Unique)) { [void]$problemas.Add('Instalacao no Corel: ' + (($a -split ' \| ', 2)[-1])) } }
+        else { $ultInst = "$quando OK" }
+    }
+
+    # erros da sincronizacao
+    if ($ErroSinc) { [void]$problemas.Add('Sincronizacao: ' + $ErroSinc) }
+    $sinc = Ultimas (Join-Path $dados 'sincronizar.log') 6
+    # (sem a hora, para o mesmo aviso repetido de 5 em 5 min nao contar como novidade)
+    foreach ($l in $sinc) { if ($l -match 'ERRO|PAROU|Aviso|Sem ligacao') { [void]$problemas.Add('Sincronizacao: ' + ($l -replace '^\[[^\]]*\]\s*', '')) } }
+
+    # ---------- 2b) COREL QUE ABORTOU (registo de erros do Windows, ultimas 24 h) ----------
+    $quedas = @()
+    try {
+        $ev = @(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Id = 1000, 1002; StartTime = (Get-Date).AddHours(-24) } -MaxEvents 200 -ErrorAction Stop |
+                Where-Object { $_.Message -match 'CorelDRW' } | Select-Object -First 5)
+        foreach ($e in $ev) {
+            $m = ($e.Message -replace '\s+', ' ')
+            $mod = if ($m -match '(?:Faulting module name|Nome do m.dulo com falha|Nome do modulo com falha)\s*:\s*([^,]+)') { $Matches[1].Trim() } else { '' }
+            $cod = if ($m -match '(?:Exception code|C.digo de exce..o)\s*:\s*(0x[0-9a-fA-F]+)') { $Matches[1] } else { '' }
+            $tipo = if ($e.Id -eq 1002) { 'Corel deixou de responder e foi fechado' } else { 'Corel ABORTOU' }
+            $quedas += ($e.TimeCreated.ToString('dd/MM HH:mm') + " $tipo" + $(if ($mod) { " - modulo com falha: $mod" } else { '' }) + $(if ($cod) { " ($cod)" } else { '' }))
+        }
+    } catch { }
+    foreach ($q in $quedas) { if ($q -match '^(\d\d/\d\d \d\d:\d\d)') { $quando = [datetime]::ParseExact((Get-Date -f 'yyyy') + '/' + $Matches[1], 'yyyy/dd/MM HH:mm', $null); if (((Get-Date) - $quando).TotalHours -lt 3) { [void]$problemas.Add($q) } } }
+
+    # ---------- 3) ESCREVER O ESTADO ----------
+    $commit = if ($semGit) { 'sem GitHub (estado enviado pela pasta partilhada ' + $inst + ')' } else { (& git -C $Repo log -1 --format='%h %ci %s' 2>$null) | Select-Object -First 1 }
+    $t = New-Object Collections.ArrayList
+    [void]$t.Add("PC: $pc")
+    [void]$t.Add('VISTO: ' + (Get-Date -f 'yyyy-MM-dd HH:mm'))
+    [void]$t.Add('ESTADO: ' + $(if ($problemas.Count) { 'PROBLEMAS' } else { 'OK' }))
+    [void]$t.Add("GITHUB: $commit")
+    [void]$t.Add("VERSAO_GITHUB: $vGit")
+    [void]$t.Add("VERSAO_PASTA: $vPasta")
+    [void]$t.Add("VERSAO_COREL: $vCorel")
+    [void]$t.Add("POR_INSTALAR_NO_COREL: $porInstalar")
+    [void]$t.Add("ULTIMA_INSTALACAO: $ultInst")
+    [void]$t.Add("COREL: $estadoCorel")
+    [void]$t.Add("COREL_VERSAO: $versaoCorel")
+    [void]$t.Add('')
+    [void]$t.Add('PROBLEMAS:'); if ($problemas.Count) { $problemas | Select-Object -Unique | ForEach-Object { [void]$t.Add("- $_") } } else { [void]$t.Add('- nenhum') }
+    [void]$t.Add('CORRECOES FEITAS AGORA:'); if ($correcoes.Count) { $correcoes | ForEach-Object { [void]$t.Add("- $_") } } else { [void]$t.Add('- nenhuma') }
+    $hist = Ultimas $logC 8
+    [void]$t.Add('QUEDAS DO COREL (24 h, registo do Windows):'); if ($quedas.Count) { $quedas | ForEach-Object { [void]$t.Add("- $_") } } else { [void]$t.Add('- nenhuma') }
+    [void]$t.Add('CONTROLADOR (ultimas linhas):'); $hist | ForEach-Object { [void]$t.Add("  $_") }
+    [void]$t.Add('')
+    foreach ($par in @(@('sincronizar.log', 12), @('verificacao.log', 8), @('instalacao_passos.log', 25), @('instalar-agora.log', 10), @('atualizar-github.log', 6), @('servico.log', 25))) {
+        $ls = Ultimas (Join-Path $dados $par[0]) $par[1]
+        if ($ls.Count) { [void]$t.Add('== ' + $par[0] + ' =='); $ls | ForEach-Object { [void]$t.Add("  $_") } }
+    }
+
+    if ($semGit) {
+        New-Item -ItemType Directory -Force $PastaEstado -ErrorAction SilentlyContinue | Out-Null
+        try { [IO.File]::WriteAllText((Join-Path $PastaEstado "$pc.txt"), (($t -join "`r`n") + "`r`n"), (New-Object Text.UTF8Encoding $false)) }
+        catch { Reg ('nao consegui escrever o estado em ' + $PastaEstado + ': ' + $_.Exception.Message) }
+        return
+    }
+    $dirE = Join-Path $Repo 'estado'
+    New-Item -ItemType Directory -Force $dirE | Out-Null
+    $fe = Join-Path $dirE "$pc.txt"
+    $novo = ($t -join "`r`n") + "`r`n"
+    $antigo = if (Test-Path -LiteralPath $fe) { [IO.File]::ReadAllText($fe) } else { '' }
+    $semVisto = { param($s) (($s -split "`r?`n") | Where-Object { $_ -notlike 'VISTO:*' -and $_ -notlike '  *' }) -join "`n" }
+    $vistoAnt = $null
+    if ($antigo -match 'VISTO: (\d{4}-\d\d-\d\d \d\d:\d\d)') { try { $vistoAnt = [datetime]::ParseExact($Matches[1], 'yyyy-MM-dd HH:mm', $null) } catch { } }
+    $mudou = (& $semVisto $novo) -ne (& $semVisto $antigo)
+    $velho = (-not $vistoAnt) -or (((Get-Date) - $vistoAnt).TotalMinutes -ge 30)
+    if ($SoVer) { [IO.File]::WriteAllText($fe, $novo, (New-Object Text.UTF8Encoding $false)); return }
+    # 3b) PCs sem GitHub (ex. PRINT) deixam o estado em <pasta do instalador>\estado: este PC leva-o para o GitHub
+    $levados = @()
+    if ($local -and (Test-Path -LiteralPath (Join-Path $local 'estado'))) {
+        foreach ($f in @(Get-ChildItem -LiteralPath (Join-Path $local 'estado') -Filter '*.txt' -File -ErrorAction SilentlyContinue)) {
+            if ($f.BaseName -eq $pc) { continue }
+            $txtF = [IO.File]::ReadAllText($f.FullName)
+            $dest = Join-Path $dirE $f.Name
+            $antF = if (Test-Path -LiteralPath $dest) { [IO.File]::ReadAllText($dest) } else { '' }
+            $vA = $null; if ($antF -match 'VISTO: (\d{4}-\d\d-\d\d \d\d:\d\d)') { try { $vA = [datetime]::ParseExact($Matches[1], 'yyyy-MM-dd HH:mm', $null) } catch { } }
+            if (((& $semVisto $txtF) -ne (& $semVisto $antF)) -or (-not $vA) -or (((Get-Date) - $vA).TotalMinutes -ge 30)) {
+                [IO.File]::WriteAllText($dest, $txtF, (New-Object Text.UTF8Encoding $false)); $levados += "estado/" + $f.Name
+            }
+        }
+    }
+    if ($mudou -or $velho -or $levados.Count) {
+        [IO.File]::WriteAllText($fe, $novo, (New-Object Text.UTF8Encoding $false))
+        $rel = @("estado/$pc.txt") + $levados
+        & git -C $Repo add -- $rel 2>&1 | Out-Null
+        & git -C $Repo commit -q -m ("Estado do PC $pc" + $(if ($levados.Count) { ' (+ ' + (($levados | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) }) -join ', ') + ')' } else { '' })) -- $rel 2>&1 | Out-Null
+        & git -C $Repo pull -q --rebase --autostash 2>&1 | Out-Null
+        $o = & git -C $Repo push -q 2>&1
+        if ($LASTEXITCODE -ne 0) { Reg ('nao enviei o estado: ' + (($o | ForEach-Object { "$_" }) -join ' / ')) }
+    }
+} catch { Reg ('ERRO no controlador: ' + $_.Exception.Message) }
