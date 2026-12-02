@@ -146,7 +146,8 @@ try {
     if ($ErroSinc) { [void]$problemas.Add('Sincronizacao: ' + $ErroSinc) }
     $sinc = Ultimas (Join-Path $dados 'sincronizar.log') 6
     # (sem a hora, para o mesmo aviso repetido de 5 em 5 min nao contar como novidade)
-    foreach ($l in $sinc) { if ($l -match 'ERRO|PAROU|Aviso|Sem ligacao') { [void]$problemas.Add('Sincronizacao: ' + ($l -replace '^\[[^\]]*\]\s*', '')) } }
+    # 02/12: \bAviso\b (palavra inteira) - "Avisos do EasyPrint atualizados e reiniciados" nao e problema
+    foreach ($l in $sinc) { if ($l -match 'ERRO|PAROU|\bAviso\b|Sem ligacao') { [void]$problemas.Add('Sincronizacao: ' + ($l -replace '^\[[^\]]*\]\s*', '')) } }
 
     # ---------- 2b) COREL QUE ABORTOU (registo de erros do Windows, ultimas 24 h) ----------
     $quedas = @()
