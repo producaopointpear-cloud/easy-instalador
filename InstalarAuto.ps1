@@ -307,8 +307,12 @@ if ($modMudou) {
         foreach ($pid_ in @(('CorelDRAW.Application.' + $maj2), 'CorelDRAW.Application')) {
             if (-not $app) { try { $app = [Runtime.InteropServices.Marshal]::GetActiveObject($pid_) } catch { $app = $null } }
         }
-        if ($app) { $ok = $false; try { $ok = ($app.VBE.VBProjects.Count -gt 0) } catch { }; if (-not $ok) { $app = $null } }
-        if (($i -eq 15) -and -not $app) { try { (New-Object -ComObject ('CorelDRAW.Application.' + $maj2)).VBE.MainWindow.Visible = $true } catch { } }
+        # Corel 2022 e outros nem sempre aparecem no GetActiveObject: a partir dos 10 s liga como na 1.a abertura (New-Object)
+        if (-not $app -and $i -ge 10) { try { $app = New-Object -ComObject ('CorelDRAW.Application.' + $maj2) } catch { try { $app = New-Object -ComObject 'CorelDRAW.Application' } catch { $app = $null } } }
+        if ($app) { $ok = $false; try { $ok = ($app.VBE.VBProjects.Count -gt 0) } catch { }
+            if (-not $ok -and ($i % 15 -eq 0)) { try { $app.VBE.MainWindow.Visible = $true } catch { } }   # acordar o VBA (como o Alt+F11)
+            if (-not $ok) { $app = $null } }
+        if (($i % 30 -eq 0) -and ($i -gt 0)) { Passo ("A aguardar que o Corel volte a abrir... (" + $i + "s de " + $EsperaCorelSeg + "s)") }
     }
     if (-not $app) { throw "O CorelDRAW nao voltou a abrir. Abra o Corel e corra o INSTALADOR EASY outra vez (o modulo novo ja ficou gravado)." }
     $jaAberto = $false

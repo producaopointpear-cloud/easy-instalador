@@ -225,8 +225,14 @@ try {
         $rel = @("estado/$pc.txt") + $levados
         & git -C $Repo add -- $rel 2>&1 | Out-Null
         & git -C $Repo commit -q -m ("Estado do PC $pc" + $(if ($levados.Count) { ' (+ ' + (($levados | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) }) -join ', ') + ')' } else { '' })) -- $rel 2>&1 | Out-Null
-        & git -C $Repo pull -q --rebase --autostash 2>&1 | Out-Null
-        $o = & git -C $Repo push -q 2>&1
+        # 02/12: os PCs enviam todos a mesma hora e o push era recusado ("fetch first"): tenta ate 4 vezes, com uma pausa ao acaso
+        $o = $null
+        for ($t = 1; $t -le 4; $t++) {
+            & git -C $Repo pull -q --rebase --autostash 2>&1 | Out-Null
+            $o = & git -C $Repo push -q 2>&1
+            if ($LASTEXITCODE -eq 0) { break }
+            Start-Sleep -Seconds (Get-Random -Minimum 5 -Maximum 25)
+        }
         if ($LASTEXITCODE -ne 0) { Reg ('nao enviei o estado: ' + (($o | ForEach-Object { "$_" }) -join ' / ')) }
     }
 } catch { Reg ('ERRO no controlador: ' + $_.Exception.Message) }
