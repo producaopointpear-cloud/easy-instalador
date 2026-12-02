@@ -449,6 +449,9 @@ End Function
 Private Sub GarantirInstalador()
     Dim proj As Object, p As Object, fic As String, ver As String
     On Error GoTo Fim
+    ' 02/12: DESLIGADO - trocar o InstaladorMUTOH com o Corel aberto podia prender o Corel. Agora e o controlador
+    ' (InstalarAuto.ps1, com o Corel fechado e o PC parado) que o troca.
+    Exit Sub
     fic = PB() & "\InstaladorMUTOH.bas"
     If Len(Dir(fic)) = 0 Then Exit Sub
     ver = CStr(FileLen(fic)) & "|" & Format(FileDateTime(fic), "yyyymmddhhnnss")

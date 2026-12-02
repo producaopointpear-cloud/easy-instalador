@@ -120,20 +120,44 @@ try {
     $difPasta = Diferentes $local
     $difCorel = Diferentes $dados
     if ($local -and $difPasta.Count -gt 0) { [void]$problemas.Add('Pasta do instalador diferente do GitHub: ' + ($difPasta -join ', ')) }
-    $porInstalar = if ($difCorel.Count -gt 0) { 'sim: ' + ($difCorel -join ', ') + ' (instala ao abrir o Corel)' } else { 'nao (o Corel tem a versao do GitHub)' }
+    $porInstalar = if ($difCorel.Count -gt 0) { 'sim: ' + ($difCorel -join ', ') + ' (instala-se sozinha com o Corel fechado e o PC parado 15 min)' } else { 'nao (o Corel tem a versao do GitHub)' }
+
+    # ---------- 2b0) O EASY NUNCA SE INSTALA DENTRO DE UM COREL ABERTO (02/12 22:50, Pedro: "o Corel nao pode parar") ----------
+    # O EASY que ja esta no Corel (versoes antigas incluidas) nao instala nada enquanto existir %TEMP%\easy_instalador.lock
+    # com menos de 15 min ("instalador a correr: nao verifico agora"). O controlador mantem esse ficheiro fresco (de 5 em 5
+    # min); quem instala e so o passo 2c (InstalarAuto.ps1, com o Corel fechado e o PC parado). Para desligar num PC:
+    # C:\EASY\Dados\instalar-com-corel-aberto.txt
+    if (-not $SoVer -and -not (Test-Path -LiteralPath (Join-Path $dados 'instalar-com-corel-aberto.txt'))) {
+        try {
+            $lk = Join-Path $env:TEMP 'easy_instalador.lock'
+            $dono = if (Test-Path -LiteralPath $lk) { [string](Get-Content -LiteralPath $lk -TotalCount 1) } else { '' }
+            $real = $dono -and ($dono -notlike 'BLOQUEIO-CONTROLADOR*') -and (((Get-Date) - (Get-Item -LiteralPath $lk).LastWriteTime).TotalMinutes -lt 15)
+            if (-not $real) { [IO.File]::WriteAllText($lk, 'BLOQUEIO-CONTROLADOR ' + (Get-Date -f s)) }
+        } catch { }
+    }
 
     # ---------- 2c) INSTALAR COM O COREL FECHADO (02/12, pedido do Pedro) ----------
     # Instalar o EASY por cima de si proprio com o Corel aberto deixava o Corel parado (era preciso fecha-lo no
     # Gestor de Tarefas e abrir outra vez). Agora, quando ha versao nova e o Corel esta FECHADO, instala-a aqui com o
     # InstalarAuto.ps1 (abre o Corel, instala e volta a fecha-lo). So uma tentativa por versao (auto-instalar.txt).
-    if (-not $SoVer -and $difCorel.Count -gt 0 -and $local -and $vPasta -eq $vGit -and -not (Get-Process CorelDRW -ErrorAction SilentlyContinue)) {
+    # 02/12 22:40: so quando ninguem mexe no PC ha 15 min (as 22:30 abriu o Corel na GRAPHICPRODUCER com o Pedro a trabalhar,
+    # fechou-o a forca e baralhou o Corel que ele estava a abrir). GetLastInputInfo = ultimo toque no rato/teclado.
+    $paradoMin = 0
+    try {
+        if (-not ('EasyInativo' -as [type])) { Add-Type 'using System; using System.Runtime.InteropServices; public static class EasyInativo { [StructLayout(LayoutKind.Sequential)] struct LII { public uint cb; public uint t; } [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LII p); public static uint Ms() { LII l = new LII(); l.cb = 8; GetLastInputInfo(ref l); return (uint)Environment.TickCount - l.t; } }' }
+        $paradoMin = [EasyInativo]::Ms() / 60000
+    } catch { $paradoMin = 0 }
+    if (-not $SoVer -and $difCorel.Count -gt 0 -and $local -and $vPasta -eq $vGit -and $paradoMin -ge 15 -and -not (Get-Process CorelDRW -ErrorAction SilentlyContinue)) {
         $fa = Join-Path $dados 'auto-instalar.txt'
         $tentada = if (Test-Path -LiteralPath $fa) { [string](Get-Content -LiteralPath $fa -TotalCount 1) } else { '' }
         $lockI = Join-Path $env:TEMP 'easy_instalador.lock'
-        $lockVivo = (Test-Path -LiteralPath $lockI) -and (((Get-Date) - (Get-Item -LiteralPath $lockI).LastWriteTime).TotalMinutes -lt 15)
+        $lockVivo = (Test-Path -LiteralPath $lockI) -and (((Get-Date) - (Get-Item -LiteralPath $lockI).LastWriteTime).TotalMinutes -lt 15) -and -not ([string](Get-Content -LiteralPath $lockI -TotalCount 1) -like 'BLOQUEIO-CONTROLADOR*')
         $scrI = Join-Path $local 'InstalarAuto.ps1'
-        if ($tentada.Trim() -ne $vGit -and -not $lockVivo -and (Test-Path -LiteralPath $scrI)) {
-            Set-Content -LiteralPath $fa -Value $vGit -Encoding ASCII
+        # uma tentativa por versao; se nao ficou instalada, volta a tentar ao fim de 2 horas
+        $tv = ($tentada.Trim() -split '\|'); $quandoT = $null; if ($tv.Count -gt 1) { try { $quandoT = [datetime]::ParseExact($tv[1], 'yyyyMMddHHmm', $null) } catch { } }
+        $podeTentar = ($tv[0] -ne $vGit) -or (-not $quandoT) -or (((Get-Date) - $quandoT).TotalHours -ge 2)
+        if ($podeTentar -and -not $lockVivo -and (Test-Path -LiteralPath $scrI)) {
+            Set-Content -LiteralPath $fa -Value ($vGit + '|' + (Get-Date -f 'yyyyMMddHHmm')) -Encoding ASCII
             $logI = Join-Path $dados 'instalar-agora.log'
             $cmdI = "& '" + $scrI + "' *>&1 | Out-File -LiteralPath '" + $logI + "' -Encoding UTF8"
             Start-Process powershell.exe -WindowStyle Hidden -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', $cmdI

@@ -570,6 +570,15 @@ Private Sub VerificarAtualizacaoInterna()
         If Not PodeReparar(v) Then RegistarLocal "codigo no Corel diferente dos ficheiros (" & dif & "), mas ja tentei 3 vezes com esta versao": Exit Sub
         RegistarLocal "codigo no Corel diferente dos ficheiros (" & dif & "): instalo outra vez"
     End If
+    ' 02/12 (Pedro: "o Corel nao pode voltar a parar; e uma ma imagem ter de o fechar a mao"): o EASY NUNCA se instala
+    ' dentro de um Corel aberto por uma pessoa. A versao nova fica a espera e e instalada pelo controlador (InstalarAuto.ps1)
+    ' quando o Corel estiver fechado e ninguem mexer no PC ha 15 min. Nao se copia nada para a pasta de dados (assim o
+    ' Controlador mostra o PC como "nao atualizado"). Para voltar ao modo antigo num PC: C:\EASY\Dados\instalar-com-corel-aberto.txt
+    If Len(Dir(PB() & "\instalar-com-corel-aberto.txt")) = 0 Then
+        RegistarLocal "versao nova pronta: instala-se sozinha com o Corel fechado (nao mexo no Corel aberto)"
+        mEstadoAtu = ""
+        Exit Sub
+    End If
     On Error Resume Next
     MkDir Left$(PASTA_PADRAO, InStrRev(PASTA_PADRAO, "\", Len(PASTA_PADRAO) - 1) - 1)   ' PC sem OneDrive (so rede): cria tambem a pasta de cima
     Err.Clear
@@ -936,9 +945,22 @@ End Function
 
 ' Grava o GlobalMacros (equivalente a Ctrl+S no editor)
 Public Sub gravar()
+    Dim vis As Boolean
     On Error Resume Next
     Set Application.VBE.ActiveVBProject = ProjetoGlobal()
     Application.VBE.CommandBars.FindControl(ID:=3).Execute
+    ' 02/12: em todas as instalacoes ficava "o GlobalMacros nao gravou" (o Gravar do editor do VBA nao faz nada enquanto
+    ' o editor nunca foi aberto) e o arranque seguinte voltava a instalar. Se nao gravou, abre o editor um instante,
+    ' grava e volta a esconde-lo.
+    If Not GravouAgora(ProjetoGlobal()) Then
+        vis = Application.VBE.MainWindow.Visible
+        Application.VBE.MainWindow.Visible = True
+        DoEvents
+        Set Application.VBE.ActiveVBProject = ProjetoGlobal()
+        Application.VBE.CommandBars.FindControl(ID:=3).Execute
+        DoEvents
+        If Not vis Then Application.VBE.MainWindow.Visible = False
+    End If
 End Sub
 
 ' Diagnostico: devolve o codigo dos modulos que nao sao do plugin
