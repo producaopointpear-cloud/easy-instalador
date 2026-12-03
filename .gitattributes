@@ -1,0 +1,15 @@
+# Ficheiros VBA do CorelDRAW: manter tal como estão (Windows-1252, CRLF)
+*.bas -text
+*.cls -text
+*.frm -text
+*.frx binary
+*.bat -text
+*.ps1 -text
+*.ini -text
+*.txt -text
+*.png binary
+*.jpg binary
+*.gms binary
+*.mp4 binary
+*.ico binary
+*.bmp binary

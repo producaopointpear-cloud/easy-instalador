@@ -5,7 +5,7 @@
 # 4) fecha o Corel (so se fomos nos a abri-lo e nao ha trabalho por gravar) para o botao ficar gravado
 # Nota: o Corel tem de ser aberto da forma normal; aberto "por COM" o VBA nao carrega ou o Corel fecha sozinho.
 #
-param([int]$Versao = 0)   # opcional: -Versao 23 instala no CorelDRAW v23 (o .bat passa os argumentos)
+param([int]$Versao = 0, [switch]$SemAviso)   # opcional: -Versao 23 instala no CorelDRAW v23 (o .bat passa os argumentos); -SemAviso: quem chamou ja mostra o resultado (AtualizacaoPendente.ps1)
 # PC onde se desenvolve o plugin (usa a pasta local, que o OneDrive sincroniza com o PRODUCAO nos dois sentidos):
 $PcDesenvolvimento = 'GRAPHICPRODUCER'
 # PASTA DE REDE DO PC MESTRE (e daqui que os outros PCs vao buscar os ficheiros e as atualizacoes):
@@ -346,13 +346,18 @@ try { $app.VBE.MainWindow.Visible = $false } catch { }
 
 # aviso para o utilizador: o EASY esta atualizado (janela sempre por cima)
 function Aviso-Atualizado {
+    # 03/12 (Pedro): o aviso do EASY com o simbolo (AvisoAtualizado.ps1), nunca a janela normal do Windows. Corre a parte, para este
+    # instalador acabar logo (antes a janela do Windows prendia-o ate alguem carregar em OK).
+    if ($SemAviso) { return }
     try {
-        Add-Type -AssemblyName System.Windows.Forms
-        $f = New-Object System.Windows.Forms.Form
-        $f.TopMost = $true; $f.ShowInTaskbar = $false; $f.StartPosition = 'CenterScreen'; $f.Size = New-Object System.Drawing.Size(1, 1); $f.Opacity = 0
-        $f.Show()
-        [void][System.Windows.Forms.MessageBox]::Show($f, ('O EASY est' + [char]0x00E1 + ' atualizado.'), 'EASY Print', 'OK', 'Information')
-        $f.Close()
+        # o aviso do EASY de sempre: caixa branca com o simbolo EASY PRINT, Atualizado, versao e hora (AvisoAtualizado.ps1)
+        $av = Join-Path $PSScriptRoot 'AvisoAtualizado.ps1'
+        if (-not (Test-Path -LiteralPath $av)) { return }
+        $v = ''; try { $v = ([string](Get-Content -LiteralPath (Join-Path $PSScriptRoot 'versao.txt') -TotalCount 1)).Trim() } catch { }
+        $linha2 = if ($v -match '^\d+\.\d+$') { 'Vers' + [char]0x00E3 + 'o ' + $v } else { (Get-Date -f 'dd/MM/yyyy') }
+        $a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $av + '"'), '-Texto', 'Atualizado', '-Data', ('"' + $linha2 + '"'), '-Hora', (Get-Date -f 'HH:mm'), '-Segundos', '10')
+        if (-not (Get-Process CorelDRW -ErrorAction SilentlyContinue)) { $a += '-SemCorel' }
+        Start-Process powershell.exe -WindowStyle Hidden -ArgumentList $a
     } catch { }
 }   # fecha o editor VBA se foi aberto por este instalador
 

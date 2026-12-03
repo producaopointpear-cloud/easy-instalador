@@ -6,7 +6,8 @@ param(
   [string]$Data = "",
   [string]$Hora = "",
   [string]$Logo = "",
-  [int]$Segundos = 3
+  [int]$Segundos = 3,
+  [switch]$SemCorel     # 03/12: nao espera pelo Corel (instalacao feita com o Corel fechado): aparece logo no meio do ecra
 )
 $ErrorActionPreference = 'SilentlyContinue'
 if (-not $Logo) { $Logo = Join-Path $PSScriptRoot 'aviso_easy_print.png' }
@@ -136,7 +137,7 @@ Add-Type -TypeDefinition $code -ReferencedAssemblies System.Windows.Forms, Syste
 
 # espera (ate ~90 s) que o Corel esteja aberto e visivel
 $hc = [IntPtr]::Zero
-for ($i = 0; $i -lt 90; $i++) {
+for ($i = 0; $i -lt $(if ($SemCorel) { 0 } else { 90 }); $i++) {
   $p = Get-Process CorelDRW -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero } | Select-Object -First 1
   if ($p) {
     $hc = $p.MainWindowHandle

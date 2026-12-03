@@ -147,7 +147,9 @@ try {
         if (-not ('EasyInativo' -as [type])) { Add-Type 'using System; using System.Runtime.InteropServices; public static class EasyInativo { [StructLayout(LayoutKind.Sequential)] struct LII { public uint cb; public uint t; } [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LII p); public static uint Ms() { LII l = new LII(); l.cb = 8; GetLastInputInfo(ref l); return (uint)Environment.TickCount - l.t; } }' }
         $paradoMin = [EasyInativo]::Ms() / 60000
     } catch { $paradoMin = 0 }
-    if (-not $SoVer -and $difCorel.Count -gt 0 -and $local -and $vPasta -eq $vGit -and $paradoMin -ge 15 -and -not (Get-Process CorelDRW -ErrorAction SilentlyContinue)) {
+    # 03/12 00:20 (Pedro): "cada vez que e para atualizar aparece sempre a janela, tendo o Corel ligado ou nao" -> esta
+    # instalacao sozinha fica DESLIGADA; quem instala e a janela do 2d. So volta a funcionar num PC com C:\EASY\Dados\instalar-sozinho.txt
+    if (-not $SoVer -and (Test-Path -LiteralPath (Join-Path $dados 'instalar-sozinho.txt')) -and $difCorel.Count -gt 0 -and $local -and $vPasta -eq $vGit -and $paradoMin -ge 15 -and -not (Get-Process CorelDRW -ErrorAction SilentlyContinue)) {
         $fa = Join-Path $dados 'auto-instalar.txt'
         $tentada = if (Test-Path -LiteralPath $fa) { [string](Get-Content -LiteralPath $fa -TotalCount 1) } else { '' }
         $lockI = Join-Path $env:TEMP 'easy_instalador.lock'
@@ -169,14 +171,21 @@ try {
     # ---------- 2d) VERSAO NOVA COM O COREL ABERTO (02/12 23:00, Pedro: "quero que atualize logo") ----------
     # Pergunta numa janela do EASY: [Atualizar agora] fecha o Corel (pergunta se quer gravar), instala e volta a abri-lo;
     # [Daqui a 1 hora] volta a perguntar depois (C:\EASY\Dados\adiar-atualizacao.txt). So uma janela de cada vez.
-    if (-not $SoVer -and $difCorel.Count -gt 0 -and $local -and $vPasta -eq $vGit -and @(Get-Process CorelDRW -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 }).Count) {
+    # 03/12 00:20 (Pedro): a janela aparece SEMPRE que ha uma versao por instalar no Corel, com o Corel aberto ou fechado
+    # (com o Corel fechado o EASY tem de o abrir 1 a 2 minutos e o PC pode ficar mais lento). Nao abre se ja ha um instalador a correr.
+    $aInstalar = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -like '*InstalarAuto.ps1*' }).Count
+    if (-not $SoVer -and $difCorel.Count -gt 0 -and $local -and $vPasta -eq $vGit -and -not $aInstalar) {
         $fad = Join-Path $dados 'adiar-atualizacao.txt'
         $adiado = $false
         if (Test-Path -LiteralPath $fad) { try { $adiado = [datetime]::ParseExact(([string](Get-Content -LiteralPath $fad -TotalCount 1)).Trim(), 'yyyyMMddHHmm', $null) -gt (Get-Date) } catch { } }
         $scrP = Join-Path $local 'AtualizacaoPendente.ps1'
         if (-not $adiado -and (Test-Path -LiteralPath $scrP)) {
             $nvP = ''; try { $nvP = ([string](Get-Content -LiteralPath (Join-Path $inst 'versao.txt') -TotalCount 1)).Trim() } catch { }
-            Start-Process powershell.exe -WindowStyle Hidden -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $scrP + '"'), '-Local', ('"' + $local + '"'), '-Dados', ('"' + $dados + '"'), '-Versao', $nvP
+            try {
+                $pj = Start-Process powershell.exe -PassThru -WindowStyle Hidden -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $scrP + '"'), '-Local', ('"' + $local + '"'), '-Dados', ('"' + $dados + '"'), '-Versao', $nvP
+                Reg ("janela 'Ha uma atualizacao' lancada (V" + $nvP + ', processo ' + $pj.Id + ')')
+            } catch { Reg ('nao consegui abrir a janela de atualizar: ' + $_.Exception.Message) }
+        } elseif ($adiado) { Reg 'versao por instalar no Corel: adiada pela pessoa (Daqui a 1 hora)'
         }
     }
 
@@ -237,6 +246,20 @@ try {
     [void]$t.Add("VERSAO_GITHUB: $vGit")
     $numV = ''; try { $numV = [string](Get-Content -LiteralPath (Join-Path $inst 'versao.txt') -TotalCount 1 -ErrorAction Stop) } catch { }
     [void]$t.Add("VERSAO_EASY: " + $numV.Trim())
+    $dataV = ''; try { $dataV = ([string]@(Get-Content -LiteralPath (Join-Path $inst 'versao.txt') -TotalCount 2 -ErrorAction Stop)[1]).Trim() } catch { }
+    if ($dataV -match '^\d{4}-\d\d-\d\d \d\d:\d\d$') { [void]$t.Add("VERSAO_EASY_DATA: $dataV") }
+    # 02/12 23:45: versao de teste (editores) e versao dos clientes (GitHub publico easy-instalador, so muda com "Enviar atualizacoes")
+    $canal = if ((@('GRAPHICPRODUCER', 'PRODUCAO') -contains $pc) -or (Test-Path -LiteralPath 'C:\EASY\Dados\administrador.txt')) { 'teste' } else { 'clientes' }
+    [void]$t.Add("CANAL: $canal")
+    $vCli = ''; $quandoCli = ''
+    try {
+        $pubC = Join-Path (Split-Path -Parent $Repo) 'easy-instalador'
+        $vCli = ([string](Get-Content -LiteralPath (Join-Path $pubC 'versao.txt') -TotalCount 1 -ErrorAction Stop)).Trim()
+        $quandoCli = (& git -C $pubC log -1 --format=%ci 2>$null) | Select-Object -First 1
+    } catch { }
+    [void]$t.Add("VERSAO_CLIENTES: $vCli")
+    [void]$t.Add("VERSAO_CLIENTES_ENVIADA: " + ([string]$quandoCli).Trim())
+    if ($canal -eq 'teste') { [void]$t.Add("PEDIDO_ENVIAR: " + $(if (Test-Path -LiteralPath 'C:\EASY\Dados\enviar-para-clientes.txt') { 'sim' } else { 'nao' })) }
     [void]$t.Add("VERSAO_PASTA: $vPasta")
     [void]$t.Add("VERSAO_COREL: $vCorel")
     [void]$t.Add("POR_INSTALAR_NO_COREL: $porInstalar")

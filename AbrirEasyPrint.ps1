@@ -30,8 +30,10 @@ if (-not $base -and (Test-Path 'C:\EasyPrint\servidor-escondido.vbs')) {
 }
 if (-not $base) {
     if ($Arranque) { exit 1 }
-    Add-Type -AssemblyName PresentationFramework
-    [Windows.MessageBox]::Show("Nao consegui ligar ao servidor EasyPrint (PRODUCAO).`nVerifique a rede ou o Tailscale.", 'EasyPrint') | Out-Null
+    # 03/12 (Pedro): janela com o design do EASY (MensagemEasy.ps1), nunca a do Windows
+    $ms = @((Join-Path $PSScriptRoot 'MensagemEasy.ps1'), ('C:\EASY\Instalador Servi' + [char]0x00E7 + 'os\MensagemEasy.ps1')) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+    if ($ms) { & $ms -Titulo 'EasyPrint' -Texto 'Não consegui ligar ao servidor EasyPrint (PRODUÇÃO).||Verifique a rede ou o Tailscale.' }
+    else { Add-Type -AssemblyName PresentationFramework; [Windows.MessageBox]::Show("Nao consegui ligar ao servidor EasyPrint (PRODUCAO).`nVerifique a rede ou o Tailscale.", 'EasyPrint') | Out-Null }
     exit 1
 }
 if ($Painel) { $url = $base + '/painel.html'; $tam = '1400,850' } else { $url = $base; $tam = '1500,900' }
