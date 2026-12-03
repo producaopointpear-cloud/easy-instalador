@@ -23,10 +23,10 @@ function Adiar { try { Set-Content -LiteralPath (Join-Path $Dados 'adiar-atualiz
 # 03/12 00:36 (Pedro): janela pequena, 2/3 do tamanho anterior (480x250 -> 320x170), textos curtos
 $j = NovaJanelaEasy -Titulo 'EASY PRINT' -Largura 320 -Altura 170 -Canto
 $f = $j.Form; $txt = $j.Texto
-$TXT_INICIO = "Nova versão do EASY PRINT$vTxt.`nO CorelDRAW fecha 1 a 2 minutos.`nA trabalhar? Escolha Daqui a 1 hora."
+$TXT_INICIO = "Nova versão do EASY PRINT$vTxt.`nQuer atualizar agora?`nO CorelDRAW fecha 1 a 2 minutos."
 # 03/12 (Pedro): pergunta tambem com o Corel fechado (o EASY abre-o 1 a 2 minutos e o PC pode ficar mais lento)
 function CorelAberto { @(Get-Process CorelDRW -ErrorAction SilentlyContinue).Count -gt 0 }
-if (-not (CorelAberto)) { $TXT_INICIO = "Nova versão do EASY PRINT$vTxt.`nO EASY abre o CorelDRAW 1 a 2 minutos.`nA trabalhar? Escolha Daqui a 1 hora." }
+if (-not (CorelAberto)) { $TXT_INICIO = "Nova versão do EASY PRINT$vTxt.`nQuer atualizar agora?`nDemora 1 a 2 minutos." }
 $txt.Text = $TXT_INICIO
 $bOk = BotaoEasy $j 'Atualizar agora' 12 144
 $bDepois = BotaoEasy $j 'Daqui a 1 hora' 164 144
@@ -41,7 +41,7 @@ $tm.Add_Tick({
         'fechar' {
             if (@(Get-Process CorelDRW -ErrorAction SilentlyContinue).Count -eq 0) {
                 $script:estado = 'instalar'
-                $txt.Text = if ($script:exe) { "A atualizar o EASY PRINT$vTxt.`nNão abra o CorelDRAW:`nvolta a abrir sozinho (1 a 2 min)." } else { "A atualizar o EASY PRINT$vTxt.`nO CorelDRAW abre e fecha sozinho.`nNão mexa nele (1 a 2 min)." }
+                $txt.Text = if ($script:exe) { "A atualizar o EASY PRINT$vTxt.`nNão abra o CorelDRAW:`nvolta a abrir sozinho (1 a 2 min)." } else { "A atualizar o EASY PRINT$vTxt.`nDemora 1 a 2 minutos." }
                 Reg 'Corel fechado: a instalar'
                 Remove-Item -LiteralPath $logI -Force -ErrorAction SilentlyContinue   # o registo antigo dizia "EASY instalado" e enganava
                 $script:inicioInst = Get-Date

@@ -3,7 +3,7 @@
 #   fundo cinzento clarinho (#E4E4E4), barra de cima AMARELA (#FFC700) com o titulo a PRETO a ESQUERDA, o - e o X,
 #   caixa BRANCA com contorno cinzento (#C8C8C8) e cantos redondos com o texto, botoes PRETOS redondos com letras AMARELAS.
 # Uso (noutro .ps1 da mesma pasta):  $je = @((Join-Path $PSScriptRoot 'JanelaEasy.ps1'), ('C:\EASY\Instalador Servi' + [char]0x00E7 + 'os\JanelaEasy.ps1')) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
-. $je
+#        . $je      (03/12 00:58: esta linha estava sem # e fazia o JanelaEasy chamar-se a si proprio sem fim -> a janela nao aparecia)
 #   $j = NovaJanelaEasy -Titulo 'EASY PRINT' -Largura 380 -Altura 190 -Canto
 #   $j.Texto.Text = '...';  $b = BotaoEasy $j 'Atualizar agora' 10 140 150
 #   [Windows.Forms.Application]::Run($j.Form)
