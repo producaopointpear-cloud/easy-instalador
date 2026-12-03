@@ -5,14 +5,23 @@
 #    -Modo ClienteWeb    : PC fora da empresa (casa, outra empresa). Instala o Tailscale. So recebe.
 #    -Modo Administrador : PC onde se altera o EASY: envia as alteracoes para todos (como GRAPHICPRODUCER e PRODUCAO).
 #                          Liga-se pela rede da empresa ou, se nao a encontrar, pelo Tailscale.
+#    -Modo Client        : "Setup EASY PRINT Client.bat" (03/12/2026). Janela EASY com 2 opcoes: "Via Rede" ou "Via Web".
+#                          Via Rede: se encontrar a PRODUCAO na rede -> ClienteRede (PC da empresa, com GitHub);
+#                                    se nao a encontrar (cliente de outra empresa) -> Externo so com o EASY, sem contas.
+#                          Via Web : Externo com Tailscale (conta da empresa ou do proprio cliente + partilha da PRODUCAO).
+#    -Modo Externo       : PC de um CLIENTE de outra empresa ("EASY PRINT Setup Clientes Externos.bat", 03/12/2026).
+#                          Nao pede NENHUMA conta da empresa (nem GitHub nem Tailscale da empresa). Abre uma janela EASY
+#                          com 2 opcoes: "So o EASY" (sem ligacao a empresa) ou "EASY + Web" (instala o Tailscale, o cliente
+#                          entra com a conta DELE e o Pedro partilha-lhe a PRODUCAO no Tailscale). -Web / -SemWeb saltam a janela.
+#                          O EASY vem do GitHub publico e atualiza-se sozinho de hora a hora e ao ligar o Windows.
 #  Faz: 1) ligacao a PRODUCAO (servidor EasyPrint + pasta PRODUCAO), 2) GitHub (Git + repositorio),
 #       3) pastas C:\EASY + sincronizacao de 5 em 5 min + Controlador + EASY no CorelDRAW,
 #       4) EasyPrint e EasyPrint Painel (atalhos) + avisos das fichas, 5) verificacao final.
 #  Pode correr-se outra vez sem estragar nada (so acrescenta o que faltar).
 #  Feito a 02/12/2026 (Claude) a pedido do Pedro, para substituir INSTALAR EASY / INSTALAR TUDO EASY / LIGAR ESTE PC.
 # ============================================================================================
-param([ValidateSet('ClienteRede', 'ClienteWeb', 'Administrador')][string]$Modo = 'ClienteRede')
-$VERSAO_SETUP = '1.1 (02/12/2026)'   # sobe quando os .bat ou este Setup mudam de forma importante
+param([ValidateSet('ClienteRede', 'ClienteWeb', 'Administrador', 'Externo', 'Client')][string]$Modo = 'ClienteRede', [switch]$Web, [switch]$SemWeb)
+$VERSAO_SETUP = '1.3 (03/12/2026)'   # sobe quando os .bat ou este Setup mudam de forma importante
 $ErrorActionPreference = 'Continue'
 try { $host.UI.RawUI.WindowTitle = "EASY PRINT Setup - $Modo" } catch { }
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
@@ -43,8 +52,73 @@ function Atalho($pasta, $nome, $alvo, $argumentos = '', $icone = '', $estilo = 1
 
 Write-Host ''
 Write-Host ('  EASY PRINT  -  Setup ' + $VERSAO_SETUP) -ForegroundColor Black -BackgroundColor Yellow
-Write-Host ("  Modo: " + @{ ClienteRede = 'CLIENTE - rede da empresa'; ClienteWeb = 'CLIENTE - fora da empresa (Tailscale)'; Administrador = 'ADMINISTRADOR (envia alteracoes)' }[$Modo])
+Write-Host ("  Modo: " + @{ ClienteRede = 'CLIENTE - rede da empresa'; ClienteWeb = 'CLIENTE - fora da empresa (Tailscale)'; Administrador = 'ADMINISTRADOR (envia alteracoes)'; Client = 'CLIENT (escolher Rede ou Web)'; Externo = 'CLIENTE EXTERNO (outra empresa)' }[$Modo])
 Write-Host ("  PC: " + $env:COMPUTERNAME + "   Utilizador: " + $env:USERNAME)
+
+# ---------- Client: escolher "Via Rede" ou "Via Web" (janela EASY) ----------
+if ($Modo -eq 'Client') {
+    $script:via = ''
+    $je = @((Join-Path $PSScriptRoot 'JanelaEasy.ps1'), ('C:\EASY\Instalador Servi' + [char]0x00E7 + 'os\JanelaEasy.ps1')) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+    if ($je) {
+        try {
+            . $je
+            $j = NovaJanelaEasy -Titulo 'Setup EASY PRINT Client' -Largura 480 -Altura 250
+            $j.Texto.Text = "Como liga este PC ao EASY PRINT?`n`nVia Rede: o PC est" + [char]0x00E1 + " na rede da empresa (ou n" + [char]0x00E3 + "o precisa de liga" + [char]0x00E7 + [char]0x00E3 + "o: s" + [char]0x00F3 + " o EASY).`n`nVia Web: o PC est" + [char]0x00E1 + " fora da empresa e liga pela internet (instala o Tailscale)."
+            $b1 = BotaoEasy $j 'Via Rede' 60 160
+            $b2 = BotaoEasy $j 'Via Web' 260 160
+            $b1.Add_Click({ $script:via = 'rede'; $this.FindForm().Close() })
+            $b2.Add_Click({ $script:via = 'web'; $this.FindForm().Close() })
+            [void]$j.Form.ShowDialog()
+        } catch { Aviso ('Janela: ' + $_.Exception.Message) }
+    } else {
+        Write-Host ''
+        Write-Host '  1 = Via Rede (PC na rede da empresa)'
+        Write-Host '  2 = Via Web (PC fora da empresa, pela internet)'
+        $r = Read-Host '  Escreva 1 ou 2 e carregue em Enter'
+        $script:via = if ($r -eq '2') { 'web' } elseif ($r -eq '1') { 'rede' } else { '' }
+    }
+    if (-not $script:via) { Write-Host '  Instalacao cancelada.' -ForegroundColor Yellow; exit 0 }
+    if ($script:via -eq 'web') { $Modo = 'Externo'; $Web = $true; Write-Host '  Escolha: Via Web' }
+    else {
+        $achou = $false; foreach ($h in $LAN) { if (Porta $h 3000) { $achou = $true; break } }
+        if ($achou) { $Modo = 'ClienteRede'; Write-Host '  Escolha: Via Rede (PRODUCAO encontrada: PC da empresa)' }
+        else { $Modo = 'Externo'; $SemWeb = $true; Write-Host '  Escolha: Via Rede (sem PRODUCAO na rede: instala so o EASY, sem contas)' }
+    }
+}
+
+# ---------- Externo: escolher "So o EASY" ou "EASY + Web" (janela EASY) ----------
+$externoWeb = $false
+if ($Modo -eq 'Externo') {
+    if ($Web) { $externoWeb = $true }
+    elseif (-not $SemWeb) {
+        $script:escolha = ''
+        $je = @((Join-Path $PSScriptRoot 'JanelaEasy.ps1'), ('C:\EASY\Instalador Servi' + [char]0x00E7 + 'os\JanelaEasy.ps1')) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+        if ($je) {
+            try {
+                . $je
+                $j = NovaJanelaEasy -Titulo 'EASY PRINT - Instalar' -Largura 480 -Altura 260
+                $j.Texto.Text = "Como quer instalar o EASY PRINT neste PC?`n`nS" + [char]0x00F3 + " o EASY: instala o EASY no CorelDRAW, sem ligar " + [char]0x00E0 + " nossa empresa.`n`nEASY + Web: tamb" + [char]0x00E9 + "m liga ao EasyPrint da nossa empresa pela internet (instala o Tailscale e pede para entrar ou criar uma conta gr" + [char]0x00E1 + "tis)."
+                $b1 = BotaoEasy $j ('S' + [char]0x00F3 + ' o EASY') 60 160
+                $b2 = BotaoEasy $j 'EASY + Web' 260 160
+                $b1.Add_Click({ $script:escolha = 'so'; $this.FindForm().Close() })
+                $b2.Add_Click({ $script:escolha = 'web'; $this.FindForm().Close() })
+                [void]$j.Form.ShowDialog()
+            } catch { Aviso ('Janela: ' + $_.Exception.Message) }
+        }
+        if (-not $je -or -not $script:escolha) {
+            if (-not $je) {
+                Write-Host ''
+                Write-Host '  1 = So o EASY (sem ligacao a nossa empresa)'
+                Write-Host '  2 = EASY + Web (liga ao EasyPrint da nossa empresa pela internet)'
+                $r = Read-Host '  Escreva 1 ou 2 e carregue em Enter'
+                $script:escolha = if ($r -eq '2') { 'web' } elseif ($r -eq '1') { 'so' } else { '' }
+            }
+        }
+        if (-not $script:escolha) { Write-Host '  Instalacao cancelada.' -ForegroundColor Yellow; exit 0 }
+        $externoWeb = ($script:escolha -eq 'web')
+    }
+    Write-Host ('  Escolha: ' + $(if ($externoWeb) { 'EASY + Web' } else { 'So o EASY' }))
+}
 
 # ---------- 0) CorelDRAW fechado ----------
 if (Get-Process CorelDRW -ErrorAction SilentlyContinue) {
@@ -56,7 +130,30 @@ New-Item -ItemType Directory -Force $raiz, $dados | Out-Null
 # ---------- 1) Ligacao a PRODUCAO ----------
 Titulo '1/5  Ligacao a PRODUCAO (servidor EasyPrint e pasta PRODUCAO)'
 $host_ = $null
-if ($Modo -ne 'ClienteWeb') {
+if ($Modo -eq 'Externo' -and -not $externoWeb) { Passo 'So o EASY: sem ligacao a empresa.' }
+elseif ($Modo -eq 'Externo') {
+    $ts = @("$env:ProgramFiles\Tailscale\tailscale.exe", "${env:ProgramFiles(x86)}\Tailscale\tailscale.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+    if (-not $ts) {
+        Passo 'A instalar o Tailscale (1 a 2 minutos)...'
+        winget install --id Tailscale.Tailscale -e --source winget --accept-package-agreements --accept-source-agreements
+        $ts = @("$env:ProgramFiles\Tailscale\tailscale.exe", "${env:ProgramFiles(x86)}\Tailscale\tailscale.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+    }
+    if ($ts) {
+        if (-not (Porta $IP_TS 3000)) {
+            Passo 'A ligar o Tailscale. Vai abrir uma pagina no navegador: entre ou crie uma conta (gratis, com o seu email Google ou Microsoft).'
+            Start-Process $ts -ArgumentList 'up' -WindowStyle Hidden
+            for ($i = 0; $i -lt 60 -and -not (Porta $IP_TS 3000); $i++) { Start-Sleep 3 }
+        }
+        if (Porta $IP_TS 3000) { $host_ = $IP_TS; Passo "Ligado ao EasyPrint da empresa: $IP_TS" }
+        else {
+            $contaTs = ''
+            try { $st = (& $ts status --json | Out-String | ConvertFrom-Json); $contaTs = @($st.User.PSObject.Properties)[0].Value.LoginName } catch { }
+            Aviso ('Falta a nossa empresa dar acesso a este PC. Envie-nos o email com que entrou no Tailscale' + $(if ($contaTs) { " ($contaTs)" } else { '' }) + '.')
+            Aviso 'Depois de darmos acesso, corra este Setup outra vez e escolha EASY + Web.'
+        }
+    } else { Aviso 'Nao consegui instalar o Tailscale. Instale-o em tailscale.com e corra o Setup outra vez.' }
+}
+elseif ($Modo -ne 'ClienteWeb') {
     foreach ($h in $LAN) { if (Porta $h 3000) { $host_ = $h; break } }
     if ($host_) { Passo "PRODUCAO encontrada na rede da empresa: $host_" }
     elseif ($Modo -eq 'ClienteRede') { Aviso 'Nao encontrei a PRODUCAO na rede. Confirme que a PRODUCAO esta ligada e na mesma rede (ou use o Setup Cliente Web).' }
@@ -83,22 +180,26 @@ if ($host_) {
     Set-Content -LiteralPath (Join-Path $dados 'easyprint.txt') -Value $srv -Encoding ASCII
     $res['Servidor EasyPrint'] = "OK ($srv)"
     $pastaP = "\\$host_\PRODUCAO"
-    if (Test-Path -LiteralPath $pastaP) {
+    if ($Modo -eq 'Externo' -and -not (Test-Path -LiteralPath $pastaP)) { }   # cliente de fora sem acesso a pasta: sem atalho
+    elseif (Test-Path -LiteralPath $pastaP) {
         Atalho $desk 'PRODUCAO (pasta dos trabalhos)' 'explorer.exe' ('"' + $pastaP + '"') "$env:SystemRoot\System32\imageres.dll,137"
         $res['Pasta PRODUCAO'] = "OK ($pastaP - atalho no Ambiente de Trabalho)"
     } else { $res['Pasta PRODUCAO'] = "FALTA: nao consegui abrir $pastaP (permissoes da partilha?)" }
-} else { $res['Servidor EasyPrint'] = 'FALTA: PRODUCAO nao encontrada'; $res['Pasta PRODUCAO'] = 'FALTA' }
+} elseif ($Modo -eq 'Externo' -and -not $externoWeb) { $res['Ligacao a empresa'] = 'OK (sem ligacao: so o EASY)' }
+elseif ($Modo -eq 'Externo') { $res['Servidor EasyPrint'] = 'FALTA: a empresa ainda tem de dar acesso (enviar o email do Tailscale)' }
+else { $res['Servidor EasyPrint'] = 'FALTA: PRODUCAO nao encontrada'; $res['Pasta PRODUCAO'] = 'FALTA' }
 
 # ---------- 2) GitHub ----------
 Titulo '2/5  GitHub (copia do EASY e atualizacoes)'
 NovoPath
-if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
+if ($Modo -ne 'Externo' -and -not (Get-Command git -ErrorAction SilentlyContinue)) {
     Passo 'A instalar o Git (1 a 2 minutos)...'
     winget install --id Git.Git -e --source winget --accept-package-agreements --accept-source-agreements
     NovoPath; if (Test-Path "$env:ProgramFiles\Git\cmd\git.exe") { $env:Path = "$env:ProgramFiles\Git\cmd;" + $env:Path }
 }
 $gitOk = $false
-if (Get-Command git -ErrorAction SilentlyContinue) {
+if ($Modo -eq 'Externo') { Passo 'Cliente externo: sem conta GitHub (o EASY vem do instalador publico).' }
+elseif (Get-Command git -ErrorAction SilentlyContinue) {
     if (-not (Test-Path (Join-Path $repo '.git'))) {
         Passo "A copiar o EASY do GitHub para $repo ..."
         Passo 'Se aparecer uma janela do GitHub, entre com a conta producaopointpear-cloud.'
@@ -111,9 +212,9 @@ if ($Modo -eq 'Administrador') {
     $res['Tipo de PC'] = 'ADMINISTRADOR (as alteracoes feitas aqui vao para todos)'
 } else {
     if (Test-Path (Join-Path $dados 'administrador.txt')) { Remove-Item (Join-Path $dados 'administrador.txt') -Force }
-    $res['Tipo de PC'] = 'CLIENTE (so recebe as atualizacoes)'
+    $res['Tipo de PC'] = if ($Modo -eq 'Externo') { 'CLIENTE EXTERNO (so recebe as atualizacoes)' } else { 'CLIENTE (so recebe as atualizacoes)' }
 }
-$res['GitHub'] = if ($gitOk) { 'OK' } else { 'FALTA: sem GitHub (o EASY instala-se pelo instalador publico)' }
+if ($Modo -ne 'Externo') { $res['GitHub'] = if ($gitOk) { 'OK' } else { 'FALTA: sem GitHub (o EASY instala-se pelo instalador publico)' } }
 
 # ---------- 3) Pastas, sincronizacao, Controlador e EASY no Corel ----------
 Titulo '3/5  Pastas C:\EASY, sincronizacao, Controlador e EASY no CorelDRAW'
@@ -131,7 +232,14 @@ if ($gitOk) {
         $s = Join-Path $t 'easy-instalador-main'; Get-ChildItem -LiteralPath $s -File | Unblock-File
         & (Join-Path $s 'AtualizarDoGitHub.ps1') -Instalar -De $s
     } catch { Aviso ('Falhou: ' + $_.Exception.Message) }
-    $res['Sincronizacao (5 em 5 min)'] = 'FALTA (sem GitHub: atualiza ao ligar o Windows)'
+    if ($Modo -eq 'Externo') {
+        # de hora a hora, escondido (sem janela preta a piscar): tarefa do Windows -> .vbs -> AtualizarDoGitHub.ps1
+        $vbs = Join-Path $dados 'atualizar-escondido.vbs'
+        $alvo = Join-Path $trab 'AtualizarDoGitHub.ps1'
+        Set-Content -LiteralPath $vbs -Encoding Unicode -Value ('CreateObject("WScript.Shell").Run "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""' + $alvo + '""", 0, False')
+        & schtasks.exe /Create /F /SC HOURLY /TN 'EASY PRINT - Atualizar do GitHub' /TR ('wscript.exe "' + $vbs + '"') | Out-Null
+        $res['Atualizacoes automaticas'] = if ($LASTEXITCODE -eq 0) { 'OK (de hora a hora e ao ligar o Windows)' } else { 'OK so ao ligar o Windows (a tarefa de hora a hora falhou)' }
+    } else { $res['Sincronizacao (5 em 5 min)'] = 'FALTA (sem GitHub: atualiza ao ligar o Windows)' }
 }
 $ultimo = if (Test-Path (Join-Path $dados 'instalacao_passos.log')) { Get-Content (Join-Path $dados 'instalacao_passos.log') -Tail 1 } else { '' }
 $res['EASY no CorelDRAW'] = if ($ultimo -match 'fim \(instalado\)') { 'OK' } elseif (Get-Process CorelDRW -ErrorAction SilentlyContinue) { 'instala-se sozinho quando fechar o CorelDRAW' } else { 'VER: ' + $ultimo }
@@ -139,7 +247,8 @@ $res['EASY no CorelDRAW'] = if ($ultimo -match 'fim \(instalado\)') { 'OK' } els
 # ---------- 4) EasyPrint, EasyPrint Painel e avisos ----------
 Titulo '4/5  EasyPrint, EasyPrint Painel e avisos das fichas'
 $origemPs = @($trab, (Join-Path $repo 'instalador-easy'), $PSScriptRoot) | Where-Object { $_ -and (Test-Path (Join-Path $_ 'AbrirEasyPrint.ps1')) } | Select-Object -First 1
-if ($origemPs) {
+if ($Modo -eq 'Externo' -and -not $host_) { Passo 'EasyPrint: so fica instalado quando houver ligacao a empresa (EASY + Web).' }
+elseif ($origemPs) {
     foreach ($f in 'AbrirEasyPrint.ps1', 'AvisosEasyPrint.ps1', 'easy_icone.ico') {
         if (Test-Path (Join-Path $origemPs $f)) { Copy-Item (Join-Path $origemPs $f) (Join-Path $dados $f) -Force }
     }
@@ -177,5 +286,7 @@ foreach ($k in $res.Keys) {
 }
 Add-Content -LiteralPath (Join-Path $dados 'setup.log') -Value ((Get-Date -f 'yyyy-MM-dd HH:mm') + " | Setup $VERSAO_SETUP | $Modo | " + (($res.Keys | ForEach-Object { "$_=" + $res[$_] }) -join ' ; ')) -Encoding UTF8
 Write-Host ''
-if ($tudo) { Write-Host '  TUDO PRONTO. Este PC aparece no Controlador EASY daqui a 5 a 10 minutos.' -ForegroundColor Green }
+if ($tudo -and $Modo -eq 'Externo') { Write-Host '  TUDO PRONTO. Abra o CorelDRAW: o EASY aparece no menu. As atualizacoes chegam sozinhas.' -ForegroundColor Green }
+elseif ($tudo) { Write-Host '  TUDO PRONTO. Este PC aparece no Controlador EASY daqui a 5 a 10 minutos.' -ForegroundColor Green }
+elseif ($Modo -eq 'Externo') { Write-Host '  Ficou alguma coisa por fazer (a vermelho). Tire uma fotografia a esta janela e envie-nos.' -ForegroundColor Red }
 else { Write-Host '  Ficou alguma coisa por fazer (a vermelho). Tire uma fotografia a esta janela e mostre ao Claude.' -ForegroundColor Red }

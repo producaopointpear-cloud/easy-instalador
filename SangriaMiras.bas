@@ -160,7 +160,7 @@ Private mPrevPag() As String, mPrevPagN As Long      ' preview de CADA plano (a 
 Private mPcShp As Collection, mHdBar As Shape          ' pecas desenhadas na ficha e barra do cabecalho (a ficha CNC LASER muda-os)
 ' Resolucao (pixeis do lado maior) das imagens da ficha final: mais baixo = ficha mais rapida (a ficha mostra o rolo a ~180 mm e cada peca a ~60 mm)
 Private Const PX_PREV_ROLO As Long = 800
-Private Const PX_THUMB_FICHA As Long = 300
+Private Const PX_THUMB_FICHA As Long = 250   ' 03/12: antes 300 (folha de servico mais leve)
 Private mJanCentradas As String   ' janelas (hwnd) que ja foram centradas: so se centra a primeira vez, depois o utilizador pode mover
 Private mQtd() As Long          ' quantidade de cada objeto
 Private mRepetO() As Long   ' repeticoes (planos a imprimir) de CADA objeto: cada objeto tem o seu plano e o seu PDF
@@ -3332,10 +3332,10 @@ Private Sub QualidadeFicha()
     CallByName o, "DownsampleColor", VbLet, True
     CallByName o, "DownsampleGray", VbLet, True
     CallByName o, "DownsampleMono", VbLet, True
-    CallByName o, "ColorResolution", VbLet, 150
-    CallByName o, "GrayResolution", VbLet, 150
+    CallByName o, "ColorResolution", VbLet, 120   ' 03/12 (Pedro): um pouco menos de resolucao para a folha pesar menos (antes 150)
+    CallByName o, "GrayResolution", VbLet, 120
     CallByName o, "MonoResolution", VbLet, 300
-    CallByName o, "JPEGQualityFactor", VbLet, 75
+    CallByName o, "JPEGQualityFactor", VbLet, 65   ' antes 75
     CallByName o, "SubsetFonts", VbLet, True               ' so as letras usadas (as fontes inteiras pesam centenas de KB)
     CallByName o, "SubsetPct", VbLet, 100
     CallByName o, "TextAsCurves", VbLet, False
@@ -3972,13 +3972,13 @@ Private Function DesenharPecasFicha(ByVal lyr As Layer, ByVal L As Double, ByVal
         TxtC lyr, L, T, x, y + pcCh - 14.5, pcCw, 14.5, c, pcFs, False, 30, 30, 30
         ' selo no canto inferior direito da imagem: o numero de planos em grande e a palavra "planos" por baixo
         Dim sw As Double, shh As Double, sx2 As Double, sy2 As Double
-        sw = 17: shh = 13
+        sw = 8.5: shh = 6.5     ' 03/12 (Pedro): metade do tamanho, azul Point Pear (como o cabecalho)
         sx2 = x + pcCw - 2 - sw
         sy2 = y + pcCh - 18.5 - shh
         If sy2 < y + 1 Then sy2 = y + 1
-        Retang lyr, L, T, sx2, sy2, sw, shh, 255, 230, 0, 30, 30, 30
-        TxtC lyr, L, T, sx2, sy2 + 0.6, sw, 8, CStr(PlanosDe(i)), 12, True, 20, 20, 20
-        TxtC lyr, L, T, sx2, sy2 + 8.6, sw, 4, IIf(PlanosDe(i) = 1, "plano", "planos"), 5, True, 20, 20, 20
+        Retang lyr, L, T, sx2, sy2, sw, shh, 25, 35, 60, 25, 35, 60
+        TxtC lyr, L, T, sx2, sy2 + 0.3, sw, 4, CStr(PlanosDe(i)), 7, True, 255, 255, 255
+        TxtC lyr, L, T, sx2, sy2 + 4.2, sw, 2.2, IIf(PlanosDe(i) = 1, "plano", "planos"), 3.5, True, 255, 255, 255
     Next k
     If m > 6 Then TxtC lyr, L, T, 17, 269, 114, 4, "... e mais " & (m - 6) & " pe" & ChrW(231) & "a(s) (ver PDF de impress" & ChrW(227) & "o)", 7, False, 90, 100, 120
     depois = lyr.Shapes.Count
