@@ -99,6 +99,14 @@ function GravarTudo {
     foreach ($id in @('CorelDRAW.Application') + @(30..20 | ForEach-Object { 'CorelDRAW.Application.' + $_ })) {
         if (-not $app) { try { $app = [Runtime.InteropServices.Marshal]::GetActiveObject($id) } catch { $app = $null } }
     }
+    # 03/12 01:15: no HP (Corel 2027) o GetActiveObject falhou; o Corel so tem uma copia aberta, por isso o New-Object
+    # liga-se ao Corel que ja esta aberto (como faz o InstalarAuto.ps1)
+    if (-not $app) {
+        $maj = ''; try { $maj = (Get-Process CorelDRW -ErrorAction Stop | Select-Object -First 1).MainModule.FileVersionInfo.FileMajorPart } catch { }
+        foreach ($id in @(('CorelDRAW.Application.' + $maj), 'CorelDRAW.Application')) {
+            if (-not $app -and $id -notlike '*.') { try { $app = New-Object -ComObject $id } catch { $app = $null } }
+        }
+    }
     if (-not $app) { Reg 'Gravar e atualizar: nao consegui ligar ao Corel'; return 'nao consegui' }
     $gravados = 0; $semNome = 0; $falhas = 0
     try { $n = [int]$app.Documents.Count } catch { $n = 0 }
