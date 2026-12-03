@@ -65,6 +65,16 @@ $tm.Add_Tick({
                 if ($ok) { $txt.Text = "EASY PRINT atualizado$vTxt.`n$abre"; Reg 'instalado' }
                 else { $txt.Text = "A atualização não acabou bem.`nFica a versão anterior.`n$abre"; Reg 'falhou (ver instalar-agora.log)' }
                 $script:t0 = Get-Date
+                # 03/12 01:10 (Pedro): o Controlador EASY fica logo a saber (envia ja o estado deste PC, sem esperar 5 minutos)
+                try {
+                    $ctl = 'C:\EASY\GitHub\ferramentas\controlador.ps1'
+                    if (Test-Path -LiteralPath $ctl) {
+                        $arg = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $ctl + '"'), '-Repo', 'C:\EASY\GitHub')
+                        $editor = (@('GRAPHICPRODUCER', 'PRODUCAO') -contains $env:COMPUTERNAME.ToUpper()) -or (Test-Path -LiteralPath 'C:\EASY\Dados\administrador.txt')
+                        if (-not $editor -and (Test-Path -LiteralPath 'C:\EASY\easy-instalador\InstaladorMUTOH.bas')) { $arg += @('-PastaCodigo', 'C:\EASY\easy-instalador') }
+                        Start-Process powershell.exe -WindowStyle Hidden -ArgumentList $arg
+                    }
+                } catch { }
             }
         }
         'fim' { if (((Get-Date) - $script:t0).TotalSeconds -gt 10) { $tm.Stop(); $f.Close() } }
