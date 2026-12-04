@@ -3969,13 +3969,13 @@ Private Function DesenharPecasFicha(ByVal lyr As Layer, ByVal L As Double, ByVal
         If Len(mPlacas(i)) > 0 Then pl = mPlacas(i) Else pl = "sem placa"
         c = mFcDim(i) & "   (bleed " & mLista(i) & " mm)" & vbCr & PlanosDe(i) & IIf(PlanosDe(i) = 1, " plano", " planos") & " (" & QPlano(i) & " por plano)" & vbCr & "Material: " & mFcMat & vbCr & "Placa: " & pl & "   Qtd: " & QtdDe(i)
         If Len(mDescs(i)) > 0 Then c = c & vbCr & mDescs(i)
-        TxtC lyr, L, T, x, y + pcCh - 14.5, pcCw, 14.5, c, pcFs, False, 30, 30, 30
-        ' selo no canto inferior direito da imagem: o numero de planos em grande e a palavra "planos" por baixo
+        ' selo azul Point Pear com o numero de planos: 04/12 (Pedro) fora da imagem, ao lado do texto da peca
+        ' (dimensoes, bleed, planos, material, placa); o texto fica mais estreito para nao passar por baixo do selo
         Dim sw As Double, shh As Double, sx2 As Double, sy2 As Double
-        sw = 8.5: shh = 6.5     ' 03/12 (Pedro): metade do tamanho, azul Point Pear (como o cabecalho)
-        sx2 = x + pcCw - 2 - sw
-        sy2 = y + pcCh - 18.5 - shh
-        If sy2 < y + 1 Then sy2 = y + 1
+        sw = 8.5: shh = 6.5
+        TxtC lyr, L, T, x, y + pcCh - 14.5, pcCw - sw - 2, 14.5, c, pcFs, False, 30, 30, 30
+        sx2 = x + pcCw - 1 - sw
+        sy2 = y + pcCh - 14.5 + (14.5 - shh) / 2
         Retang lyr, L, T, sx2, sy2, sw, shh, 25, 35, 60, 25, 35, 60
         TxtC lyr, L, T, sx2, sy2 + 0.3, sw, 4, CStr(PlanosDe(i)), 7, True, 255, 255, 255
         TxtC lyr, L, T, sx2, sy2 + 4.2, sw, 2.2, IIf(PlanosDe(i) = 1, "plano", "planos"), 3.5, True, 255, 255, 255
