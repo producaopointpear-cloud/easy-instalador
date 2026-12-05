@@ -81,4 +81,9 @@ End Sub
 Private Sub mImg_Click(): On Error Resume Next: Me.Hide: End Sub
 Private Sub mT2_Click(): On Error Resume Next: Me.Hide: End Sub
 Private Sub UserForm_Click(): On Error Resume Next: Me.Hide: End Sub
-Private Sub UserForm_QueryClose(Cancel As Integer, CloseMode As Integer): On Error Resume Next: Cancel = 1: Me.Hide: End Sub
+' 05/12 20:55: so impede o X da janela; quando e o CorelDRAW a fechar (ou a atualizacao), deixa fechar - antes
+' cancelava sempre e o CorelDRAW nao conseguia fechar enquanto o aviso 'Atualizado' estivesse carregado.
+Private Sub UserForm_QueryClose(Cancel As Integer, CloseMode As Integer)
+    On Error Resume Next
+    If CloseMode = vbFormControlMenu Then Cancel = 1: Me.Hide
+End Sub

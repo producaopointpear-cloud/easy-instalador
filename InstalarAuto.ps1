@@ -30,15 +30,23 @@ function EsperarArranqueCorel {
 }
 # 05/12 20:40: fechar o Corel e CONFIRMAR que fechou; o que ficar (preso / escondido) fecha-se a forca, para nao ficar um
 # Corel fantasma que depois impede a janela 'Atualizar agora' de continuar (esperava 10 min).
-function FecharCorel($a) {
-    try { $a.Quit() } catch { }
-    [GC]::Collect(); [GC]::WaitForPendingFinalizers()
+function FecharCorel {
+    try { $script:app.Quit() } catch { }
+    # 05/12 20:55: largar TODAS as ligacoes a este Corel. Enquanto o instalador segurava a ligacao ($app), o Corel fechava a
+    # janela mas o processo ficava vivo (40 s e fechado a forca). No 'modulo substituido' (que larga tudo) fechava em 5 s.
+    foreach ($n in 'cm', 'inst', 'comps', 'proj', 'app') {
+        $o = Get-Variable -Name $n -Scope Script -ValueOnly -ErrorAction SilentlyContinue
+        if ($null -ne $o) { try { if ([Runtime.InteropServices.Marshal]::IsComObject($o)) { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($o) } } catch { } }
+        Set-Variable -Name $n -Scope Script -Value $null -ErrorAction SilentlyContinue
+    }
+    $o = $null
+    [GC]::Collect(); [GC]::WaitForPendingFinalizers(); [GC]::Collect()
     for ($k = 0; $k -lt 40 -and (Get-Process CorelDRW -ErrorAction SilentlyContinue); $k++) { Start-Sleep 1 }
     if (Get-Process CorelDRW -ErrorAction SilentlyContinue) {
         Passo "Aviso: o Corel nao fechou em 40 s; a fechar a forca"
         Get-Process CorelDRW -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
         Start-Sleep 3
-    }
+    } else { Passo "Corel fechado" }
 }
 
 # --- pasta de origem: a pasta deste script; se nao tiver os ficheiros (copia local), usa a rede do mestre
@@ -373,7 +381,7 @@ Remove-Job $job -Force -ErrorAction SilentlyContinue
 Passo "Resultado:"
 Write-Host ($r -replace '^MUTOH instalado', ($nm + ' instalado'))
 if (-not $r.Trim()) { $r = 'Erro: o Corel nao devolveu resposta a instalacao (ficou preso a meio)' }   # 05/12 20:20 o resultado veio vazio
-if ($r -like 'Erro*') { if (-not $jaAberto) { FecharCorel $app }; try { Remove-Item $lock -Force -ErrorAction SilentlyContinue } catch { }; exit 2 }
+if ($r -like 'Erro*') { if (-not $jaAberto) { FecharCorel }; try { Remove-Item $lock -Force -ErrorAction SilentlyContinue } catch { }; exit 2 }
 
 try { $app.VBE.MainWindow.Visible = $false } catch { }
 
@@ -403,7 +411,7 @@ $porGravar = $false
 for ($i = 1; $i -le $app.Documents.Count; $i++) { if ($app.Documents.Item($i).Dirty) { $porGravar = $true } }
 if (-not $jaAberto -and -not $porGravar) {
     Passo "A fechar o Corel para o botao ficar gravado"
-    FecharCorel $app
+    FecharCorel
     Passo ("Pronto. Abra o Corel: o botao " + $nm + " esta na barra.")
 } else {
     Passo "Pronto. Feche e volte a abrir o Corel para o botao ficar gravado."
