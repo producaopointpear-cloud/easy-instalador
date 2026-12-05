@@ -246,6 +246,7 @@ End Sub
 
 Private Sub UserForm_Activate()
     On Error Resume Next
+    Kill "C:\EASY\Dados\aguarde_forcar.txt"      ' 05/12 19:45: a ampulheta forcada nao pode tapar um aviso do EASY
     EditorLayout.Aplicar Me                       ' o que o editor (Ctrl+E) gravou para esta janela
     SemBarraDoWindows                             ' so a barra amarela, com sombra (sem recortar a janela)
     CentrarJanela Me.Caption

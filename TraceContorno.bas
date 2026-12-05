@@ -17,6 +17,7 @@ Private Const PX_MIN As Long = 800
 Private Const PX_MAX As Long = 7500
 Private Const ROUND_MM As Double = 0.15          ' raio minimo nos cantos interiores (0,5 mm: mantem o detalhe das folhas)
 Private Const NOME_PREV As String = "TRACE PREVIEW"
+Public EditarSoObjeto As Boolean ' 05/12 19:40: True = editar UM objeto (frmObra pede para agrupar antes do OK)
 Public PreviewBleedMm As Double   ' >0: o preview mostra a imagem ja com bleed (corte ao tamanho real)
 Private Const NOME_MANUAL As String = "EASY_MANUAL"
 Public TraceManual As Boolean     ' True: o utilizador editou os nos a mao; o contorno final e a curva guardada (CopiaManual / TomarManual)
@@ -486,6 +487,7 @@ Public Function EditarNoCorel(Optional ByVal rolo As Boolean = True) As Boolean
     End If
     ActiveWindow.Refresh
     SangriaMiras.EditarModo = True
+    EditarSoObjeto = Not rolo      ' 05/12 19:40: editar um objeto -> a janela pede para agrupar antes do OK
     Set f = New frmObra
     Err.Clear
     f.Show vbModeless

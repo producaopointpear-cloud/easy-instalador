@@ -16,6 +16,10 @@ $je = @((Join-Path $PSScriptRoot 'JanelaEasy.ps1'), ('C:\EASY\Instalador Servi' 
 . $je
 if ($Versao -match '^(\d{4})(\d\d)(\d\d)(\d\d)(\d\d)$') { $Versao = $Matches[1] + '.' + $Matches[2] + '.' + $Matches[3] + '-' + $Matches[4] + $Matches[5] }
 $vTxt = if ($Versao -match '^\d+\.\d+[A-Da-d]?$') { " (V$($Versao.ToLower()))" } elseif ($Versao) { " (v$Versao)" } else { '' }
+# 05/12 18:16 (Pedro): mostrar a versao que se esta a instalar (1.a linha do versao.txt do instalador, ex.: 3.6D)
+$vNova = ''
+try { $vNova = ([string](Get-Content -LiteralPath (Join-Path $Local 'versao.txt') -TotalCount 1 -ErrorAction Stop)).Trim() } catch { }
+if (-not $vNova -and $Versao) { $vNova = $Versao }
 $logI = Join-Path $Dados 'instalar-agora.log'
 function Reg($t) { try { Add-Content -LiteralPath (Join-Path $Dados 'atualizacao-pendente.log') -Value ((Get-Date -f 'yyyy-MM-dd HH:mm:ss') + ' | ' + $t) } catch { } }
 function Adiar { try { Set-Content -LiteralPath (Join-Path $Dados 'adiar-atualizacao.txt') -Value ((Get-Date).AddHours(1).ToString('yyyyMMddHHmm')) -Encoding ASCII } catch { } }
@@ -134,7 +138,7 @@ $fecharEAtualizar = {
     $p = @(Get-Process CorelDRW -ErrorAction SilentlyContinue)
     if ($p.Count -gt 0 -and $p[0].Path) { $script:exe = $p[0].Path }
     $bGravar.Visible = $false; $bSim.Visible = $false; $bVoltar.Visible = $false
-    $txt.Text = "A fechar o CorelDRAW...`nSe perguntar se quer gravar, responda."
+    $txt.Text = "A fechar o CorelDRAW...`nSe perguntar se quer gravar, responda." + $(if ($vNova) { "`nVersão a instalar: $vNova" } else { '' })
     Reg 'Atualizar agora (confirmado)'
     foreach ($x in $p) { [void]$x.CloseMainWindow() }
     $script:t0 = Get-Date; $script:estado = 'fechar'

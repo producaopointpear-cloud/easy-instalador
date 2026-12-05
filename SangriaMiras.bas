@@ -233,6 +233,8 @@ Public PrevCanto As Boolean      ' a janela do objeto diz se o bleed escolhido e
 Public ConfirmarModo As Boolean   ' True: a janela verde serve para rever no Corel antes de criar os ficheiros
 Public ConfirmarTexto As String
 Public PedidosModo As Boolean     ' 05/12 03:18: o frmObra mostra a lista dos PEDIDOS (Telegram)
+Private mPcPasta As String, mPcTxt As String, mPcT As Double   ' ultimo pedido.txt lido (PedidoCampo)
+Private mRaizPed As String     ' 05/12 18:00: pasta PRODUCAO que funcionou para os PEDIDOS (tambem no registo MUTOH\Pedidos\Raiz)
 Private mPedPasta As String, mPedT As String   ' pedido escolhido (pasta em PRODUCAO\PEDIDOS e numero T-xxx)
 Public ProgressoFC As Boolean     ' 05/12 02:54: a janela "Ficha concluida" abre logo no OK do rever, com a barra a andar
 Private mFP As Object             ' essa janela (frmObra aberta sem prender) enquanto se gravam os ficheiros
@@ -389,11 +391,15 @@ Public Sub MUTOH()
     If esc = "Pedidos" Then
         LogServico "ficha de servico: Pedidos"
         ' (a ampulheta ja esta ligada desde o inicio do MUTOH: aparece enquanto a lista e lida na rede e os ficheiros entram)
+        AguardeForcar True             ' 05/12 18:00 (Pedro): ampulheta LOGO ao carregar, ate a tabela aparecer (o frmObra desliga-a)
         mPedPasta = EscolherPedido()
+        AguardeForcar False
         If Len(mPedPasta) = 0 Then LogServico "pedidos: fechou": AguardeDesligar: Exit Sub
         mPedT = PedidoCampo(mPedPasta, "pedido")
         LogServico "pedido escolhido: " & mPedT & " (" & mPedPasta & ")"
+        AguardeForcar True             ' tambem enquanto os ficheiros do pedido entram no Corel
         If Not AbrirPedidoNoCorel(mPedPasta) Then LogServico "pedido " & mPedT & ": nenhum ficheiro entrou no Corel"
+        AguardeForcar False
     End If
     If esc = "Editar" Then
         LogServico "ficha de servico: Editar"
@@ -407,6 +413,7 @@ Public Sub MUTOH()
     If Not EsperarObjetos() Then AguardeDesligar: Exit Sub      ' 04/12 23:30: sem nada selecionado pede para escolher os objetos
     NovaCli = "": NovaDesc = "": NovaEnt = "": NovaResp = "": NovaObs = "": NovaMat = "": NovaHora = "": mPastasF = ""     ' ficha nova vazia em cada servico
     If Len(mPedPasta) > 0 Then PreencherComPedido mPedPasta    ' (antes de criar a janela: ela le estes valores ao abrir)
+    AguardeForcar False
     On Error Resume Next
     Set f = New frmObra
     If Err.Number <> 0 Then Err.Clear: SangriaMirasEPlanificar: Exit Sub
@@ -444,13 +451,55 @@ End Sub
 ' PEDIDOS na janela pequenina -> lista dos pedidos -> escolhido: os ficheiros entram no Corel (PDF importado, fotografia
 ' importada), ficam escolhidos e a NOVA FICHA abre ja preenchida. No fim (ficha concluida) os ficheiros passam para a
 ' pasta do cliente (CLIENTES\LETRA\CLIENTE\NNNN - data) e a pasta do pedido sai de PEDIDOS.
+' 05/12 18:00 (Pedro: "a tabela dos PEDIDOS demora muito a abrir"): procurar a pasta pelo nome do PC e pelos IPs da rede
+' da empresa demora muitos segundos quando nao responde (ex.: PC ligado pelo Tailscale). Agora tenta PRIMEIRO a pasta
+' que funcionou da ultima vez (guardada no registo) e so procura as outras se essa falhar.
+' 05/12 18:10 (Pedro: "demora 2, 3 minutos"): antes de abrir uma pasta pela rede pergunta ao PC se responde (ping de
+' 0,4 s): um nome/IP que nao existe ja nao fica minutos a espera. So se nenhum responder ao ping faz a procura antiga.
 Private Function RaizProducao() As String
+    Dim c As String, v As Variant
     On Error Resume Next
-    If PastaAcessivel(PASTA_REDE) Then
-        RaizProducao = PASTA_REDE
-    ElseIf PastaAcessivel(PASTA_TS) Then
-        RaizProducao = PASTA_TS
+    c = mRaizPed
+    If Len(c) = 0 Then c = GetSetting("MUTOH", "Pedidos", "Raiz", "")
+    If Len(c) > 0 Then
+        If PingRapido(c) Then
+            If PastaAcessivel(c) Then mRaizPed = c: RaizProducao = c: Exit Function
+        End If
     End If
+    For Each v In Array("\\PRODUCAO\PRODUCAO", "\\192.168.1.5\PRODUCAO", "\\192.168.1.8\PRODUCAO", PASTA_TS)
+        If PingRapido(CStr(v)) Then
+            If PastaAcessivel(CStr(v)) Then
+                c = CStr(v): mRaizPed = c: SaveSetting "MUTOH", "Pedidos", "Raiz", c
+                RaizProducao = c: Exit Function
+            End If
+        End If
+    Next v
+    If PastaAcessivel(PASTA_REDE) Then
+        c = PASTA_REDE
+    ElseIf PastaAcessivel(PASTA_TS) Then
+        c = PASTA_TS
+    Else
+        c = ""
+    End If
+    If Len(c) > 0 Then mRaizPed = c: SaveSetting "MUTOH", "Pedidos", "Raiz", c
+    RaizProducao = c
+End Function
+
+' True se o PC da pasta \\PC\... responde a um ping de 0,4 s (Win32_PingStatus). Em caso de erro diz True (tenta na mesma).
+Private Function PingRapido(ByVal pasta As String) As Boolean
+    Dim h As String, q As Object, r As Object
+    On Error GoTo Erro
+    h = pasta
+    If Left$(h, 2) = "\\" Then h = Mid$(h, 3)
+    If InStr(h, "\") > 0 Then h = Left$(h, InStr(h, "\") - 1)
+    If Len(h) = 0 Or InStr(h, ":") > 0 Then PingRapido = True: Exit Function     ' disco local
+    Set q = GetObject("winmgmts:\\.\root\cimv2").ExecQuery("SELECT StatusCode FROM Win32_PingStatus WHERE Address='" & h & "' AND Timeout=400")
+    For Each r In q
+        If Not IsNull(r.StatusCode) Then PingRapido = (r.StatusCode = 0)
+    Next r
+    Exit Function
+Erro:
+    PingRapido = True
 End Function
 
 ' le o pedido.txt (UTF-8) de uma pasta de pedido; devolve "" se nao houver
@@ -471,41 +520,76 @@ End Function
 
 ' valor de um campo do pedido.txt ("campo=valor" por linha)
 Public Function PedidoCampo(ByVal pasta As String, ByVal campo As String) As String
-    Dim t As String, ln As Variant, k As String
+    ' 05/12 18:00: guarda o ultimo pedido.txt lido durante 10 s (o preencher da ficha pedia o mesmo ficheiro 20+ vezes pela rede)
+    If StrComp(pasta, mPcPasta, vbTextCompare) <> 0 Or Abs(Timer - mPcT) > 10 Then
+        mPcTxt = LerTextoUtf8(pasta & "\pedido.txt"): mPcPasta = pasta: mPcT = Timer
+    End If
+    PedidoCampo = CampoTxt(mPcTxt, pasta, campo)
+End Function
+
+' o mesmo, com o pedido.txt ja lido (t): le-se o ficheiro UMA vez por pedido (antes eram 7 leituras pela rede por linha)
+Private Function CampoTxt(ByVal t As String, ByVal pasta As String, ByVal campo As String) As String
+    Dim ln As Variant, k As String
     On Error Resume Next
-    t = LerTextoUtf8(pasta & "\pedido.txt")
     t = Replace(t, vbCr, "")
     For Each ln In Split(t, vbLf)
         k = LCase$(Trim$(Split(ln & "=", "=")(0)))
-        If k = LCase$(campo) Then PedidoCampo = Trim$(Mid$(ln, InStr(ln, "=") + 1)): Exit Function
+        If k = LCase$(campo) Then CampoTxt = Trim$(Mid$(ln, InStr(ln, "=") + 1)): Exit Function
     Next ln
     ' sem pedido.txt: o numero e o cliente vem do nome da pasta "T-005 - CLIENTE"
     k = Mid$(pasta, InStrRev(pasta, "\") + 1)
-    If LCase$(campo) = "pedido" Then PedidoCampo = Trim$(Split(k & " - ", " - ")(0))
-    If LCase$(campo) = "cliente" And InStr(k, " - ") > 0 Then PedidoCampo = Trim$(Mid$(k, InStr(k, " - ") + 3))
+    If LCase$(campo) = "pedido" Then CampoTxt = Trim$(Split(k & " - ", " - ")(0))
+    If LCase$(campo) = "cliente" And InStr(k, " - ") > 0 Then CampoTxt = Trim$(Mid$(k, InStr(k, " - ") + 3))
 End Function
 
 ' "pasta|T-xxx|cliente|trabalho|entrega|quem" por linha, os mais antigos primeiro
 Public Function PedidosLista() As String
     Dim raiz As String, p As String, d As String, nomes As New Collection, v As Variant, r As String, pa As String, e As String
+    Dim pf As Variant, tx As String, t0 As Double, t1 As Double, i As Long
     On Error Resume Next
+    t0 = Timer
     raiz = RaizProducao()
+    LogServico "pedidos: pasta " & IIf(Len(raiz) > 0, raiz, "(sem ligacao)") & " em " & Format(Timer - t0, "0.0") & " s"
     If Len(raiz) = 0 Then PedidosLista = "#SEMREDE#": Exit Function
+    t1 = Timer
     p = raiz & "\PEDIDOS\"
-    d = Dir(p & "T-*", vbDirectory)
-    Do While Len(d) > 0
-        If (GetAttr(p & d) And vbDirectory) <> 0 Then nomes.Add d
-        d = Dir()
-    Loop
+    ' 05/12 18:00 (Pedro): os pedidos novos chamam-se P-xxx (os antigos T-xxx): entram os dois
+    For Each pf In Array("T-*", "P-*")
+        d = Dir(p & pf, vbDirectory)
+        Do While Len(d) > 0
+            If (GetAttr(p & d) And vbDirectory) <> 0 Then nomes.Add d
+            d = Dir()
+        Loop
+    Next pf
+    ' 05/12 18:45 (Pedro: "se nao diz avancar, nao atribuis numero"): so entram os pedidos AVANCADOS no telemovel
+    ' (enviado=sim no pedido.txt); os outros ficam de fora
+    Dim ok As New Collection, txs As New Collection
     For Each v In nomes
         pa = p & CStr(v)
-        e = PedidoCampo(pa, "entrega")
-        If Len(PedidoCampo(pa, "hora")) > 0 Then e = Trim$(e & " " & PedidoCampo(pa, "hora"))
-        r = r & pa & "|" & PedidoCampo(pa, "pedido") & "|" & PedidoCampo(pa, "cliente") & "|" & _
-            PedidoCampo(pa, "trabalho") & "|" & e & "|" & PedidoCampo(pa, "quem") & vbLf
+        tx = LerTextoUtf8(pa & "\pedido.txt")             ' uma so leitura por pedido
+        If PedSim(CampoTxt(tx, pa, "enviado")) Then ok.Add CStr(v): txs.Add tx
+    Next v
+    ' a tabela mostra 8 linhas: ficam os 8 mais recentes (os P-xxx novos aparecem sempre), os mais antigos primeiro
+    For Each v In ok
+        i = i + 1
+        If i > ok.Count - 8 Then
+            pa = p & CStr(v)
+            tx = txs(i)
+            e = CampoTxt(tx, pa, "entrega")
+            If Len(CampoTxt(tx, pa, "hora")) > 0 Then e = Trim$(e & " " & CampoTxt(tx, pa, "hora"))
+            r = r & pa & "|" & CampoTxt(tx, pa, "pedido") & "|" & CampoTxt(tx, pa, "cliente") & "|" & _
+                CampoTxt(tx, pa, "trabalho") & "|" & e & "|" & CampoTxt(tx, pa, "quem") & "|" & DataPedido(CampoTxt(tx, pa, "data")) & vbLf
+        End If
     Next v
     If Len(r) > 0 Then r = Left$(r, Len(r) - 1)
+    LogServico "pedidos: " & nomes.Count & " na pasta PEDIDOS (T-/P-), " & ok.Count & " avancados, lidos em " & Format(Timer - t1, "0.0") & " s"
     PedidosLista = r
+End Function
+
+' 05/12 19:24 (Pedro): data e hora do pedido na lista ("dd/mm/aaaa hh:mm" do pedido.txt -> "05/12 17:57")
+Private Function DataPedido(ByVal s As String) As String
+    s = Trim$(s)
+    If s Like "##/##/#### ##:##*" Then DataPedido = Left$(s, 5) & " " & Mid$(s, 12, 5) Else DataPedido = s
 End Function
 
 ' janela com a lista; devolve a pasta do pedido escolhido ("" = fechou)
@@ -538,7 +622,15 @@ Private Function AbrirPedidoNoCorel(ByVal pasta As String) As Boolean
         d = Dir()
     Loop
     If fics.Count = 0 Then LogServico "pedido sem ficheiros: " & pasta: Exit Function
-    If ActiveDocument Is Nothing Then CreateDocument
+    ' 05/12 19:05 (Pedro): o pedido abre num desenho PROPRIO com o nome do cliente e da descricao (em vez de "Untitled").
+    ' Aproveita o desenho aberto so se for um novo vazio (sem nome e sem objetos).
+    Dim novoDoc As Boolean
+    If ActiveDocument Is Nothing Then
+        novoDoc = True
+    ElseIf Len(ActiveDocument.FullFileName) > 0 Or ActiveDocument.ActivePage.Shapes.Count > 0 Then
+        novoDoc = True
+    End If
+    If novoDoc Then CreateDocument
     If ActiveDocument Is Nothing Then Exit Function
     un = ActiveDocument.Unit
     ActiveDocument.Unit = cdrMillimeter
@@ -561,9 +653,36 @@ Private Function AbrirPedidoNoCorel(ByVal pasta As String) As Boolean
         End If
     Next v
     ActiveDocument.Unit = un
+    If sr.Count > 0 Then NomearDesenhoPedido pasta, CStr(fics(1))
     If sr.Count > 0 Then sr.CreateSelection: ActiveWindow.ActiveView.ToFitSelection
     AbrirPedidoNoCorel = (sr.Count > 0)
 End Function
+
+' grava o desenho do pedido em %TEMP%\EASY PEDIDOS\<CLIENTE> - <DESCRICAO>.cdr para o separador do Corel ter esse nome.
+' Sem cliente: o numero do pedido e o nome do 1.o ficheiro. No fim do servico o EASY grava-o em CLIENTES como sempre.
+Private Sub NomearDesenhoPedido(ByVal pasta As String, ByVal fic1 As String)
+    Dim cli As String, de As String, nm As String, pd As String, f As String, k As Long
+    On Error Resume Next
+    cli = PedidoCampo(pasta, "cliente"): de = PedidoCampo(pasta, "trabalho")
+    If Len(cli) > 0 Then
+        nm = cli & IIf(Len(de) > 0, " - " & de, "")
+    Else
+        f = Mid$(fic1, InStrRev(fic1, "\") + 1)
+        If InStrRev(f, ".") > 0 Then f = Left$(f, InStrRev(f, ".") - 1)
+        nm = PedidoCampo(pasta, "pedido") & IIf(Len(f) > 0, " - " & f, "")
+    End If
+    nm = NomePasta(nm)
+    If Len(nm) = 0 Then Exit Sub
+    pd = Environ$("TEMP") & "\EASY PEDIDOS"
+    MkDir pd
+    f = pd & "\" & nm & ".cdr"
+    Do While Len(Dir(f)) > 0 And k < 50          ' ja existe (outro pedido com o mesmo nome): poe (2), (3)...
+        k = k + 1: f = pd & "\" & nm & " (" & (k + 1) & ").cdr"
+    Loop
+    Err.Clear
+    ActiveDocument.SaveAs f
+    If Err.Number = 0 Then LogServico "pedido: desenho com o nome " & f Else LogServico "pedido: nao consegui dar nome ao desenho (" & Err.Description & ")"
+End Sub
 
 ' preenche a NOVA FICHA com o pedido (05/12 04:55, Pedro: "os dados que saem dos pedidos ficam logo preenchidos na ficha")
 ' cliente, trabalho, entrega (com hora), responsavel, observacoes, a impressao (vinil/lonas/laminacao -> janela SERVICOS)
@@ -621,6 +740,79 @@ Private Sub PreencherComPedido(ByVal pasta As String)
     If Len(med) > 0 Then ob = ob & vbCrLf & med
     NovaObs = ob
     LogServico "pedido " & PedidoCampo(pasta, "pedido") & ": ficha preenchida (impressao: " & Replace(NovaMat, vbLf, "; ") & ")"
+End Sub
+
+' ---- 05/12 18:35 (Pedro: "os dados preenchidos no pedido tem que passar para a ficha") ----
+' impressao do pedido no formato da janela Objeto (frmSangria.ExtrasImpressao): "monomérico", "transparente (espelhado)",
+' "microperfurado", "lona vulcanizada com ilhós", "roll-up", "tecido"
+Private Function PedVinObj() As String
+    Dim v As String, r As String
+    On Error Resume Next
+    v = PedSemAcentos(PedidoCampo(mPedPasta, "vinil"))
+    If InStr(v, "mono") > 0 Then
+        r = "monom" & ChrW(233) & "rico"
+    ElseIf InStr(v, "poli") > 0 Then
+        r = "polim" & ChrW(233) & "rico"
+    ElseIf InStr(v, "cast") > 0 Then
+        r = "cast"
+    ElseIf InStr(v, "fosco") > 0 Then
+        r = "fosco"
+    ElseIf InStr(v, "transp") > 0 Then
+        r = "transparente" & IIf(PedSim(PedidoCampo(mPedPasta, "vinil_espelhado")), " (espelhado)", "")
+    ElseIf InStr(v, "micro") > 0 Then
+        r = "microperfurado"
+    ElseIf PedSim(PedidoCampo(mPedPasta, "lonas")) Or PedSim(PedidoCampo(mPedPasta, "lonas_vulc")) Or PedSim(PedidoCampo(mPedPasta, "lonas_ilhos")) Then
+        r = "lona"
+        If PedSim(PedidoCampo(mPedPasta, "lonas_vulc")) Then r = r & " vulcanizada"
+        If PedSim(PedidoCampo(mPedPasta, "lonas_ilhos")) Then r = r & " com ilh" & ChrW(243) & "s"
+    ElseIf PedSim(PedidoCampo(mPedPasta, "rollup")) Then
+        r = "roll-up"
+    ElseIf PedSim(PedidoCampo(mPedPasta, "tecido")) Then
+        r = "tecido"
+    End If
+    PedVinObj = r
+End Function
+Private Function PedLamObj() As String
+    Dim v As String
+    On Error Resume Next
+    v = PedSemAcentos(PedidoCampo(mPedPasta, "laminacao"))
+    If InStr(v, "brilho") > 0 Then PedLamObj = "brilho"
+    If InStr(v, "mate") > 0 Then PedLamObj = "mate"
+End Function
+' placa/cor/quantidade/corte/maquina do objeto i do pedido na janela Objeto (so se o pedido tiver esse objeto;
+' com um so objeto no pedido serve para todos)
+Private Sub PedPreencherObjeto(f As Object, ByVal i As Long, ByVal n As Long)
+    Dim k As Long, no As Long, pl As String, mm As String, cr As String, q As Long, ct As String, mq As String, ds As String, p As String
+    On Error Resume Next
+    no = Val(PedidoCampo(mPedPasta, "objetos"))
+    If no = 1 Then k = 1 Else If i <= no Then k = i
+    If k > 0 Then
+        p = "objeto" & k & "_"
+        pl = PedidoCampo(mPedPasta, p & "placa"): mm = PedidoCampo(mPedPasta, p & "placa_mm")
+        cr = PedidoCampo(mPedPasta, p & "cor_placa"): q = Val(PedidoCampo(mPedPasta, p & "quantidade"))
+        ct = PedSemAcentos(PedidoCampo(mPedPasta, p & "corte")): mq = PedSemAcentos(PedidoCampo(mPedPasta, p & "maquina"))
+    End If
+    If Len(pl) = 0 And Val(PedidoCampo(mPedPasta, "placas")) = 1 Then pl = PedidoCampo(mPedPasta, "placa1"): mm = PedidoCampo(mPedPasta, "placa1_mm")
+    If Len(cr) = 0 Then cr = PedidoCampo(mPedPasta, "cor_placa")
+    If Len(pl) > 0 Then
+        Select Case PedSemAcentos(pl)
+            Case "alveolar": pl = "Alveolar"
+            Case "acrilico": pl = "ACR" & ChrW(205) & "LICO"
+            Case "madeira": pl = "MADEIRA"
+        End Select
+        If Len(mm) > 0 And Val(mm) > 0 And InStr(pl, "PVC") = 0 And pl <> "DBOND" Then pl = pl & " " & mm & " mm"
+    End If
+    If InStr(ct, "contorno") > 0 Then ct = "C" Else ct = "R"
+    If InStr(mq, "cnc") > 0 Then
+        ds = "CNC"
+    ElseIf InStr(mq, "laser") > 0 Then
+        ds = "LASER"
+    ElseIf InStr(mq, "cut") > 0 Or InStr(mq, "plot") > 0 Then
+        ds = "PLOT"
+    End If
+    If Len(pl) = 0 And q < 1 And ct = "R" And Len(ds) = 0 Then Exit Sub
+    f.Restaurar SANGRIA_NORMAL, pl, "", IIf(q >= 1, q, 1), ct, 0, ds, cr
+    LogServico "pedido " & mPedT & ": objeto " & i & " preenchido (placa " & pl & IIf(Len(cr) > 0, " " & cr, "") & ", qtd " & q & ", corte " & ct & IIf(Len(ds) > 0, ", " & ds, "") & ")"
 End Sub
 
 ' "Sim" / "true" / "1" / "x" do pedido.txt
@@ -766,6 +958,24 @@ End Sub
 Private Sub AguardeDesligar()
     On Error Resume Next
     Kill PB() & "\aguarde_ativo.txt"
+    Kill PB() & "\aguarde_forcar.txt"
+    Err.Clear
+End Sub
+
+' 05/12 18:00 (Pedro): mostrar a ampulheta JA (sem esperar que o Corel pareca parado), ex.: ao carregar em PEDIDOS ate a
+' tabela aparecer. O AguardeEasy.ps1 ve o ficheiro aguarde_forcar.txt e mostra-a no meio do ecra; apagar = esconde.
+' (Um ficheiro esquecido com mais de 90 s e ignorado pelo AguardeEasy.ps1.)
+Private Sub AguardeForcar(ByVal ligar As Boolean)
+    Dim n As Integer
+    On Error Resume Next
+    If ligar Then
+        n = FreeFile
+        Open PB() & "\aguarde_forcar.txt" For Output As #n
+        Print #n, Format(Now, "yyyy-mm-dd hh:nn:ss")
+        Close #n
+    Else
+        Kill PB() & "\aguarde_forcar.txt"
+    End If
     Err.Clear
 End Sub
 
@@ -1300,6 +1510,8 @@ Reiniciar:
     Dim ultPlaca As String, ultDesc As String, ultQtd As Long, ultVin As String, ultLam As String, ultCanto As Boolean
     unidadeAntiga = ActiveDocument.Unit
     ActiveDocument.Unit = cdrMillimeter
+    ' 05/12 18:35 (Pedro): os dados do pedido do telemovel passam para a janela Objeto (impressao, placa, quantidade...)
+    If Len(mPedPasta) > 0 And Len(ultVin) = 0 And Len(ultLam) = 0 Then ultVin = PedVinObj(): ultLam = PedLamObj()
 
     For i = inicio To n
         On Error Resume Next
@@ -1328,6 +1540,7 @@ Reiniciar:
                 f.ExtrasContorno mContP(i), mContD(i): f.ExtrasTrace TraceTolDe(i)
             Else
                 f.Extras ultSem, mAfX, mAfY
+                If Len(mPedPasta) > 0 Then PedPreencherObjeto f, i, n     ' pedido: placa, cor, quantidade, corte e maquina
             End If
             If fixarVinil Then
                 f.ExtrasImpressao ultVin, ultLam: f.FixarVinil      ' "Igual nos restantes" do vinil: fica o do objeto anterior
@@ -1348,7 +1561,23 @@ Reiniciar:
                     On Error Resume Next
                     alvos(i).GetBoundingBox xAnt, yAnt, wAnt, hAnt, False
                     On Error GoTo 0
-                    If EditarPreviewCorel(False, f.Sangria, f.Corte, f.Lead, (f.Corte = "C" Or Len(f.Destino) > 0 Or Len(f.placa) > 0)) Then
+                    Dim mudouA As Boolean, vivoA As Boolean, tipoA As Long
+                    mudouA = EditarPreviewCorel(False, f.Sangria, f.Corte, f.Lead, (f.Corte = "C" Or Len(f.Destino) > 0 Or Len(f.placa) > 0))
+                    ' 05/12 19:15 (Pedro, PRODUCAO): limpou/apagou partes do objeto no Corel - o objeto antigo deixou de existir
+                    ' ("The referenced object no longer exists" no preview). Passa a usar o que ficou selecionado (ou tudo da pagina).
+                    vivoA = True
+                    On Error Resume Next
+                    Err.Clear: tipoA = alvos(i).Type: If Err.Number <> 0 Then vivoA = False
+                    Err.Clear
+                    If Not vivoA Then
+                        LogServico "editar no Corel: o objeto antigo ja nao existe (limpo/apagado), uso o que esta selecionado"
+                        If ActiveSelectionRange.Count = 0 Then ActivePage.Shapes.All.CreateSelection
+                        ' 05/12 19:30: era UM objeto - o que ficou junta-se num grupo (antes cada pedaco virava um objeto: 49)
+                        If ActiveSelectionRange.Count > 1 Then ActiveSelectionRange.Group.CreateSelection
+                        mudouA = True
+                    End If
+                    On Error GoTo 0
+                    If mudouA Then
                         ' agrupou / acrescentou / apagou objetos: refaz as perguntas SO com o que ficou selecionado no Corel
                         Set novos = Nothing
                         If ActiveSelectionRange.Count > 0 Then Set novos = ObterAlvos()

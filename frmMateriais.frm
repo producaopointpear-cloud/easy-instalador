@@ -781,6 +781,22 @@ End Function
 Public Sub AtualizarPreview(ByVal caminho As String)
     On Error Resume Next
     If Len(caminho) > 0 Then imgPrev.Picture = LoadPicture(caminho)
+    ' 05/12 19:10 (Pedro): com blocos por material o imgPrev esta escondido - refazer tambem a imagem de cada material
+    Dim g As Long, im As Object, f As String
+    For g = 1 To 6
+        Set im = Nothing
+        Set im = Me.Controls("mt_i" & g)
+        If Not im Is Nothing Then
+            f = ""
+            f = SangriaMiras.MatPrevI(g)
+            If Len(f) > 0 Then im.Picture = LoadPicture(f)
+            Set im = Nothing: Set im = Me.Controls("mt_p" & g)
+            If Not im Is Nothing Then im.Caption = SangriaMiras.MatPlanosI(g) & IIf(SangriaMiras.MatPlanosI(g) = 1, " plano", " planos")
+            Set im = Nothing: Set im = Me.Controls("mt_d" & g)
+            If Not im Is Nothing Then im.Caption = Format(SangriaMiras.MatLargI(g), "0.00") & " x " & Format(SangriaMiras.MatCompI(g), "0.00") & " m"
+        End If
+    Next g
+    Me.Repaint
 End Sub
 
 Private Sub imgPrev_Click()

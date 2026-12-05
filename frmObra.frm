@@ -849,6 +849,16 @@ Private Sub IniciarEditar()
     If w < 60 Then w = Me.Width - 8
     bw = (w - 26) / 2
     T = BarraHF(Me) + 5
+    If TraceContorno.EditarSoObjeto Then
+        ' 05/12 19:40 (Pedro): lembrar de agrupar antes do OK
+        Dim lgA As MSForms.Label
+        Set lgA = Me.Controls.Add("Forms.Label.1", "lblAgrupe", True)
+        lgA.Left = 4: lgA.Top = T - 1: lgA.Width = w - 8: lgA.Height = 13
+        lgA.Caption = "No fim, agrupe os objetos (Ctrl+G)"
+        lgA.Font.Name = "Segoe UI": lgA.Font.Size = 7: lgA.Font.Bold = True
+        lgA.ForeColor = &H1A1A1A: lgA.BackStyle = 0: lgA.TextAlign = fmTextAlignCenter
+        T = T + 14: Me.Height = Me.Height + 14
+    End If
     Set bOkE = BotaoPeq("bOkE", "OK", 8, T, bw, F_AMARELO, &H0&)
     Set bCancE = BotaoPeq("bCancE", "Cancelar", 18 + bw, T, bw, &HFFFFFF, &H0&)
     bOkE.ControlTipText = "Guardar e voltar " & ChrW(224) & " janela"
@@ -878,6 +888,15 @@ Private Function BotaoPeq(ByVal nome As String, ByVal cap As String, ByVal L As 
 End Function
 
 Private Sub bOkE_Click()
+    ' 05/12 19:40 (Pedro): nao deixa fazer OK com varios objetos soltos selecionados - tem de os agrupar
+    Dim nSel As Long
+    On Error Resume Next
+    nSel = 0: nSel = ActiveSelectionRange.Count
+    On Error GoTo 0
+    If TraceContorno.EditarSoObjeto And nSel > 1 Then
+        EditorLayout.Aviso "Agrupe os objetos (Ctrl+G) antes de carregar em OK.", "EDITAR"
+        Exit Sub
+    End If
     Confirmou = True
     Me.Hide
 End Sub
@@ -1497,8 +1516,8 @@ Private Sub IniciarPedidos()
     Me.Caption = "PEDIDOS" & Chr(160)
     mFundo = EditorLayout.CorSalva("frmObra", "_janela", "back", FUNDO_JANELA)
     Me.BackColor = mFundo
-    Me.Width = 610: Me.Height = 420
-    W = Me.InsideWidth: If W < 100 Then W = 600
+    Me.Width = 700: Me.Height = 420                ' 05/12 19:24: mais larga para a coluna Data
+    W = Me.InsideWidth: If W < 100 Then W = 690
     t = SangriaMiras.PedidosLista()
     If t <> "#SEMREDE#" And Len(t) > 0 Then
         lns = Split(t, vbLf)
@@ -1509,10 +1528,12 @@ Private Sub IniciarPedidos()
     hc = 38 + IIf(n = 0, 34, n * 32)
     Cartao "crtPed", 16, y, W - 32, hc
     Set mCrt1 = Me.Controls("crtPed")
-    xs = Array(34, 100, 270, 390, 478)
-    ws = Array(62, 166, 116, 86, W - 32 - 478 - 14)
-    hd = Array("Pedido", "Cliente", "Trabalho", "Entrega", "Pedido por")
-    For k = 0 To 4
+    ' 05/12 19:24 (Pedro): Data (dia e hora do pedido) a seguir ao numero do pedido
+    Dim ix As Variant: ix = Array(1, 6, 2, 3, 4, 5)       ' campo da linha de PedidosLista em cada coluna
+    xs = Array(34, 100, 190, 350, 470, 568)
+    ws = Array(62, 86, 156, 116, 94, W - 32 - 568 - 14)
+    hd = Array("Pedido", "Data", "Cliente", "Trabalho", "Entrega", "Pedido por")
+    For k = 0 To 5
         Set lb = Me.Controls.Add("Forms.Label.1", "pr_hd" & k, True)
         With lb
             .Left = xs(k): .Top = y + 11: .Width = ws(k): .Height = 14
@@ -1529,15 +1550,15 @@ Private Sub IniciarPedidos()
         End With
     End If
     For i = 0 To n - 1
-        a = Split(lns(i) & "||||||", "|")
+        a = Split(lns(i) & "|||||||", "|")
         mPedLst(i) = a(0)
         rt = y + 32 + i * 32
         f = ImagemRedonda(W - 48, 28, 0, 0, 0, 0, 7, &HFFFFFF, &HF0F0F0, &HF0F0F0)
         If Len(f) > 0 Then NovaImagem "pr_bg" & i, 24, rt, W - 48, 28, f
-        For k = 0 To 4
+        For k = 0 To 5
             Set lb = Me.Controls.Add("Forms.Label.1", "pr_c" & i & "_" & k, True)
             With lb
-                .Caption = a(k + 1): .Font.Name = "Segoe UI": .Font.Size = IIf(k = 0, 10, 9.5): .Font.Bold = (k <= 1)
+                .Caption = a(ix(k)): .Font.Name = "Segoe UI": .Font.Size = IIf(k = 0, 10, 9.5): .Font.Bold = (k = 0 Or k = 2)
                 .ForeColor = &H1A1A1A: .BackStyle = 0: .WordWrap = False
                 .Left = xs(k): .Width = ws(k)
                 .Height = .Font.Size * 1.45: .Top = rt + 14 - .Font.Size * 0.74      ' letras ao meio da linha (regra 0,74)
@@ -1567,6 +1588,7 @@ End Sub
 
 Private Sub AtivarPedidos()
     On Error Resume Next
+    Kill PB() & "\aguarde_forcar.txt"      ' 05/12 18:00: a tabela ja apareceu -> a ampulheta forcada sai
     BarraAzul Me.Caption
     BarraCriar Me, "PEDIDOS", False, 100
     Set mTitF = Me.Controls("tit_fundo"): Set mTit = Me.Controls("tit_barra"): Set mTitX = Me.Controls("tit_x")

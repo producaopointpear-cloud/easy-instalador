@@ -9,8 +9,12 @@
 # Lancado pelo SangriaMiras.bas (AguardeLigar / AguardeDesligar).
 param([long]$Janela = 0, [string]$Sinal = 'C:\EASY\Dados\aguarde_ativo.txt')
 $ErrorActionPreference = 'SilentlyContinue'
-$mx = New-Object System.Threading.Mutex($false, 'EasyPrintAguarde')
+# 05/12 18:00: mutex com nome novo (versao 2) e as ampulhetas ANTIGAS que ficaram a correr sao fechadas (ficam a correr
+# enquanto o Corel esta aberto e nao conheciam o aguarde_forcar.txt)
+$mx = New-Object System.Threading.Mutex($false, 'EasyPrintAguarde2')
 if (-not $mx.WaitOne(0)) { exit }
+Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -like '*AguardeEasy.ps1*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+$Forcar = Join-Path (Split-Path -Parent $Sinal) 'aguarde_forcar.txt'
 
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 $cs = @'
@@ -97,12 +101,8 @@ $f = New-Object JanelaAguarde
 $f.FormBorderStyle = 'None'; $f.ShowInTaskbar = $false; $f.Text = 'EASY PRINT - Aguarde'
 $f.StartPosition = 'Manual'; $f.Size = New-Object Drawing.Size($L, $A); $f.BackColor = $FUNDO
 $f.Region = New-Object Drawing.Region((CaminhoRedondo 0 0 $L $A 9))
-# 05/12 03:45 (Pedro): a ampulheta aparece SEMPRE no meio da janela do CorelDRAW (antes era no meio do ecra)
+# 05/12 18:00 (Pedro): a ampulheta aparece SEMPRE no meio do ecra (o ecra onde esta o CorelDRAW)
 function PosicaoNoMeio {
-    $rc = New-Object EasyVigia+RECT
-    if (-not [EasyVigia]::IsIconic($hw) -and [EasyVigia]::GetWindowRect($hw, [ref]$rc) -and ($rc.R - $rc.L) -gt $L -and ($rc.B - $rc.T) -gt $A) {
-        return New-Object Drawing.Point(($rc.L + [int](($rc.R - $rc.L - $L) / 2)), ($rc.T + [int](($rc.B - $rc.T - $A) / 2)))
-    }
     $area = [Windows.Forms.Screen]::FromHandle($hw).WorkingArea
     return New-Object Drawing.Point(($area.Left + [int](($area.Width - $L) / 2)), ($area.Top + [int](($area.Height - $A) / 2)))
 }
@@ -186,14 +186,16 @@ $ultimoTrabalho = [Diagnostics.Stopwatch]::StartNew()
 $ultimaVerif = [Diagnostics.Stopwatch]::StartNew()
 $semSinal = [Diagnostics.Stopwatch]::StartNew()
 $ativo = $true
+$forcar = $false
 $tm = New-Object Windows.Forms.Timer; $tm.Interval = 40
 $tm.Add_Tick({
     $oc = [EasyVigia]::Ocupado; $s = [EasyVigia]::SegundosNoEstado()
     if ($oc) { $ultimoTrabalho.Restart() }
-    if (-not $script:mostrada -and $script:ativo -and $oc -and $s -ge 0.3) {
+    # forcada (aguarde_forcar.txt, ex.: PEDIDOS ate a tabela aparecer): aparece logo, mesmo que o Corel responda
+    if (-not $script:mostrada -and ($script:forcar -or ($script:ativo -and $oc -and $s -ge 0.3))) {
         $f.Location = PosicaoNoMeio
         $f.Show(); $script:mostrada = $true
-    } elseif ($script:mostrada -and ((-not $oc -and $s -ge 0.2) -or -not $script:ativo)) {
+    } elseif ($script:mostrada -and -not $script:forcar -and ((-not $oc -and $s -ge 0.2) -or -not $script:ativo)) {
         $f.Hide(); $script:mostrada = $false
     }
     if ($script:mostrada) { $f.Invalidate() }
@@ -201,6 +203,8 @@ $tm.Add_Tick({
         $ultimaVerif.Restart()
         # 05/12 04:35: fica a correr (pronta) enquanto o Corel estiver aberto; o ficheiro -Sinal so diz se pode aparecer
         $script:ativo = Test-Path -LiteralPath $Sinal
+        $fi = Get-Item -LiteralPath $Forcar -ErrorAction SilentlyContinue
+        $script:forcar = ($null -ne $fi) -and ($fi.LastWriteTime -gt (Get-Date).AddSeconds(-90))
         if ($script:ativo) { $semSinal.Restart() }
         $sair = (-not [EasyVigia]::IsWindow($hw)) -or ($semSinal.Elapsed.TotalMinutes -ge 120)
         if ($sair) { $tm.Stop(); $f.Close(); [Windows.Forms.Application]::ExitThread() }
