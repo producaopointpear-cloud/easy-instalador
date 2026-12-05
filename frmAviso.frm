@@ -23,6 +23,7 @@ Option Explicit
 ' ============================================================================================
 
 Private mLongo As Boolean
+Private mEsc As Boolean         ' 05/12 (Pedro): sem texto = janela pequenina so com 2 quadrados (ex.: Criar | Editar)
 Public Resposta As String           ' texto do botao carregado ("" = fechou na cruz)
 
 ' --- janela sem a barra do Windows, com sombra e cantos arredondados (sem recortar: recortar tirava a sombra) ---
@@ -104,8 +105,10 @@ Public Sub Preparar(ByVal texto As String, ByVal titulo As String, ByVal botoes 
     Next i
     Me.Caption = "EASY PRINT " & ChrW(183) & " " & titulo & " " & Format(Timer, "0")   ' unico: para encontrar a janela
     Me.BackColor = EditorLayout.CorSalva("frmAviso", "_janela", "back", COR_FUNDO)
+    mEsc = (Len(texto) = 0)
     mLongo = (Len(texto) > 250)                    ' texto comprido (ex.: ajuda do editor): letra pequena, alinhada a esquerda
     Me.Width = IIf(mLongo, 300, LARG)
+    If mEsc Then Me.Width = 186   ' 05/12 03:40 (Pedro): metade do tamanho (3 quadrados: Pedidos | Criar | Editar)
     w = Me.InsideWidth
     If w < 100 Then w = LARG - 8
 
@@ -123,6 +126,10 @@ Public Sub Preparar(ByVal texto As String, ByVal titulo As String, ByVal botoes 
         .TextAlign = fmTextAlignCenter: .WordWrap = True                ' ate duas linhas
         .AutoSize = True: .AutoSize = False: .Width = w - 68: .Left = 34
         .Top = (BAR_H - .Height) / 2                                    ' ao meio da barra
+        If mEsc Then   ' 05/12 03:40 (Pedro): FICHA DE SERVICO ao meio, letra mais pequena, numa linha so
+            .Font.Size = 9: .WordWrap = False: .AutoSize = True: .AutoSize = False
+            .Left = 26: .Width = w - 52: .TextAlign = fmTextAlignCenter: .Top = (BAR_H - .Height) / 2
+        End If
     End With
     Set mTitX = Me.Controls.Add("Forms.Label.1", "tit_x", True)
     With mTitX
@@ -132,6 +139,13 @@ Public Sub Preparar(ByVal texto As String, ByVal titulo As String, ByVal botoes 
         .TextAlign = fmTextAlignCenter: .ControlTipText = "Fechar"
     End With
 
+    Dim bh As Single: bh = 20
+    If mEsc Then
+        ' so os 2 quadrados, sem caixa de texto
+        T = BAR_H + 9
+        gap = 6: bw = (w - 24 - (mNB - 1) * gap) / mNB: bh = 22
+        GoTo PorBotoes
+    End If
     ' texto: mede a altura com AutoSize e poe-no numa caixa branca com contorno cinzento
     T = BAR_H + 14
     Set l = Me.Controls.Add("Forms.Label.1", "av_texto", True)
@@ -170,13 +184,14 @@ Public Sub Preparar(ByVal texto As String, ByVal titulo As String, ByVal botoes 
     T = cx.Top + cx.Height + 14
     bw = 72: gap = 8
     If mNB * bw + (mNB - 1) * gap > w - 24 Then bw = (w - 24 - (mNB - 1) * gap) / mNB   ' cabem sempre na largura
+PorBotoes:
     x = (w - (mNB * bw + (mNB - 1) * gap)) / 2
     For i = 1 To mNB
         Set l = Me.Controls.Add("Forms.Label.1", "av_b" & i, True)
         With l
-            .Left = x + (i - 1) * (bw + gap): .Top = T: .Width = bw: .Height = 20
+            .Left = x + (i - 1) * (bw + gap): .Top = T: .Width = bw: .Height = bh
             .BackStyle = 1: .BackColor = &H0&: .ForeColor = COR_BARRA
-            .Font.Name = "Segoe UI": .Font.Size = 9: .Font.Bold = True
+            .Font.Name = "Segoe UI": .Font.Size = IIf(mEsc, 8, 9): .Font.Bold = True
             .Caption = mBotoes(i - 1): .TextAlign = fmTextAlignCenter
             .BorderStyle = 0: .SpecialEffect = 0
         End With
@@ -189,23 +204,25 @@ Public Sub Preparar(ByVal texto As String, ByVal titulo As String, ByVal botoes 
     ' as letras dos botoes ficam a meio na altura
     For i = 1 To mNB
         Set l = Me.Controls("av_b" & i)
-        l.Top = T + 2: l.Height = 17
+        ' 05/12 00:10 (Pedro, "nunca centras na verticalidade"): centrar o MEIO DAS LETRAS e nao a etiqueta.
+        ' No Segoe UI as letras vao de 0,38 a 1,08 do tamanho a contar do topo da etiqueta -> meio a 0,74.
+        l.Height = l.Font.Size * 1.45: l.Top = T + bh / 2 - l.Font.Size * 0.74
         ' botao preto REDONDO (pilula), como o OK das outras janelas (01/12 05:13)
         Set im = Nothing
-        fi = ImagemRedonda(bw, 20, 0, 0, 0, 0, 10, Me.BackColor, &H0&, &H0&)
-        If Len(fi) > 0 Then Set im = NovaImagem("av_ib" & i, l.Left, T, bw, 20, fi)
+        fi = ImagemRedonda(bw, bh, 0, 0, 0, 0, IIf(mEsc, 6, 10), Me.BackColor, &H0&, &H0&)   ' quadrados: cantos redondos
+        If Len(fi) > 0 Then Set im = NovaImagem("av_ib" & i, l.Left, T, bw, bh, fi)
         If Not im Is Nothing Then
             l.BackStyle = 0
             im.ZOrder 1
         Else
             Set cx = Me.Controls.Add("Forms.Label.1", "av_fb" & i, True)
-            cx.Left = l.Left: cx.Top = T: cx.Width = bw: cx.Height = 20
+            cx.Left = l.Left: cx.Top = T: cx.Width = bw: cx.Height = bh
             cx.BackStyle = 1: cx.BackColor = &H0&: cx.BorderStyle = 0: cx.Caption = ""
             cx.ZOrder 1
         End If
         l.ZOrder 0
     Next i
-    Me.Height = Me.Height - Me.InsideHeight + T + 20 + 14
+    Me.Height = Me.Height - Me.InsideHeight + T + bh + IIf(mEsc, 10, 14)
     ' sombra: liga a sombra das janelas do EASY antes de a janela aparecer (vale para esta e para as seguintes)
     mH = FindWindowAV("ThunderDFrame", Me.Caption)
     If mH <> 0 Then SetClassLongAV mH, -26, GetClassLongAV(mH, -26) Or &H20000       ' GCL_STYLE |= CS_DROPSHADOW
@@ -246,7 +263,7 @@ Private Sub mB3_Click(): Responder 3: End Sub
 Private Sub UserForm_KeyDown(ByVal KeyCode As MSForms.ReturnInteger, ByVal Shift As Integer)
     If KeyCode = 13 Then Responder mDef: Exit Sub                 ' Enter = botao principal
     If KeyCode = 27 Then                                           ' Esc = ultimo botao (Cancelar / Nao) ou fechar
-        If mNB > 1 Then Responder mNB Else Responder 0
+        If mNB > 1 And Not mEsc Then Responder mNB Else Responder 0   ' na janela Criar|Editar o Esc so fecha
         Exit Sub
     End If
     EditorLayout.FormTecla Me, KeyCode, Shift                      ' Ctrl+E: editor de janelas

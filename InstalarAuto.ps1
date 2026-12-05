@@ -58,7 +58,7 @@ foreach ($f in $ficheiros) {
     if (-not (Test-Path (Join-Path $pasta $f))) { throw "Falta o ficheiro $f em $pasta" }
     Copiar (Join-Path $pasta $f) (Join-Path $dest $f)
 }
-foreach ($f in 'MirasRoland.bas', 'TraceContorno.bas', 'frmTrace.frm', 'frmAviso.frm', 'CutContour.xml', 'CutContourHelper.ps1', 'layout.ini', 'logo.png', 'logo_janela.jpg', 'mutoh_icone.png', 'easy_icone.png', 'easy_print_icone.png', 'easy_icone_v6.png', 'logo_easy_menu.bmp', 'logo_easy_canto.jpg', 'MutohPdfForm.ps1', 'MUTOH_CutContour.xml', 'AbrirEasyPrint.ps1', 'AvisosEasyPrint.ps1', 'AvisoAtualizado.ps1', 'aviso_easy_print.png', 'easy_print_icone2.png', 'easy_icone.ico') {
+foreach ($f in 'MirasRoland.bas', 'TraceContorno.bas', 'frmTrace.frm', 'frmAviso.frm', 'CutContour.xml', 'CutContourHelper.ps1', 'layout.ini', 'logo.png', 'logo_janela.jpg', 'mutoh_icone.png', 'easy_icone.png', 'easy_print_icone.png', 'easy_icone_v6.png', 'logo_easy_menu.bmp', 'logo_easy_canto.jpg', 'MutohPdfForm.ps1', 'MUTOH_CutContour.xml', 'AbrirEasyPrint.ps1', 'AvisosEasyPrint.ps1', 'AvisoAtualizado.ps1', 'aviso_easy_print.png', 'easy_print_icone2.png', 'easy_icone.ico', 'AguardeEasy.ps1') {
     if (Test-Path (Join-Path $pasta $f)) {
         try { Copiar (Join-Path $pasta $f) (Join-Path $dest $f) } catch { Write-Host ("Aviso: nao copiei $f (em uso pelo Corel; fica o que ja la esta)") }
     }
@@ -329,7 +329,16 @@ $job = Start-Job -ArgumentList $majJ, "$dest\" -ScriptBlock {
     }
     if (-not $a) { try { $a = New-Object -ComObject ("CorelDRAW.Application.$maj") } catch { $a = $null } }   # o Corel nem sempre esta no ROT: New-Object liga ao que ja esta aberto
     if (-not $a) { return 'Erro: nao consegui ligar ao Corel para instalar' }
-    try { [string]$a.GMSManager.RunMacro('GlobalMacros', 'InstaladorMUTOH.InstalarDe', $d) } catch { 'Erro: ' + $_.Exception.Message }
+    # 05/12 03:13: o Corel acabado de abrir as vezes ainda nao tem as macros prontas ("null-valued expression"): tenta outra vez
+    $res = ''
+    for ($t = 1; $t -le 6; $t++) {
+        try {
+            if ($null -eq $a.GMSManager) { throw 'macros do Corel ainda nao prontas' }
+            $res = [string]$a.GMSManager.RunMacro('GlobalMacros', 'InstaladorMUTOH.InstalarDe', $d)
+            break
+        } catch { $res = 'Erro: ' + $_.Exception.Message; Start-Sleep -Seconds 5 }
+    }
+    $res
 }
 if (Wait-Job $job -Timeout 180) {
     $r = [string](Receive-Job $job | Select-Object -Last 1)
@@ -353,9 +362,13 @@ function Aviso-Atualizado {
         # o aviso do EASY de sempre: caixa branca com o simbolo EASY PRINT, Atualizado, versao e hora (AvisoAtualizado.ps1)
         $av = Join-Path $PSScriptRoot 'AvisoAtualizado.ps1'
         if (-not (Test-Path -LiteralPath $av)) { return }
-        $v = ''; try { $v = ([string](Get-Content -LiteralPath (Join-Path $PSScriptRoot 'versao.txt') -TotalCount 1)).Trim() } catch { }
-        $linha2 = if ($v -match '^\d+\.\d+$') { 'Vers' + [char]0x00E3 + 'o ' + $v } else { (Get-Date -f 'dd/MM/yyyy') }
-        $a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $av + '"'), '-Texto', 'Atualizado', '-Data', ('"' + $linha2 + '"'), '-Hora', (Get-Date -f 'HH:mm'), '-Segundos', '10')
+        # 05/12 02:08 (Pedro): o aviso tem de mostrar SEMPRE a versao (ex.: "Versao 3.3A"); antes so aceitava "3.3" e com a letra mostrava a data
+        $v = ''
+        foreach ($vf in @((Join-Path $PSScriptRoot 'versao.txt'), 'C:\EASY\Dados\versao.txt', 'C:\EASY\GitHub\instalador-easy\versao.txt')) {
+            if (-not $v -and (Test-Path -LiteralPath $vf)) { try { $v = ([string](Get-Content -LiteralPath $vf -TotalCount 1)).Trim() } catch { } }
+        }
+        $linha2 = if ($v) { 'Vers' + [char]0x00E3 + 'o ' + $v.ToUpper() } else { (Get-Date -f 'dd/MM/yyyy') }
+        $a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $av + '"'), '-Texto', 'Atualizado', '-Data', ('"' + $linha2 + '"'), '-Hora', ('"' + (Get-Date -f 'dd/MM/yyyy HH:mm') + '"'), '-Segundos', '10')
         if (-not (Get-Process CorelDRW -ErrorAction SilentlyContinue)) { $a += '-SemCorel' }
         Start-Process powershell.exe -WindowStyle Hidden -ArgumentList $a
     } catch { }

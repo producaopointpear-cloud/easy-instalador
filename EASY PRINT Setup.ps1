@@ -274,7 +274,7 @@ elseif ($origemPs) {
 
 # versao do EASY que ficou instalada (numero aaaammddhhnn do versao.txt)
 $fv = @((Join-Path $trab 'versao.txt'), (Join-Path $repo 'instalador-easy\versao.txt')) | Where-Object { Test-Path $_ } | Select-Object -First 1
-if ($fv) { $nv = [string](Get-Content -LiteralPath $fv -TotalCount 1); if ($nv -match '^(\d{4})(\d\d)(\d\d)(\d\d)(\d\d)$') { $nv = $Matches[1] + '.' + $Matches[2] + '.' + $Matches[3] + '-' + $Matches[4] + $Matches[5] }; $res['Versao do EASY'] = "OK ($nv)" }
+if ($fv) { $nv = [string](Get-Content -LiteralPath $fv -TotalCount 1); if ($nv -match '^(\d{4})(\d\d)(\d\d)(\d\d)(\d\d)$') { $nv = $Matches[1] + '.' + $Matches[2] + '.' + $Matches[3] + '-' + $Matches[4] + $Matches[5] }; $res['Versao do EASY'] = "OK ($($nv.Trim().ToLower()))" }
 
 # ---------- 5) Verificacao final ----------
 Titulo '5/5  Resultado'

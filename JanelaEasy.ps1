@@ -9,6 +9,15 @@
 #   [Windows.Forms.Application]::Run($j.Form)
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 [Windows.Forms.Application]::EnableVisualStyles()
+# 04/12 (Pedro): na barra de tarefas aparece o icone do EASY PRINT e nao o do PowerShell.
+#   - grupo proprio na barra de tarefas (senao o Windows junta a janela ao PowerShell e mostra o icone dele)
+#   - icone easy_icone.ico em todas as janelas do EASY
+try { Add-Type -Namespace EasyPrint -Name AppId -MemberDefinition '[DllImport("shell32.dll")] public static extern int SetCurrentProcessExplicitAppUserModelID([MarshalAs(UnmanagedType.LPWStr)] string id);' -ErrorAction Stop } catch { }
+try { [void][EasyPrint.AppId]::SetCurrentProcessExplicitAppUserModelID('EasyPrint.Janelas') } catch { }
+$EASY_ICONE = $null
+foreach ($ic in @((Join-Path $PSScriptRoot 'easy_icone.ico'), 'C:\EASY\Dados\easy_icone.ico', ('C:\EASY\Instalador Servi' + [char]0x00E7 + 'os\easy_icone.ico'))) {
+    if (-not $EASY_ICONE -and $ic -and (Test-Path -LiteralPath $ic)) { try { $EASY_ICONE = New-Object Drawing.Icon($ic) } catch { } }
+}
 $EASY_AMARELO = [Drawing.Color]::FromArgb(255, 199, 0)
 $EASY_FUNDO = [Drawing.Color]::FromArgb(228, 228, 228)
 $EASY_BORDA = [Drawing.Color]::FromArgb(200, 200, 200)
@@ -25,6 +34,7 @@ function CantosRedondos($ctl, [int]$r) {
 function NovaJanelaEasy([string]$Titulo = 'EASY PRINT', [int]$Largura = 380, [int]$Altura = 190, [switch]$Canto, [switch]$SemFechar) {
     $f = New-Object Windows.Forms.Form
     $f.FormBorderStyle = 'None'; $f.TopMost = $true; $f.ShowInTaskbar = $true; $f.Text = $Titulo
+    if ($EASY_ICONE) { $f.Icon = $EASY_ICONE }
     $f.Size = New-Object Drawing.Size($Largura, $Altura); $f.BackColor = $EASY_FUNDO
     $f.Font = New-Object Drawing.Font('Segoe UI', 9.5)
     $wa = [Windows.Forms.Screen]::PrimaryScreen.WorkingArea

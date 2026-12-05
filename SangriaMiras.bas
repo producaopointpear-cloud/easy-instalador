@@ -232,8 +232,14 @@ Private mBlkTop() As Double, mBlkBot() As Double, mBlkN As Long   ' limites de c
 Public PrevCanto As Boolean      ' a janela do objeto diz se o bleed escolhido e o "so esquerda e baixo" (para o preview)
 Public ConfirmarModo As Boolean   ' True: a janela verde serve para rever no Corel antes de criar os ficheiros
 Public ConfirmarTexto As String
+Public PedidosModo As Boolean     ' 05/12 03:18: o frmObra mostra a lista dos PEDIDOS (Telegram)
+Private mPedPasta As String, mPedT As String   ' pedido escolhido (pasta em PRODUCAO\PEDIDOS e numero T-xxx)
+Public ProgressoFC As Boolean     ' 05/12 02:54: a janela "Ficha concluida" abre logo no OK do rever, com a barra a andar
+Private mFP As Object             ' essa janela (frmObra aberta sem prender) enquanto se gravam os ficheiros
 Public ConcluidoModo As Boolean   ' True: o frmObra mostra a janela verde "Concluido" em vez do menu inicial
 Public EditarModo As Boolean      ' True: o frmObra mostra o quadrado pequeno preto/amarelo de editar no Corel (OK / Cancelar)
+Public NovaCli As String, NovaDesc As String, NovaEnt As String, NovaResp As String, NovaObs As String, NovaMat As String, NovaHora As String   ' 04/12: o que se escreveu na janela NOVA FICHA (1.o ecra)
+Private mPastasF As String     ' 05/12: pastas onde se gravaram PDFs neste servico (janela Ficha concluida)
 Public FichasModo As Boolean      ' True: o frmObra mostra a tabela para escolher a ficha a editar (botao EDITAR)
 Public FichasTxt As String        ' lista de fichas (texto de /api/fichas.txt) para essa tabela
 Private mManterPrev As Boolean, mPrevSr As ShapeRange
@@ -373,10 +379,39 @@ Public Sub MUTOH()
     NomeBotaoRoland
     GarantirEditor
     GarantirLancador
+    ' 05/12 01:55 (Pedro): ao carregar no EASY aparece primeiro a janela pequenina "FICHA DE SERVICO" com 2 quadrados:
+    ' Criar (o de sempre: objetos + Nova ficha) e Editar (editar uma ficha antiga, sem precisar de escolher objetos)
+    AguardeLigar                       ' 05/12 03:45 (Pedro): a ampulheta arranca ja (o PowerShell demora 2-3 s a ficar pronto)
+    esc = EscolherCriarEditar()
+    If Len(esc) = 0 Then LogServico "ficha de servico: fechou": AguardeDesligar: Exit Sub
+    mPedPasta = "": mPedT = ""
+    ' 05/12 03:18 (Pedro): PEDIDOS = os pedidos do telemovel; o escolhido entra no Corel e a Nova ficha abre preenchida
+    If esc = "Pedidos" Then
+        LogServico "ficha de servico: Pedidos"
+        ' (a ampulheta ja esta ligada desde o inicio do MUTOH: aparece enquanto a lista e lida na rede e os ficheiros entram)
+        mPedPasta = EscolherPedido()
+        If Len(mPedPasta) = 0 Then LogServico "pedidos: fechou": AguardeDesligar: Exit Sub
+        mPedT = PedidoCampo(mPedPasta, "pedido")
+        LogServico "pedido escolhido: " & mPedT & " (" & mPedPasta & ")"
+        If Not AbrirPedidoNoCorel(mPedPasta) Then LogServico "pedido " & mPedT & ": nenhum ficheiro entrou no Corel"
+    End If
+    If esc = "Editar" Then
+        LogServico "ficha de servico: Editar"
+        AguardeLigar
+        If Not AbrirAreaMenu("EDITAR") Then EditarFichaAntiga      ' sem modulo EdtArea: o EDITAR de sempre
+        AguardeDesligar
+        mUltimoFim = Timer
+        GarantirInstalador
+        Exit Sub
+    End If
+    If Not EsperarObjetos() Then AguardeDesligar: Exit Sub      ' 04/12 23:30: sem nada selecionado pede para escolher os objetos
+    NovaCli = "": NovaDesc = "": NovaEnt = "": NovaResp = "": NovaObs = "": NovaMat = "": NovaHora = "": mPastasF = ""     ' ficha nova vazia em cada servico
+    If Len(mPedPasta) > 0 Then PreencherComPedido mPedPasta    ' (antes de criar a janela: ela le estes valores ao abrir)
     On Error Resume Next
     Set f = New frmObra
     If Err.Number <> 0 Then Err.Clear: SangriaMirasEPlanificar: Exit Sub
     On Error GoTo 0
+    AguardeLigar                       ' janela "Aguarde" (ampulheta) quando o Corel fica ocupado
     mManterSang = False
     Do
         mVoltarMenu = False: mConcluiu = False
@@ -393,11 +428,345 @@ Public Sub MUTOH()
         If esc <> "MUTOH" Then Exit Do
         If Not AbrirAreaMenu("MUTOH") Then SangriaMirasEPlanificar       ' sem modulo BotArea: o MUTOH de sempre
         LogServico "servico terminou: voltarMenu=" & mVoltarMenu & " concluiu=" & mConcluiu
+        If mConcluiu And Len(mPedPasta) > 0 Then ArrumarPedido      ' pedido do telemovel feito: ficheiros para a pasta do cliente
         If Not mVoltarMenu Or mConcluiu Then Exit Do
         Set f = New frmObra
     Loop
+    AguardeDesligar
     mUltimoFim = Timer
     GarantirInstalador
+End Sub
+
+' ============================ PEDIDOS (05/12/2026 03:18, Pedro) ============================
+' Os pedidos que vem do telemovel (bot Telegram EASY PRINT) ficam em PRODUCAO\PEDIDOS\T-xxx - CLIENTE\ com os ficheiros
+' enviados e um pedido.txt (escrito na PRODUCAO pelo pedidos-info.ps1 a partir do estado do bot): pedido=, cliente=,
+' trabalho=, entrega=, hora=, quem=, objeto1=, objeto2=...
+' PEDIDOS na janela pequenina -> lista dos pedidos -> escolhido: os ficheiros entram no Corel (PDF importado, fotografia
+' importada), ficam escolhidos e a NOVA FICHA abre ja preenchida. No fim (ficha concluida) os ficheiros passam para a
+' pasta do cliente (CLIENTES\LETRA\CLIENTE\NNNN - data) e a pasta do pedido sai de PEDIDOS.
+Private Function RaizProducao() As String
+    On Error Resume Next
+    If PastaAcessivel(PASTA_REDE) Then
+        RaizProducao = PASTA_REDE
+    ElseIf PastaAcessivel(PASTA_TS) Then
+        RaizProducao = PASTA_TS
+    End If
+End Function
+
+' le o pedido.txt (UTF-8) de uma pasta de pedido; devolve "" se nao houver
+Private Function LerTextoUtf8(ByVal fic As String) As String
+    Dim st As Object
+    On Error GoTo Nao
+    If Len(Dir(fic)) = 0 Then Exit Function
+    Set st = CreateObject("ADODB.Stream")
+    st.Type = 2: st.Charset = "utf-8"
+    st.Open
+    st.LoadFromFile fic
+    LerTextoUtf8 = st.ReadText
+    st.Close
+    Exit Function
+Nao:
+    LerTextoUtf8 = ""
+End Function
+
+' valor de um campo do pedido.txt ("campo=valor" por linha)
+Public Function PedidoCampo(ByVal pasta As String, ByVal campo As String) As String
+    Dim t As String, ln As Variant, k As String
+    On Error Resume Next
+    t = LerTextoUtf8(pasta & "\pedido.txt")
+    t = Replace(t, vbCr, "")
+    For Each ln In Split(t, vbLf)
+        k = LCase$(Trim$(Split(ln & "=", "=")(0)))
+        If k = LCase$(campo) Then PedidoCampo = Trim$(Mid$(ln, InStr(ln, "=") + 1)): Exit Function
+    Next ln
+    ' sem pedido.txt: o numero e o cliente vem do nome da pasta "T-005 - CLIENTE"
+    k = Mid$(pasta, InStrRev(pasta, "\") + 1)
+    If LCase$(campo) = "pedido" Then PedidoCampo = Trim$(Split(k & " - ", " - ")(0))
+    If LCase$(campo) = "cliente" And InStr(k, " - ") > 0 Then PedidoCampo = Trim$(Mid$(k, InStr(k, " - ") + 3))
+End Function
+
+' "pasta|T-xxx|cliente|trabalho|entrega|quem" por linha, os mais antigos primeiro
+Public Function PedidosLista() As String
+    Dim raiz As String, p As String, d As String, nomes As New Collection, v As Variant, r As String, pa As String, e As String
+    On Error Resume Next
+    raiz = RaizProducao()
+    If Len(raiz) = 0 Then PedidosLista = "#SEMREDE#": Exit Function
+    p = raiz & "\PEDIDOS\"
+    d = Dir(p & "T-*", vbDirectory)
+    Do While Len(d) > 0
+        If (GetAttr(p & d) And vbDirectory) <> 0 Then nomes.Add d
+        d = Dir()
+    Loop
+    For Each v In nomes
+        pa = p & CStr(v)
+        e = PedidoCampo(pa, "entrega")
+        If Len(PedidoCampo(pa, "hora")) > 0 Then e = Trim$(e & " " & PedidoCampo(pa, "hora"))
+        r = r & pa & "|" & PedidoCampo(pa, "pedido") & "|" & PedidoCampo(pa, "cliente") & "|" & _
+            PedidoCampo(pa, "trabalho") & "|" & e & "|" & PedidoCampo(pa, "quem") & vbLf
+    Next v
+    If Len(r) > 0 Then r = Left$(r, Len(r) - 1)
+    PedidosLista = r
+End Function
+
+' janela com a lista; devolve a pasta do pedido escolhido ("" = fechou)
+Private Function EscolherPedido() As String
+    Dim f As frmObra
+    On Error GoTo Nao
+    PedidosModo = True
+    Set f = New frmObra
+    f.Show
+    EscolherPedido = f.Escolha
+    Unload f
+    PedidosModo = False
+    Exit Function
+Nao:
+    PedidosModo = False
+    On Error Resume Next
+    Unload f
+    EditorLayout.EasyMsg "Pedidos: " & Err.Description, vbExclamation, TITULO
+End Function
+
+' poe no Corel os ficheiros do pedido (PDF, fotografias, desenhos), um ao lado do outro, e deixa-os escolhidos
+Private Function AbrirPedidoNoCorel(ByVal pasta As String) As Boolean
+    Dim d As String, fics As New Collection, v As Variant, ext As String, sr As ShapeRange, s As ShapeRange
+    Dim x As Double, un As Long, n As Long
+    On Error Resume Next
+    d = Dir(pasta & "\*.*")
+    Do While Len(d) > 0
+        ext = LCase$(Mid$(d, InStrRev(d, ".") + 1))
+        If InStr(";pdf;jpg;jpeg;png;tif;tiff;bmp;gif;webp;heic;ai;eps;svg;cdr;", ";" & ext & ";") > 0 Then fics.Add pasta & "\" & d
+        d = Dir()
+    Loop
+    If fics.Count = 0 Then LogServico "pedido sem ficheiros: " & pasta: Exit Function
+    If ActiveDocument Is Nothing Then CreateDocument
+    If ActiveDocument Is Nothing Then Exit Function
+    un = ActiveDocument.Unit
+    ActiveDocument.Unit = cdrMillimeter
+    Set sr = CreateShapeRange
+    For Each v In fics
+        Err.Clear
+        ActiveDocument.ClearSelection
+        ActiveLayer.Import CStr(v)
+        If Err.Number <> 0 Then
+            LogServico "pedido: nao consegui importar " & CStr(v) & " (" & Err.Description & ")"
+        Else
+            Set s = ActiveSelectionRange
+            If s.Count > 0 Then
+                If n > 0 Then s.Move (x + 10) - s.LeftX, 0
+                x = s.RightX
+                sr.AddRange s
+                n = n + 1
+                LogServico "pedido: importado " & CStr(v)
+            End If
+        End If
+    Next v
+    ActiveDocument.Unit = un
+    If sr.Count > 0 Then sr.CreateSelection: ActiveWindow.ActiveView.ToFitSelection
+    AbrirPedidoNoCorel = (sr.Count > 0)
+End Function
+
+' preenche a NOVA FICHA com o pedido (05/12 04:55, Pedro: "os dados que saem dos pedidos ficam logo preenchidos na ficha")
+' cliente, trabalho, entrega (com hora), responsavel, observacoes, a impressao (vinil/lonas/laminacao -> janela SERVICOS)
+' e as medidas/quantidades/placas de cada objeto (vao para as observacoes da ficha)
+Private Sub PreencherComPedido(ByVal pasta As String)
+    Dim i As Long, o As String, med As String, e As String, h As String, v As String, ob As String, x As String
+    On Error Resume Next
+    NovaCli = UCase$(PedidoCampo(pasta, "cliente"))
+    NovaDesc = PedidoCampo(pasta, "trabalho")
+    e = PedidoCampo(pasta, "entrega")
+    If e Like "####-##-##*" Then e = Mid$(e, 9, 2) & "/" & Mid$(e, 6, 2) & "/" & Left$(e, 4)
+    h = PedidoCampo(pasta, "hora")
+    NovaEnt = e
+    If h Like "#*:##" Then NovaHora = h                            ' a hora vai para a caixa Hora da janela SERVICOS
+    NovaResp = UCase$(PedidoCampo(pasta, "quem"))
+    ' impressao: os mesmos textos que a janela SERVICOS escreve (frmMateriais.Restaurar marca as caixas)
+    NovaMat = ""
+    v = PedSemAcentos(PedidoCampo(pasta, "vinil"))
+    If InStr(v, "mono") > 0 Then
+        NovaMat = NovaMat & "Vinil monom" & ChrW(233) & "rico" & vbLf
+    ElseIf InStr(v, "poli") > 0 Then
+        NovaMat = NovaMat & "Vinil polim" & ChrW(233) & "rico" & vbLf
+    ElseIf InStr(v, "cast") > 0 Then
+        NovaMat = NovaMat & "Vinil cast" & vbLf
+    ElseIf InStr(v, "fosco") > 0 Then
+        NovaMat = NovaMat & "Vinil fosco" & vbLf
+    ElseIf InStr(v, "transp") > 0 Then
+        NovaMat = NovaMat & "Vinil transparente" & IIf(PedSim(PedidoCampo(pasta, "vinil_espelhado")), " (espelhado)", "") & vbLf
+    ElseIf InStr(v, "micro") > 0 Then
+        x = "Vinil microperfurado"                                   ' (a janela SERVICOS nao tem esta caixa)
+    End If
+    If PedSim(PedidoCampo(pasta, "lonas")) Or PedSim(PedidoCampo(pasta, "lonas_vulc")) Or PedSim(PedidoCampo(pasta, "lonas_ilhos")) Then
+        NovaMat = NovaMat & "Lonas" & vbLf
+        If PedSim(PedidoCampo(pasta, "lonas_vulc")) Then NovaMat = NovaMat & "Lonas vulcanizada" & vbLf
+        If PedSim(PedidoCampo(pasta, "lonas_ilhos")) Then NovaMat = NovaMat & "Lonas com ilh" & ChrW(243) & "s" & vbLf
+    End If
+    If PedSim(PedidoCampo(pasta, "tecido")) Then NovaMat = NovaMat & "Tecido" & vbLf
+    If PedSim(PedidoCampo(pasta, "rollup")) Then NovaMat = NovaMat & "Roll-ups" & vbLf
+    v = PedSemAcentos(PedidoCampo(pasta, "laminacao"))
+    If InStr(v, "brilho") > 0 Then NovaMat = NovaMat & "Lamina" & ChrW(231) & ChrW(227) & "o brilho" & vbLf
+    If InStr(v, "mate") > 0 Then NovaMat = NovaMat & "Lamina" & ChrW(231) & ChrW(227) & "o mate" & vbLf
+    ' objetos: "Objeto 1: 100 x 50 cm - 2 un - PVC 5 mm branco - Contorno - CNC"
+    For i = 1 To 30
+        o = PedidoCampo(pasta, "objeto" & i)
+        v = PedObjetoTxt(pasta, i)
+        If Len(o) = 0 And Len(v) = 0 Then Exit For
+        If Len(v) > 0 Then o = v
+        med = med & IIf(Len(med) > 0, vbCrLf, "") & "Objeto " & i & ": " & o
+    Next i
+    ob = "Pedido Telegram " & PedidoCampo(pasta, "pedido")
+    If Len(h) > 0 Then ob = ob & " - entrega " & h
+    If Len(PedidoCampo(pasta, "observacoes")) > 0 Then ob = ob & vbCrLf & PedidoCampo(pasta, "observacoes")
+    If Len(PedidoCampo(pasta, "nota")) > 0 Then ob = ob & vbCrLf & PedidoCampo(pasta, "nota")
+    If Len(x) > 0 Then ob = ob & vbCrLf & x
+    If Len(med) > 0 Then ob = ob & vbCrLf & med
+    NovaObs = ob
+    LogServico "pedido " & PedidoCampo(pasta, "pedido") & ": ficha preenchida (impressao: " & Replace(NovaMat, vbLf, "; ") & ")"
+End Sub
+
+' "Sim" / "true" / "1" / "x" do pedido.txt
+Private Function PedSim(ByVal s As String) As Boolean
+    s = PedSemAcentos(s)
+    PedSim = (s = "sim" Or s = "true" Or s = "1" Or s = "x" Or s = "s" Or s = "yes")
+End Function
+
+Private Function PedSemAcentos(ByVal s As String) As String
+    Dim a As Variant, b As Variant, k As Long
+    s = LCase$(Trim$(s))
+    a = Array(225, 224, 226, 227, 233, 234, 237, 243, 244, 245, 250, 231)
+    b = Array("a", "a", "a", "a", "e", "e", "i", "o", "o", "o", "u", "c")
+    For k = 0 To UBound(a)
+        s = Replace(s, ChrW(a(k)), b(k))
+    Next k
+    PedSemAcentos = s
+End Function
+
+' medidas, quantidade, placa, cor, corte e maquina de um objeto do pedido ("" se o pedido nao as tem)
+Private Function PedObjetoTxt(ByVal pasta As String, ByVal i As Long) As String
+    Dim r As String, l As String, a As String, q As String, k As Variant, v As String
+    On Error Resume Next
+    l = PedidoCampo(pasta, "objeto" & i & "_largura_mm")
+    a = PedidoCampo(pasta, "objeto" & i & "_altura_mm")
+    If Len(l) > 0 Or Len(a) > 0 Then r = l & " x " & a & " mm"
+    q = PedidoCampo(pasta, "objeto" & i & "_quantidade")
+    If Len(q) > 0 Then r = r & IIf(Len(r) > 0, " - ", "") & q & " un"
+    For Each k In Array("placa", "cor_placa", "corte", "maquina")
+        v = PedidoCampo(pasta, "objeto" & i & "_" & k)
+        If Len(v) > 0 And PedSemAcentos(v) <> "nenhuma" And PedSemAcentos(v) <> "nenhum" Then r = r & IIf(Len(r) > 0, " - ", "") & IIf(k = "cor_placa", "cor ", "") & v
+    Next k
+    PedObjetoTxt = r
+End Function
+
+' ficha concluida: os ficheiros do pedido vao para a pasta do cliente (a mesma do .cdr) e o pedido sai de PEDIDOS
+Private Sub ArrumarPedido()
+    Dim dst As String, d As String, nomes As New Collection, v As Variant, raiz As String, n As Integer, t As String
+    On Error Resume Next
+    If Len(mPedPasta) = 0 Then Exit Sub
+    If Len(mCorelNovo) > 0 Then dst = Left$(mCorelNovo, InStrRev(mCorelNovo, "\") - 1)
+    If Len(dst) = 0 Or Not PastaAcessivel(dst) Then LogServico "pedido " & mPedT & ": sem pasta do cliente, fica em PEDIDOS": Exit Sub
+    d = Dir(mPedPasta & "\*.*")
+    Do While Len(d) > 0
+        nomes.Add d
+        d = Dir()
+    Loop
+    For Each v In nomes
+        If LCase$(CStr(v)) <> "pedido.txt" Then
+            Err.Clear
+            If Len(Dir(dst & "\" & CStr(v))) > 0 Then Kill mPedPasta & "\" & CStr(v) Else Name mPedPasta & "\" & CStr(v) As dst & "\" & CStr(v)
+            If Err.Number <> 0 Then
+                Err.Clear
+                FileCopy mPedPasta & "\" & CStr(v), dst & "\" & CStr(v)
+                If Err.Number = 0 Then Kill mPedPasta & "\" & CStr(v)
+            End If
+        End If
+    Next v
+    ' registo do que foi feito (o bot do Telegram pode ler PEDIDOS\FEITOS para tirar o pedido da lista dele)
+    raiz = RaizProducao()
+    If Len(raiz) > 0 Then
+        MkDir raiz & "\PEDIDOS\FEITOS"
+        t = LerTextoUtf8(mPedPasta & "\pedido.txt")
+        n = FreeFile
+        Open raiz & "\PEDIDOS\FEITOS\" & mPedT & ".txt" For Output As #n
+        Print #n, "pedido=" & mPedT
+        Print #n, "ficha=" & mNumero
+        Print #n, "feito=" & Format(Now, "yyyy-mm-dd hh:nn") & " no Corel (" & Environ$("COMPUTERNAME") & ")"
+        Print #n, "pasta=" & dst
+        Close #n
+    End If
+    Kill mPedPasta & "\pedido.txt"
+    RmDir mPedPasta
+    LogServico "pedido " & mPedT & ": ficheiros passados para " & dst & " (ficha " & mNumero & ")"
+    mPedPasta = "": mPedT = ""
+End Sub
+' ========================== fim PEDIDOS ==========================
+
+' Janela pequenina "FICHA DE SERVICO" com 3 quadrados (Pedidos | Criar | Editar): devolve "Criar", "Editar" ou "" (fechou na cruz / Esc).
+' Usa o frmAviso sem texto (so os botoes). Se o frmAviso nao existir neste PC segue logo para Criar (o de sempre).
+Private Function EscolherCriarEditar() As String
+    Dim f As Object
+    On Error Resume Next
+    Set f = VBA.UserForms.Add("frmAviso")
+    If Err.Number <> 0 Or f Is Nothing Then Err.Clear: EscolherCriarEditar = "Criar": Exit Function
+    f.Preparar "", "FICHA DE SERVI" & ChrW(199) & "O", "Pedidos|*Criar|Editar"
+    f.Show
+    EscolherCriarEditar = f.Resposta
+    Unload f
+End Function
+
+' 04/12 23:30 (Pedro): carregar no botao do EASY sem nenhum objeto selecionado -> aviso "Escolha os objetos".
+' O aviso fica aberto SEM prender o Corel: escolhem-se os objetos no Corel e carrega-se em OK; entra logo na Nova ficha.
+' OK ainda sem nada escolhido = o aviso volta. Cancelar / cruz = nao faz nada. Com objetos ja escolhidos nao aparece.
+Private Function EsperarObjetos() As Boolean
+    Dim f As Object, r As String, t As Double
+    On Error Resume Next
+    If ActiveDocument Is Nothing Then EsperarObjetos = True: Exit Function     ' sem documento: o aviso de sempre mais a frente
+    If ActiveSelectionRange.Count > 0 Then EsperarObjetos = True: Exit Function
+    Do
+        Err.Clear
+        Set f = VBA.UserForms.Add("frmAviso")
+        If Err.Number <> 0 Then
+            Err.Clear
+            EsperarObjetos = (MsgBox("Escolha os objetos." & vbCrLf & vbCrLf & "Selecione no CorelDRAW os objetos do trabalho e depois carregue em OK.", vbOKCancel, "EASY PRINT") = vbOK)
+            If EsperarObjetos Then EsperarObjetos = (ActiveSelectionRange.Count > 0)
+            Exit Function
+        End If
+        f.Preparar "Escolha os objetos" & vbCrLf & vbCrLf & "Selecione no CorelDRAW os objetos do trabalho" & vbCrLf & "e depois carregue em OK.", "EASY PRINT", "Cancelar|*OK"
+        f.Show 0                                   ' sem prender: da para escolher os objetos no Corel
+        Do While f.Visible
+            t = Timer
+            Do While Abs(Timer - t) < 0.05: DoEvents: Loop
+        Loop
+        r = f.Resposta
+        Unload f
+        Set f = Nothing
+        If r <> "OK" Then LogServico "escolher objetos: cancelado": Exit Function
+        If ActiveSelectionRange.Count > 0 Then EsperarObjetos = True: Exit Function
+    Loop
+End Function
+
+' Janela "Aguarde" (AguardeEasy.ps1, 04/12 pedido do Pedro): ao andar para tras/para a frente e ao abrir a ficha o Corel
+' parecia parado. Um programa a parte vigia o Corel enquanto o servico esta aberto: se o Corel fica ocupado mais de meio
+' segundo mostra uma janela do EASY com uma ampulheta e uma barra a andar ("o CorelDRAW nao esta parado"); quando o Corel
+' responde, esconde-se. Nao tira o foco ao Corel. Fecha-se quando o ficheiro aguarde_ativo.txt e apagado (AguardeDesligar).
+Private Sub AguardeLigar()
+    Dim ps As String, sinal As String, n As Integer, hw As String
+    On Error Resume Next
+    ps = PB() & "\AguardeEasy.ps1"
+    If Len(Dir(ps)) = 0 Then ps = "C:\EASY\Instalador Servi" & ChrW(231) & "os\AguardeEasy.ps1"
+    If Len(Dir(ps)) = 0 Then Exit Sub
+    sinal = PB() & "\aguarde_ativo.txt"
+    n = FreeFile
+    Open sinal For Output As #n
+    Print #n, Format(Now, "yyyy-mm-dd hh:nn:ss")
+    Close #n
+    hw = "0": hw = CStr(Application.AppWindow.Handle)
+    CreateObject("WScript.Shell").Run "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File """ & ps & """ -Janela " & hw & " -Sinal """ & sinal & """", 0, False
+    Err.Clear
+End Sub
+
+Private Sub AguardeDesligar()
+    On Error Resume Next
+    Kill PB() & "\aguarde_ativo.txt"
+    Err.Clear
 End Sub
 
 ' NUCLEO - abrir uma area do menu pelo NOME do modulo dela (<Prefixo>Area.Abrir), com GMSManager.RunMacro:
@@ -518,11 +887,71 @@ Public Sub PubPDF(ByVal d As Document, ByVal destino As String)
         LogServico "PDF nao copiado para " & destino & ": " & Err.Description
         Err.Clear
         FileCopy tmp, Environ$("USERPROFILE") & "\Desktop\" & Mid$(destino, InStrRev(destino, "\") + 1)
+        RegPasta Environ$("USERPROFILE") & "\Desktop\"
     Else
         LogServico "PDF gravado: " & destino
+        RegPasta Left$(destino, InStrRev(destino, "\"))
     End If
     Kill tmp
 End Sub
+
+' ---- JANELA "FICHA CONCLUIDA" (05/12/2026, Pedro): numero, cliente, descricao, entrega, responsavel e as pastas ----
+Private Sub RegPasta(ByVal p As String)
+    If Len(p) = 0 Then Exit Sub
+    If InStr(1, vbLf & mPastasF & vbLf, vbLf & p & vbLf, vbTextCompare) > 0 Then Exit Sub
+    If Len(mPastasF) > 0 Then mPastasF = mPastasF & vbLf
+    mPastasF = mPastasF & p
+End Sub
+
+Public Function FichaCampo(ByVal q As String) As String
+    Select Case LCase$(q)
+        Case "num": FichaCampo = mNumero
+        Case "cli": FichaCampo = mCli
+        Case "desc": FichaCampo = mDescT
+        Case "ent": FichaCampo = mDEntrega
+        Case "resp": FichaCampo = mResp
+    End Select
+End Function
+
+' "etiqueta|caminho" por linha: primeiro a pasta do cliente (desenho .cdr), depois as pastas dos PDFs de cada area
+Public Function PastasFicha() As String
+    Dim r As String, v As Variant, pc As String
+    On Error Resume Next
+    If Len(mCorelNovo) > 0 Then
+        pc = Left$(mCorelNovo, InStrRev(mCorelNovo, "\"))
+        r = "Cliente|" & CaminhoCurto(pc)
+    End If
+    For Each v In Split(mPastasF, vbLf)
+        If Len(v) > 0 And StrComp(CStr(v), pc, vbTextCompare) <> 0 Then
+            If Len(r) > 0 Then r = r & vbLf
+            r = r & EtiquetaPasta(CStr(v)) & "|" & CaminhoCurto(CStr(v))
+        End If
+    Next
+    PastasFicha = r
+End Function
+
+Private Function CaminhoCurto(ByVal p As String) As String
+    Dim i As Long
+    ' 05/12 02:52 (Pedro): mostrava "PRODUCAO\PRODUCAO\..." (partilha e pasta com o mesmo nome) -> conta a partir do ULTIMO PRODUCAO
+    i = InStrRev(p, "\PRODUCAO\", -1, vbTextCompare)
+    If i = 0 Then i = InStrRev(p, "\PRODU" & ChrW(199) & ChrW(195) & "O\", -1, vbTextCompare)
+    If i > 0 Then CaminhoCurto = Mid$(p, i + 1) Else CaminhoCurto = p
+End Function
+
+Private Function EtiquetaPasta(ByVal p As String) As String
+    Dim c As String, i As Long
+    c = CaminhoCurto(p)
+    If InStr(1, c, "\CLIENTES\", vbTextCompare) > 0 Then EtiquetaPasta = "Cliente": Exit Function
+    If InStr(1, c, "\MUTOH\", vbTextCompare) > 0 Then EtiquetaPasta = "PRINT": Exit Function
+    i = InStr(c, "\")
+    If i > 0 And InStr(1, c, "PRODU", vbTextCompare) = 1 Then
+        c = Mid$(c, i + 1)
+        If InStr(c, "\") > 0 Then c = Left$(c, InStr(c, "\") - 1)
+        EtiquetaPasta = UCase$(c)
+    Else
+        EtiquetaPasta = "PDF"
+    End If
+End Function
 
 ' Apaga as paginas Rolo/Corte de planos anteriores no mesmo ficheiro
 Private Sub LimparPlanosAntigos()
@@ -677,22 +1106,36 @@ Private Sub Executar(ByVal modo As Long, ByVal planif As Boolean)
             Exit Sub
         End If
         ApagarManuais                             ' o contorno editado a mao ja esta nos cortes: tira a camada escondida antes de gravar o .cdr
+        ' 05/12 02:54 (Pedro): a janela "Ficha concluida" aparece LOGO (sem ampulheta) e a barra amarela anda com o trabalho;
+        ' "Concluido" e o OK so aparecem quando a barra chega ao fim
+        AbrirProgresso
+        ProgressoPasso 0.08, "A gravar o desenho do cliente..."
         GuardarCorelCliente ActiveDocument      ' desenho .cdr -> PRODUCAO\CLIENTES\letra (antes de a ficha seguir para o servidor)
+        ProgressoPasso 0.25, "A gravar os PDF..."
         resumo = resumo & ExportarPDFPartes()
         InfoImpressao
+        ProgressoPasso 0.6, "A criar a ficha de servi" & ChrW(231) & "o..."
         resumo = resumo & FolhaDeObra(base)
+        ProgressoPasso 0.8, "A gravar os PDF das placas..."
         resumo = resumo & ExportarPDFPlacas()
+        ProgressoPasso 0.88, "A gravar os PDF das placas..."
         resumo = resumo & ExportarPDFPlacas("PLOT")
+        ProgressoPasso 0.95, "A gravar os PDF das placas..."
         resumo = resumo & ExportarPDFPlacas("LASER")
         ' DESLIGADO 01/12 19:58: ficha 0248 - o Corel bloqueou logo a seguir a reduzir a pagina no documento (janela Concluido).
         ' resumo = resumo & ReduzirPaginasGrandes()  ' Pedro 01/12 19:38: o desenho do Corel tambem fica a escala (como o PDF)
         If Len(mInfoImp) > 0 Then resumo = resumo & vbCrLf & vbCrLf & Replace(mInfoImp, vbCr, vbCrLf)
     End If
     mConcluiu = True: mVoltarMenu = False
-    If Len(resumo) > 0 Then MostrarConcluido resumo
+    If Not mFP Is Nothing Then
+        FimProgresso resumo
+    ElseIf Len(resumo) > 0 Then
+        MostrarConcluido resumo
+    End If
     Exit Sub
 
 Falhou:
+    FecharProgresso
     ApagarManuais
     Optimization = False
     ActiveDocument.Unit = unidadeAntiga
@@ -744,6 +1187,57 @@ Private Sub LogServico(ByVal t As String)
     Open PB() & "\servico.log" For Append As #n
     Print #n, Format(Now, "hh:nn:ss") & "  " & t
     Close #n
+End Sub
+
+' ---- janela "Ficha concluida" com a barra a andar (05/12 02:54) ----
+Private Sub AbrirProgresso()
+    On Error GoTo Nao
+    AguardeDesligar                       ' sem ampulheta: quem mostra que o EASY esta a trabalhar e a barra amarela
+    ConcluidoModo = True: ProgressoFC = True
+    Set mFP = New frmObra
+    mFP.Show vbModeless
+    DoEvents
+    LogServico "ficha concluida: janela aberta (a gravar)"
+    Exit Sub
+Nao:
+    LogServico "ficha concluida: janela de progresso falhou (" & Err.Description & ")"
+    On Error Resume Next
+    Unload mFP
+    Set mFP = Nothing
+    ConcluidoModo = False: ProgressoFC = False
+End Sub
+
+Private Sub ProgressoPasso(ByVal frac As Single, ByVal txt As String)
+    On Error Resume Next
+    If mFP Is Nothing Then Exit Sub
+    mFP.Progresso frac, txt
+End Sub
+
+Private Sub FimProgresso(ByVal resumo As String)
+    Dim tm As Single
+    On Error Resume Next
+    If InStr(1, resumo, "consegui gravar", vbTextCompare) > 0 Then LogServico "PDF falhou (ficha concluida mostrada na mesma)"
+    If InStr(1, resumo, "cabem", vbTextCompare) > 0 Then
+        FecharProgresso
+        EditorLayout.EasyMsg resumo, vbExclamation, TITULO
+        Exit Sub
+    End If
+    mFP.Terminar
+    LogServico "ficha concluida: barra cheia, a espera do OK"
+    Do While mFP.Visible
+        tm = Timer
+        Do While Abs(Timer - tm) < 0.05
+            DoEvents
+        Loop
+    Loop
+    FecharProgresso
+End Sub
+
+Private Sub FecharProgresso()
+    On Error Resume Next
+    If Not mFP Is Nothing Then Unload mFP
+    Set mFP = Nothing
+    ConcluidoModo = False: ProgressoFC = False
 End Sub
 
 Private Sub MostrarConcluido(ByVal resumo As String)
@@ -1074,6 +1568,7 @@ Public Sub CentrarJanela(ByVal titulo As String, Optional ByVal modo As Long = 0
         If modo = 1 Then x = rc.Left + larg \ 2 - w \ 2                                  ' mesmo ao centro do Corel
         If modo = 2 Then x = rc.Right - (larg * 21) \ 100 - w - 6: y = rc.Top + ((rc.Bottom - rc.Top) * 18) \ 100   ' canto direito, antes do painel Objetos
         If modo = 4 Then x = rc.Right - w - 18: y = rc.Bottom - ht - 18                              ' canto inferior direito do Corel (quadrado de editar)
+        If modo = 8 Then x = rc.Left + larg \ 2 - w \ 2: y = rc.Top + ((rc.Bottom - rc.Top) - ht) \ 2 - (rc.Bottom - rc.Top) \ 10   ' NOVA FICHA: ao centro, um pouco mais acima
         If modo = 5 Then x = rc.Left + (larg * 74) \ 100 - w \ 2                                     ' menu das AREAS: mais encostado a direita (antes do painel Objetos)
         If modo = 7 Then x = rc.Left + (larg * 74) \ 100 - w \ 2: y = rc.Top + ((rc.Bottom - rc.Top) * 12) \ 100   ' janela de REVER: no sitio do menu das areas, em cima
         If modo = 6 Then                                                                              ' ao centro do MONITOR (janela de concluido)
@@ -3295,23 +3790,37 @@ End Function
 Private Sub InfoImpressao()
     Dim k As Long, i As Long, wp As Double, hp As Double, tot As Double, areaP As Double
     Dim rolo As Double, lg As Double, x As Double, y As Double, w As Double, h As Double
-    Dim und As cdrUnit
+    Dim und As cdrUnit, o As Long, rp As Long
     On Error Resume Next
     mInfoImp = "": mApr = 0
     und = ActiveDocument.Unit
     ActiveDocument.Unit = cdrMillimeter
     For k = 2 To ActiveDocument.Pages.Count
         wp = ActiveDocument.Pages(k).SizeWidth * EscalaNasc(ActiveDocument.Pages(k)) / 1000: hp = ActiveDocument.Pages(k).SizeHeight * EscalaNasc(ActiveDocument.Pages(k)) / 1000
-        tot = tot + wp * hp
-        If k = 2 Then rolo = wp: lg = hp
+        ' 04/12 (Pedro: valores errados no resumo): contar TODOS os planos e as vezes que o RIP repete cada um.
+        ' Antes: comprimento e rolo so da 1.a pagina, area das pecas so de um plano e cada pagina contada uma vez.
+        rp = 1: o = ObjDaPagina(k)
+        If o > 0 Then rp = PlanosDe(o)
+        If rp < 1 Then rp = 1
+        tot = tot + wp * hp * rp
+        lg = lg + hp * rp
+        If wp > rolo Then rolo = wp
     Next k
     If Not mOrig Is Nothing Then
         For i = 1 To mOrig.Count
             mOrig(i).GetBoundingBox x, y, w, h, False
-            areaP = areaP + (w / 1000) * (h / 1000) * QPlano(i)   ' so o plano unico
+            areaP = areaP + (w / 1000) * (h / 1000) * QtdDe(i)   ' todas as pecas do servico
         Next i
     End If
     ActiveDocument.Unit = und
+    ' 04/12 23:15 (Pedro, ficha 0276: vinil 21,72 m2 mas aproveitamento 87 %): o vinil gasta-se a LARGURA TODA do rolo,
+    ' mesmo nos planos mais estreitos. Os m2 e o aproveitamento passam a usar a mesma conta do cartao do material
+    ' (largura do rolo x comprimento de cada material), e nao a largura de cada pagina.
+    Dim g As Long, totM As Double
+    For g = 1 To mMatN
+        totM = totM + MatM2I(g)
+    Next g
+    If totM > 0 Then tot = totM
     If tot <= 0 Then Exit Sub
     mApr = areaP / tot * 100
     mResRolo = rolo: mResLg = lg: mResTot = tot: mResAreaP = areaP
@@ -3815,6 +4324,8 @@ Private Sub PerguntarFolha()
     If Len(mInfoImp) > 0 Then f.DefinirResumo mResRolo, mResLg, mResTot, mResTot, mResAreaP, mApr, CLng(mEscala): f.DefinirPlacasM2 ListaPlacasM2()
     LogServico "passo: resumo na janela"
     If mTemCache Then f.Restaurar mcMat, mcCli, mcDesc, mcEnt, mcResp, mcObs
+    If Len(mEditNum) > 0 Then f.BloquearFichaCriada      ' 04/12 (Pedro): ficha ja criada -> so a entrega se muda
+    If Not mTemCache And Not mEditar And Len(NovaCli) > 0 Then f.Restaurar NovaMat, NovaCli, NovaDesc, Trim$(NovaEnt & IIf(Len(NovaEnt) > 0 And Len(NovaHora) > 0, " " & NovaHora, "")), NovaResp, NovaObs   ' ja escrito na NOVA FICHA
     f.ImpObjetos = ImpObjetosTxt()       ' a impressao (vinil/laminacao) ja foi escolhida objeto a objeto
     LogServico "passo: a redesenhar o Corel"
     On Error Resume Next
@@ -4430,6 +4941,7 @@ Private Sub EnviarParaEasyPrint(ByVal orig As Document, ByVal mat As String, ByV
     d = ""
     d = Format(CDate(mDEntrega), "yyyy-mm-dd")
     If Len(d) > 0 Then kv = kv & "prazo=" & d & vbLf
+    If InStr(mDEntrega, " ") > 0 Then kv = kv & "horaEntrega=" & Trim$(Mid$(mDEntrega, InStr(mDEntrega, " ") + 1)) & vbLf   ' 04/12: hora de entrega (alerta no Painel)
     If InStr(mat, "Vinil monom") > 0 Then kv = kv & "vinil=Monom" & ChrW(233) & "rico" & vbLf
     If InStr(mat, "Vinil polim") > 0 Then kv = kv & "vinil=Polim" & ChrW(233) & "rico" & vbLf
     If InStr(mat, "Vinil cast") > 0 Then kv = kv & "vinil=Cast" & vbLf
@@ -4539,12 +5051,24 @@ Private Sub PostPreview(ByVal ficheiro As String, ByVal nome As String, ByVal nu
     st.Type = 1: st.Open: st.LoadFromFile ficheiro
     Set http = CreateObject("MSXML2.ServerXMLHTTP.6.0")
     http.setTimeouts 1500, 1500, 5000, 30000
-    http.Open "POST", UrlEasyPrint() & "/api/anexo?ficha=" & num & "&tipo=Preview&nome=" & nome & IIf(limpar, "&limpar=1", ""), False
+    Dim url As String, ok As Boolean
+    url = UrlEasyPrint() & "/api/anexo?ficha=" & num & "&tipo=Preview&nome=" & Replace(nome, " ", "%20") & IIf(limpar, "&limpar=1", "")
+    http.Open "POST", url, False
     http.setRequestHeader "Content-Type", "application/octet-stream"
     http.setRequestHeader "X-Utilizador", "Corel"
     If Len(mPinEP) > 0 Then http.setRequestHeader "X-Pin", mPinEP
+    Err.Clear
     http.send st.Read
+    ok = (Err.Number = 0)
+    If ok Then ok = (http.Status < 300)
     st.Close
+    ' 05/12 (Pedro: sem preview no EDITAR nem no Painel): com a firewall do Corel ligada o envio falhava sempre em
+    ' silencio e nenhuma imagem chegava ao servidor. Agora, como a ficha, vai pelo curl.exe.
+    If Not ok Then
+        Err.Clear
+        ok = CurlRun("-X POST " & CurlHdr() & " -H ""Content-Type: application/octet-stream"" --data-binary ""@" & ficheiro & """ """ & url & """", Environ("TEMP") & "\ep_curl_anexo.txt")
+    End If
+    LogServico "preview enviado para a ficha " & num & ": " & nome & IIf(ok, " (ok)", " (FALHOU)")
     Kill ficheiro
 End Sub
 
@@ -4553,6 +5077,25 @@ Private Sub EnviarPreviews(ByVal orig As Document, ByVal num As String)
     On Error Resume Next
     primeiro = True
     p = Environ("TEMP") & "\ep_prev.jpg"
+    ' 05/12 (Pedro: fichas 0280/0281 sem preview no EDITAR): as exportacoes abaixo nao davam nenhuma imagem. Primeiro
+    ' envia SEMPRE a imagem que a janela SERVICOS ja mostrou (todos os planos), feita durante o servico.
+    Dim pj As String, ex As String, tMax As Date, pc As String
+    LogServico "previews da ficha " & num & ": a enviar"
+    ex = Dir(Environ("TEMP") & "\mutoh_rolo_todos_*.jpg")
+    Do While Len(ex) > 0
+        If FileDateTime(Environ("TEMP") & "\" & ex) > tMax Then tMax = FileDateTime(Environ("TEMP") & "\" & ex): pj = Environ("TEMP") & "\" & ex
+        ex = Dir()
+    Loop
+    If Len(pj) > 0 Then If DateDiff("n", tMax, Now) > 120 Then pj = ""
+    If Len(pj) = 0 Then pj = Environ("TEMP") & "\mutoh_rolo.jpg"
+    If Len(Dir(pj)) > 0 Then
+        pc = Environ("TEMP") & "\ep_prev_ficha.jpg"
+        Err.Clear: FileCopy pj, pc
+        If Err.Number = 0 Then PostPreview pc, "Ficha.jpg", num, True: primeiro = False
+        Err.Clear
+    Else
+        LogServico "previews da ficha " & num & ": nao encontrei a imagem da janela SERVICOS"
+    End If
     ' conjunto: todos os objetos originais
     If Not mOrig Is Nothing Then
         Set sr = New ShapeRange
@@ -5097,6 +5640,8 @@ PosAlvos:
     mcMat = m: mcCli = DV(d, "cliente"): mcDesc = DV(d, "descricao"): mcResp = DV(d, "responsavel"): mcObs = DV(d, "observacoes")
     v = DV(d, "prazo")
     If Len(v) = 10 Then mcEnt = Mid$(v, 9, 2) & "/" & Mid$(v, 6, 2) & "/" & Left$(v, 4) Else mcEnt = ""
+    v = DV(d, "horaEntrega")
+    If Len(mcEnt) > 0 And Len(v) = 5 Then mcEnt = mcEnt & " " & v
     mTemCache = True
     Set mAlvosAnt = alvos
     mEditar = True: mEditNum = num: mRetomar = False: mManterSang = False

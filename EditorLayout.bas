@@ -336,6 +336,23 @@ Public Sub Aplicar(ByVal frm As Object)
     End If
 End Sub
 
+' 05/12: volta a por SO estes controlos (nomes separados por |) onde o editor os gravou - para janelas que os
+' reposicionam em codigo depois do Aplicar (ex.: Rotulos no frmSangria)
+Public Sub AplicarSo(ByVal frm As Object, ByVal nomes As String)
+    Dim ln As Variant, p() As String, c As Object
+    On Error Resume Next
+    nomes = "|" & nomes & "|"
+    For Each ln In Linhas()
+        p = Split(CStr(ln), "|")
+        If UBound(p) >= 6 Then
+            If p(0) = "G" And p(1) = frm.Name And InStr(nomes, "|" & p(2) & "|") > 0 Then
+                Set c = Nothing: Set c = frm.Controls(p(2))
+                If Not c Is Nothing Then c.Left = Val(p(3)): c.Top = Val(p(4)): c.Width = Val(p(5)): c.Height = Val(p(6))
+            End If
+        End If
+    Next
+End Sub
+
 ' eventos do fundo da janela
 ' Vigia do Ctrl+E (E de Editar): o KeyDown da janela so dispara quando nenhum campo tem o foco, por isso o atalho e lido
 ' por um relogio enquanto a janela esta a frente. Nao se usa Ctrl+Z nem Ctrl+X para abrir: dentro do editor o Ctrl+Z
@@ -641,20 +658,27 @@ End Sub
 Private Sub Terminar(Optional ByVal calado As Boolean = False)
     Dim d As Object, dp As Object, k As Variant, q() As String, o() As String, nome As String
     Dim novos As New Collection, chaves As Object, saida As New Collection, ln As Variant, p() As String
-    Dim g As String, b As Long, f As Long, nAlt As Long, fw As Double, fh As Double, f1 As Integer
+    Dim g As String, b As Long, f As Long, nAlt As Long, fw As Double, fh As Double, f1 As Integer, ddx As Single
     On Error Resume Next
     Descartar
     nome = mForm.Name
     Set d = CreateObject("Scripting.Dictionary")
     Set dp = CreateObject("Scripting.Dictionary")
     Recolher mForm.Controls, mForm, d, dp
+    ddx = 0                       ' 05/12: janela que cresceu para a esquerda (linha D|janela|dx): grava as posicoes sem esse deslocamento
+    For Each ln In Linhas()
+        p = Split(CStr(ln), "|")
+        If UBound(p) >= 2 Then If p(0) = "D" And p(1) = nome Then ddx = Val(p(2))
+    Next
     For Each k In d.Keys
         If mSnap.Exists(CStr(k)) Then
             g = Geo(d(k))
             q = Split(g, "|")
             o = Split(mSnap(CStr(k)), "|")
             If q(0) <> o(0) Or q(1) <> o(1) Or q(2) <> o(2) Or q(3) <> o(3) Then
+                If ddx <> 0 Then If dp(k) Is mForm Then q(0) = Fmt(Val(q(0)) - ddx)
                 novos.Add "G|" & nome & "|" & k & "|" & q(0) & "|" & q(1) & "|" & q(2) & "|" & q(3)
+                novos.Add "U|" & nome & "|" & k        ' 05/12: posicao do editor aplicada outra vez no fim (janelas que se arrumam em codigo)
                 nAlt = nAlt + 1
             End If
             g = FontDe(d(k))

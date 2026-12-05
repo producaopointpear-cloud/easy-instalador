@@ -1435,7 +1435,9 @@ Private Sub UserForm_Activate()
     If Not mEscalada Then
         mEscalada = True
         k = FatorEcra(Me.Caption, Me.Width)      ' monitores grandes: encolhe para o mesmo tamanho fisico
-        If k < 0.97 Then Me.Zoom = CInt(Me.Zoom * k): Me.Width = Me.Width * k: Me.Height = Me.Height * k
+        If k >= 0.97 Then k = 1
+        k = k * 1.1                              ' 05/12 (Pedro): janela Objeto (Impressao, Bleed, Placas, Corte) um bocadinho maior
+        Me.Zoom = CInt(Me.Zoom * k): Me.Width = Me.Width * k: Me.Height = Me.Height * k
     End If
     BarraAzul Me.Caption
     BarraCriar Me, "Objeto", False, 80
@@ -1470,12 +1472,61 @@ Private Sub UserForm_Activate()
     LetraFinal                    ' a mesma letra em todos os cartoes; Rotulos, Sem miras e Igual para todos a negrito
     PorGraphTech                  ' corte: CNC / Roland / Laser / GraphTech na mesma linha (depois da letra final)
     RestoBleedFinal               ' "Bleed igual nos restantes" sempre por baixo da caixa preta dos Rotulos (01/12)
+    EditorLayout.AplicarSo Me, "chkRot|bx_chkRot"   ' 05/12 (Pedro): Rotulos movidos no editor ficam onde ele os pos (o codigo acima reposicionava-os)
+    mRotFrente = False
     AtualizarCaixas               ' os quadrados grandes acompanham a posicao final dos controlos
     FilaBotoes                    ' Anterior / Seguinte / Cancelar sempre na mesma linha, sem ficarem uns em cima dos outros
+    EditorFinal                   ' 05/12: o que o editor gravou fica mesmo (por ultimo) + janela mais larga para a esquerda
+    AtualizarCaixas
     CentrarJanela Me.Caption
     Me.Repaint
     JanelaVisivel True
     mUltPrev = "": PreverAgora   ' 01/12: o preview com o corte e as miras logo ao abrir (tambem ao voltar atras e no 2.o objeto)
+End Sub
+
+' 05/12 (Pedro): aplica POR ULTIMO as posicoes gravadas no editor (linhas U|frmSangria|item) - o codigo da janela
+' arrumava os cartoes depois do Aplicar e tapava o que o editor gravou. Linha D|frmSangria|dx: a janela cresce dx
+' para a esquerda (tudo anda dx para a direita e a janela fica dx mais larga).
+Private Sub EditorFinal()
+    Static feito As Boolean
+    Dim f As Integer, ln As String, p() As String, U As Object, G As Object, k As Variant, c As Object, dx As Single, fich As String
+    On Error Resume Next
+    If feito Then Exit Sub
+    feito = True
+    fich = "C:\EASY\Dados\layout.ini"
+    If Len(Dir(fich)) = 0 Then fich = Environ("USERPROFILE") & "\OneDrive\Claude Point Pear\layout.ini"
+    If Len(Dir(fich)) = 0 Then Exit Sub
+    Set U = CreateObject("Scripting.Dictionary"): Set G = CreateObject("Scripting.Dictionary")
+    f = FreeFile
+    Open fich For Input As #f
+    Do While Not EOF(f)
+        Line Input #f, ln
+        p = Split(Trim$(ln), "|")
+        If UBound(p) >= 2 Then
+            If p(1) = Me.Name Then
+                If p(0) = "U" Then U(p(2)) = 1
+                If p(0) = "G" And UBound(p) >= 6 Then G(p(2)) = Trim$(ln)
+                If p(0) = "D" Then dx = Val(p(2))
+            End If
+        End If
+    Loop
+    Close #f
+    For Each k In U.Keys
+        If G.Exists(k) Then
+            p = Split(G(k), "|")
+            Set c = Nothing: Set c = Me.Controls(CStr(k))
+            If Not c Is Nothing Then c.Left = Val(p(3)): c.Top = Val(p(4)): c.Width = Val(p(5)): c.Height = Val(p(6))
+        End If
+    Next
+    If dx <> 0 Then
+        For Each c In Me.Controls
+            If c.Parent.Name = Me.Name And c.Name <> "tit_fundo" And c.Name <> "tit_barra" Then c.Left = c.Left + dx
+        Next
+        Me.Width = Me.Width + dx * Me.Zoom / 100
+        Set c = Nothing: Set c = Me.Controls("tit_fundo"): If Not c Is Nothing Then c.Width = c.Width + dx
+        Set c = Nothing: Set c = Me.Controls("tit_barra"): If Not c Is Nothing Then c.Width = c.Width + dx
+        SangriaMiras.RefazerRegiao Me
+    End If
 End Sub
 
 ' Mostra / esconde a janela sem a fechar (transparencia da janela do Windows: 0 = invisivel, 255 = normal)

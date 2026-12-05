@@ -585,7 +585,7 @@ Private Sub VerificarAtualizacaoInterna()
     MkDir PASTA_PADRAO
     On Error GoTo Fim
     If StrComp(orig, PASTA_PADRAO, vbTextCompare) <> 0 Then
-        For Each fn In Array("SangriaMiras.bas", "frmSangria.frm", "frmMateriais.frm", "frmObra.frm", "frmBoasVindas.frm", "MirasRoland.bas", "InstaladorMUTOH.bas", "EditorLayout.bas", "CEdit.cls", "Lancador.bas", "TraceContorno.bas", "frmTrace.frm", "frmAviso.frm", "CutContourHelper.ps1", "CutContour.xml", "easy_print_icone.png", "easy_icone_v6.png", "logo_easy_menu.bmp", "logo_easy_canto.jpg", "logo_easy_aviso.jpg", "logo.png", "logo_janela.jpg", "mutoh_icone.png", "MutohPdfForm.ps1", "MUTOH_CutContour.xml", "AbrirEasyPrint.ps1", "AvisosEasyPrint.ps1", "AvisoAtualizado.ps1", "aviso_easy_print.png", "easy_print_icone2.png", "AtualizandoEasy.ps1", "versao.txt")
+        For Each fn In Array("SangriaMiras.bas", "frmSangria.frm", "frmMateriais.frm", "frmObra.frm", "frmBoasVindas.frm", "MirasRoland.bas", "InstaladorMUTOH.bas", "EditorLayout.bas", "CEdit.cls", "Lancador.bas", "TraceContorno.bas", "frmTrace.frm", "frmAviso.frm", "CutContourHelper.ps1", "CutContour.xml", "easy_print_icone.png", "easy_icone_v6.png", "logo_easy_menu.bmp", "logo_easy_canto.jpg", "logo_easy_aviso.jpg", "logo.png", "logo_janela.jpg", "mutoh_icone.png", "MutohPdfForm.ps1", "MUTOH_CutContour.xml", "AbrirEasyPrint.ps1", "AvisosEasyPrint.ps1", "AvisoAtualizado.ps1", "aviso_easy_print.png", "easy_print_icone2.png", "AtualizandoEasy.ps1", "AguardeEasy.ps1", "versao.txt")
             If Len(Dir(orig & fn)) > 0 Then
                 On Error Resume Next      ' ficheiro em uso pelo Corel (ex.: CutContour.xml) nao pode travar a atualizacao do codigo
                 FileCopy orig & fn, PASTA_PADRAO & fn

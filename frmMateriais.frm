@@ -40,6 +40,9 @@ Attribute txtCliente.VB_VarHelpID = -1
 Private txtDescTrab As MSForms.ComboBox
 Private WithEvents txtEntrega As MSForms.TextBox
 Attribute txtEntrega.VB_VarHelpID = -1
+Private WithEvents txtHora As MSForms.TextBox      ' 04/12 (Pedro): hora de entrega (alerta vermelho no Painel 2-3 h antes)
+Attribute txtHora.VB_VarHelpID = -1
+Private mFmtHora As Boolean
 Private mFmtData As Boolean
 Private WithEvents pbPrint As MSForms.Label
 Private WithEvents pbVoltarM As MSForms.Label
@@ -459,7 +462,10 @@ Private Sub UserForm_Initialize()
     Set lbl = NovaLbl("lblDT", "Descrição: *", 12, 53, 150, True)
     Set txtDescTrab = NovoCombo("txtDescTrab", 165, 50, 535.5, "descricoes")
     Set lbl = NovaLbl("lblDE", "Data de entrega:", 12, 90, 150, True)
-    Set txtEntrega = NovoTxt("txtEntrega", 290, 87, 100)       ' termina ao mesmo nível da caixa do Cliente
+    Set txtEntrega = NovoTxt("txtEntrega", 175, 87, 95)
+    Set lbl = NovaLbl("lblHora", "Hora:", 285, 90, 50, True)
+    Set txtHora = NovoTxt("txtHora", 338, 87, 62)              ' termina ao mesmo nível da caixa do Cliente
+    txtHora.ControlTipText = "Hora de entrega (ex.: 1500 = 15:00)"
     Set lbl = NovaLbl("lblResp", "Responsável: *", 412, 85, 108, True)
     Set txtResp = NovoCombo("txtResp", 522, 82, 150, "responsaveis")
     Set lbl = Me.Controls.Add("Forms.Label.1", "linFT", True)
@@ -1195,6 +1201,7 @@ Public Sub Recolher()
     End If
     If Len(s) > 0 Then Materiais = Left$(s, Len(s) - 1) Else Materiais = ""
     DataEntrega = Trim(txtEntrega.Text)
+    If Len(DataEntrega) > 0 And Len(Trim(txtHora.Text)) > 0 Then DataEntrega = DataEntrega & " " & Trim(txtHora.Text)
     Cliente = UCase$(Trim(txtCliente.Text))
     DescTrabalho = Trim(txtDescTrab.Text)
     Responsavel = UCase$(Trim(txtResp.Text))
@@ -1219,7 +1226,11 @@ Public Sub Restaurar(ByVal mat As String, ByVal cli As String, ByVal desc As Str
     If InStr(mat, "mate") > 0 Then chkMate.Value = True
     txtCliente.Text = cli
     txtDescTrab.Text = desc
-    txtEntrega.Text = ent
+    If InStr(ent, " ") > 0 Then                ' "dd/mm/aaaa hh:mm": a hora vai para a caixa Hora
+        txtEntrega.Text = Left$(ent, InStr(ent, " ") - 1): txtHora.Text = Trim$(Mid$(ent, InStr(ent, " ") + 1))
+    Else
+        txtEntrega.Text = ent
+    End If
     txtResp.Text = resp
     txtObs.Text = ob
 End Sub
@@ -1297,6 +1308,25 @@ Private Sub btnOk_Click()
             Exit Sub
         End If
         DataEntrega = Format(dd, "dd/mm/yyyy")
+    End If
+    ' hora de entrega (opcional): hh:mm
+    Dim hr As String, hh As Long, mi As Long
+    hr = Replace(Trim(txtHora.Text), ":", "")
+    If Len(hr) > 0 Then
+        If Len(DataEntrega) = 0 Then
+            EditorLayout.EasyMsg "Escreva primeiro a data de entrega (a hora fica nesse dia).", vbExclamation, "SERVI" & ChrW(199) & "OS"
+            txtEntrega.SetFocus
+            Exit Sub
+        End If
+        If Len(hr) = 3 Then hr = "0" & hr
+        If Len(hr) = 1 Or Len(hr) = 2 Then hr = Right$("0" & hr, 2) & "00"
+        If Len(hr) <> 4 Or Not IsNumeric(hr) Then hh = 99 Else hh = CLng(Left$(hr, 2)): mi = CLng(Right$(hr, 2))
+        If hh > 23 Or mi > 59 Then
+            EditorLayout.EasyMsg "Escreva a hora de entrega s" & ChrW(243) & " com n" & ChrW(250) & "meros, por exemplo 1500 (15:00), ou deixe vazio.", vbExclamation, "SERVI" & ChrW(199) & "OS"
+            txtHora.SetFocus
+            Exit Sub
+        End If
+        DataEntrega = DataEntrega & " " & Format(hh, "00") & ":" & Format(mi, "00")
     End If
     Cliente = UCase$(Trim(txtCliente.Text))
     DescTrabalho = Trim(txtDescTrab.Text)
@@ -1907,6 +1937,40 @@ Private Function PB() As String
     On Error GoTo 0
     PB = p
 End Function
+
+' A hora forma-se sozinha: 1500 -> 15:00
+Private Sub txtHora_Change()
+    Dim t As String, d As String, i As Long, ch As String, r As String
+    If mFmtHora Then Exit Sub
+    t = txtHora.Text
+    For i = 1 To Len(t)
+        ch = Mid$(t, i, 1)
+        If ch Like "[0-9]" Then d = d & ch
+    Next i
+    If Len(d) > 4 Then d = Left$(d, 4)
+    r = d
+    If Len(d) > 2 Then r = Left$(d, 2) & ":" & Mid$(d, 3)
+    If r <> t Then
+        mFmtHora = True
+        txtHora.Text = r
+        txtHora.SelStart = Len(r)
+        mFmtHora = False
+    End If
+End Sub
+
+' 04/12 (Pedro): ficha ja criada (EDITAR): cliente, descricao e responsavel ficam bloqueados; so a data/hora de entrega muda
+Public Sub BloquearFichaCriada()
+    Dim c As Variant
+    On Error Resume Next
+    For Each c In Array("txtCliente", "txtDescTrab", "txtResp")
+        With Me.Controls(CStr(c))
+            .Locked = True: .TabStop = False
+            .BackColor = &HE1E1E1: .ForeColor = &H787878
+            .ControlTipText = "Ficha j" & ChrW(225) & " criada: n" & ChrW(227) & "o se muda. S" & ChrW(243) & " a data e a hora de entrega podem ser alteradas."
+        End With
+    Next c
+    txtEntrega.SetFocus
+End Sub
 
 ' A data forma-se sozinha: so se escrevem os numeros (20112026) e as barras entram automaticamente
 Private Sub txtEntrega_Change()
