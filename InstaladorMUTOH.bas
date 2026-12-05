@@ -147,6 +147,9 @@ Public Function InstalarDe(ByVal pasta As String) As String
     Dim proj As Object, comp As Object, nome As Variant, bk As String, passo As String, avisos As String
     On Error GoTo Erro
     RegistarPasso "inicio InstalarDe " & pasta
+    ' 05/12 20:40 (Pedro: o Corel prendia ao atualizar): parar os temporizadores do Windows ANTES de mexer nos modulos.
+    ' Trocar modulos com um temporizador ligado deixava-o a chamar codigo que ja nao existia (Corel preso / VBE7.DLL).
+    PararTemporizadores
     If Right(pasta, 1) <> "\" Then pasta = pasta & "\"
     If Dir(pasta & "SangriaMiras.bas") = "" Then
         InstalarDe = "Nao encontrei " & pasta & "SangriaMiras.bas. Copie os ficheiros para C:\MUTOH ou corra Instalar."
@@ -219,7 +222,7 @@ Public Function InstalarDe(ByVal pasta As String) As String
     ' 5) cria ja o botao e grava
     passo = "criar o botao MUTOH": RegistarPasso passo
     On Error Resume Next
-    CriarBarra
+    CriarBarra False, True      ' sem temporizador (05/12): o codigo acabou de ser trocado
     If Err.Number <> 0 Then avisos = avisos & "Botao: " & Err.Description & " (o botao e criado ao abrir o Corel)" & vbCrLf
     Err.Clear
     On Error GoTo Erro
@@ -890,6 +893,15 @@ Private Sub PintarCorel()
 End Sub
 
 ' O Corel carrega a barra depois das macros arrancarem (PCs mais lentos): repete o redesenho de 3 em 3 segundos durante uns 18 s
+' 05/12 20:40: desliga os temporizadores deste modulo (chamado no inicio do InstalarDe, antes de trocar codigo)
+Public Sub PararTemporizadores()
+    On Error Resume Next
+    If mTmr <> 0 Then KillTimer 0, mTmr
+    mTmr = 0: mTmrN = 0
+    If mTmrBV <> 0 Then KillTimer 0, mTmrBV
+    mTmrBV = 0
+End Sub
+
 Public Sub IniciarRepintar()
     On Error Resume Next
     mTmrN = 0

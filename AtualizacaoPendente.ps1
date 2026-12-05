@@ -30,6 +30,10 @@ $f = $j.Form; $txt = $j.Texto
 $TXT_INICIO = "Nova versão do EASY PRINT$vTxt.`nQuer atualizar agora?`nO CorelDRAW fecha 1 a 2 minutos."
 # 03/12 (Pedro): pergunta tambem com o Corel fechado (o EASY abre-o 1 a 2 minutos e o PC pode ficar mais lento)
 function CorelAberto { @(Get-Process CorelDRW -ErrorAction SilentlyContinue).Count -gt 0 }
+# 05/12 20:40 (Pedro: o Corel prendia ao atualizar): so conta o Corel que se ve (com janela). Um CorelDRW sem janela e um
+# Corel fantasma (ficou preso a fechar): nao tem trabalho nenhum e fecha-se a forca, senao a espera nunca acabava.
+function CorelComJanela { @(Get-Process CorelDRW -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 }).Count -gt 0 }
+function FecharFantasmas { Get-Process CorelDRW -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -eq 0 } | Stop-Process -Force -ErrorAction SilentlyContinue }
 if (-not (CorelAberto)) { $TXT_INICIO = "Nova versão do EASY PRINT$vTxt.`nQuer atualizar agora?`nDemora 1 a 2 minutos." }
 $txt.Text = $TXT_INICIO
 $bOk = BotaoEasy $j 'Atualizar agora' 12 144
@@ -43,6 +47,18 @@ $tm = New-Object Windows.Forms.Timer; $tm.Interval = 1000
 $tm.Add_Tick({
     switch ($script:estado) {
         'fechar' {
+            # sem nenhum Corel visivel ha 30 s (da tempo ao Corel de gravar as macros ao fechar): os que restam (sem janela) sao fantasmas -> fecham-se a forca
+            if (CorelComJanela) { $script:semJanela = $null } elseif (CorelAberto) {
+                if (-not $script:semJanela) { $script:semJanela = Get-Date }
+                elseif (((Get-Date) - $script:semJanela).TotalSeconds -gt 30) { Reg 'Corel sem janela ha 30 s (fantasma): fechado a forca'; FecharFantasmas; Start-Sleep 2 }
+            }
+            # 1 min sem fechar e sem "Ja gravei": quase sempre e uma janela aberta no Corel (menu/ficha do EASY, Gravar...)
+            if (-not $script:avisouJanela -and -not $script:forcar -and (CorelComJanela) -and ((Get-Date) - $script:t0).TotalSeconds -gt 60) {
+                $script:avisouJanela = $true
+                Reg 'o Corel nao fechou em 1 min (janela aberta no Corel?)'
+                $txt.Text = "O CorelDRAW ainda não fechou.`nFeche as janelas abertas no Corel`nou grave e carregue em Já gravei."
+                $bSim.Visible = $true; $bVoltar.Visible = $true
+            }
             if (@(Get-Process CorelDRW -ErrorAction SilentlyContinue).Count -eq 0) {
                 $script:estado = 'instalar'
                 $txt.Text = if ($script:exe) { "A atualizar o EASY PRINT$vTxt.`nNão abra o CorelDRAW:`nvolta a abrir sozinho (1 a 2 min)." } else { "A atualizar o EASY PRINT$vTxt.`nDemora 1 a 2 minutos." }
@@ -52,7 +68,7 @@ $tm.Add_Tick({
                 $scr = Join-Path $Local 'InstalarAuto.ps1'
                 $script:proc = Start-Process powershell.exe -NoNewWindow -PassThru -RedirectStandardOutput $logI -RedirectStandardError ($logI + '.erros') -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $scr + '"')
                 if (-not $script:proc) { Reg ('nao consegui correr ' + $scr) }
-            } elseif ($script:forcar -and ((Get-Date) - $script:t0).TotalSeconds -gt 40) {
+            } elseif ($script:forcar -and (CorelComJanela) -and ((Get-Date) - $script:t0).TotalSeconds -gt 40) {
                 # 05/12 20:20 (Pedro: "ja gravei, demora muito, nao comeca"): o Corel ignorava o "fechar" (ficava a
                 # espera 10 min). Se a pessoa disse que ja gravou (ou o Gravar tudo gravou tudo), fecha-se a forca aos 40 s.
                 $script:forcar = $false
@@ -71,7 +87,7 @@ $tm.Add_Tick({
                 $script:estado = 'fim'
                 if ($script:proc) { Reg ('InstalarAuto terminou (codigo ' + $script:proc.ExitCode + ')') }
                 $ok = (Test-Path -LiteralPath $logI) -and ((Get-Item -LiteralPath $logI).LastWriteTime -ge $script:inicioInst) -and ((Get-Content -LiteralPath $logI -ErrorAction SilentlyContinue | Select-String 'EASY instalado') -ne $null)
-                if ($script:exe -and -not (Get-Process CorelDRW -ErrorAction SilentlyContinue)) { Start-Process $script:exe }
+                if ($script:exe -and -not (CorelComJanela)) { FecharFantasmas; Start-Sleep 2; Start-Process $script:exe }   # 05/12: um fantasma ja nao impede de reabrir
                 $abre = if ($script:exe) { 'O CorelDRAW está a abrir.' } else { '' }
                 if ($ok) { $txt.Text = "EASY PRINT atualizado$vTxt.`n$abre"; Reg 'instalado' }
                 else { $txt.Text = "A atualização não acabou bem.`nFica a versão anterior.`n$abre"; Reg 'falhou (ver instalar-agora.log)' }
@@ -143,9 +159,11 @@ $bGravar.Add_Click({
 })
 $script:gravou = ''
 $script:forcar = $false
+$script:semJanela = $null; $script:avisouJanela = $false
 $fecharEAtualizar = {
     $p = @(Get-Process CorelDRW -ErrorAction SilentlyContinue)
-    if ($p.Count -gt 0 -and $p[0].Path) { $script:exe = $p[0].Path }
+    $pj = @($p | Where-Object { $_.MainWindowHandle -ne 0 -and $_.Path })
+    if ($pj.Count -gt 0) { $script:exe = $pj[0].Path } elseif ($p.Count -gt 0 -and $p[0].Path) { $script:exe = $p[0].Path }
     $bGravar.Visible = $false; $bSim.Visible = $false; $bVoltar.Visible = $false
     $txt.Text = "A fechar o CorelDRAW...`nSe perguntar se quer gravar, responda." + $(if ($vNova) { "`nVersão a instalar: $vNova" } else { '' })
     Reg 'Atualizar agora (confirmado)'
@@ -153,5 +171,5 @@ $fecharEAtualizar = {
     $script:t0 = Get-Date; $script:estado = 'fechar'
     $tm.Start()
 }
-$bSim.Add_Click({ $script:forcar = $true; & $fecharEAtualizar })
+$bSim.Add_Click({ $script:forcar = $true; & $fecharEAtualizar })   # tambem serve durante a espera: volta a pedir para fechar e fecha a forca aos 40 s
 [Windows.Forms.Application]::Run($f)

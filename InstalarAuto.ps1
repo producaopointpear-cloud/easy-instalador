@@ -19,6 +19,27 @@ $EsperaRedeSeg  = 60      # ate a pasta de rede responder
 
 $ErrorActionPreference = 'Stop'
 function Passo($m) { Write-Host ("[" + (Get-Date -f HH:mm:ss) + "] " + $m) }
+# 05/12 20:40 (Pedro: o Corel prendia ao atualizar): ao abrir, o EASY liga um temporizador (redesenho do botao, ~36 s).
+# Trocar modulos com ele ligado deixava o Corel preso. Antes de mexer no codigo espera que o Corel tenha 45 s de aberto.
+function EsperarArranqueCorel {
+    $ini = $null
+    try { $ini = (@(Get-Process CorelDRW -ErrorAction Stop | Where-Object { $_.MainWindowHandle -ne 0 }) | Sort-Object StartTime -Descending | Select-Object -First 1).StartTime } catch { }
+    if (-not $ini) { return }
+    $falta = 45 - ((Get-Date) - $ini).TotalSeconds
+    if ($falta -gt 0) { Passo ("A esperar que o Corel acabe de arrancar (" + [int][math]::Ceiling($falta) + " s)"); Start-Sleep -Seconds ([int][math]::Ceiling($falta)) }
+}
+# 05/12 20:40: fechar o Corel e CONFIRMAR que fechou; o que ficar (preso / escondido) fecha-se a forca, para nao ficar um
+# Corel fantasma que depois impede a janela 'Atualizar agora' de continuar (esperava 10 min).
+function FecharCorel($a) {
+    try { $a.Quit() } catch { }
+    [GC]::Collect(); [GC]::WaitForPendingFinalizers()
+    for ($k = 0; $k -lt 40 -and (Get-Process CorelDRW -ErrorAction SilentlyContinue); $k++) { Start-Sleep 1 }
+    if (Get-Process CorelDRW -ErrorAction SilentlyContinue) {
+        Passo "Aviso: o Corel nao fechou em 40 s; a fechar a forca"
+        Get-Process CorelDRW -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+        Start-Sleep 3
+    }
+}
 
 # --- pasta de origem: a pasta deste script; se nao tiver os ficheiros (copia local), usa a rede do mestre
 $pasta = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -235,6 +256,7 @@ if (-not $jaAberto) {
     Start-Sleep 3
 }
 
+EsperarArranqueCorel
 # 3) InstaladorMUTOH no GlobalMacros
 $proj = $null
 $tentativas = $EsperaVbaSeg
@@ -318,6 +340,7 @@ if ($modMudou) {
     $jaAberto = $false
     Passo "Corel aberto outra vez: a instalar"
     Start-Sleep 5
+    EsperarArranqueCorel
 }
 # InstalarDe corre noutro processo (Start-Job) com limite de tempo: se o VBA ficar preso, este instalador nao fica pendurado
 $majJ = $exe.VersionInfo.ProductVersion.Split('.')[0]
@@ -349,7 +372,8 @@ if (Wait-Job $job -Timeout 180) {
 Remove-Job $job -Force -ErrorAction SilentlyContinue
 Passo "Resultado:"
 Write-Host ($r -replace '^MUTOH instalado', ($nm + ' instalado'))
-if ($r -like 'Erro*') { try { Remove-Item $lock -Force -ErrorAction SilentlyContinue } catch { }; exit 2 }
+if (-not $r.Trim()) { $r = 'Erro: o Corel nao devolveu resposta a instalacao (ficou preso a meio)' }   # 05/12 20:20 o resultado veio vazio
+if ($r -like 'Erro*') { if (-not $jaAberto) { FecharCorel $app }; try { Remove-Item $lock -Force -ErrorAction SilentlyContinue } catch { }; exit 2 }
 
 try { $app.VBE.MainWindow.Visible = $false } catch { }
 
@@ -379,7 +403,7 @@ $porGravar = $false
 for ($i = 1; $i -le $app.Documents.Count; $i++) { if ($app.Documents.Item($i).Dirty) { $porGravar = $true } }
 if (-not $jaAberto -and -not $porGravar) {
     Passo "A fechar o Corel para o botao ficar gravado"
-    try { $app.Quit() } catch { }
+    FecharCorel $app
     Passo ("Pronto. Abra o Corel: o botao " + $nm + " esta na barra.")
 } else {
     Passo "Pronto. Feche e volte a abrir o Corel para o botao ficar gravado."
