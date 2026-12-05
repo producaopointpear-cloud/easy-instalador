@@ -52,6 +52,13 @@ $tm.Add_Tick({
                 $scr = Join-Path $Local 'InstalarAuto.ps1'
                 $script:proc = Start-Process powershell.exe -NoNewWindow -PassThru -RedirectStandardOutput $logI -RedirectStandardError ($logI + '.erros') -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $scr + '"')
                 if (-not $script:proc) { Reg ('nao consegui correr ' + $scr) }
+            } elseif ($script:forcar -and ((Get-Date) - $script:t0).TotalSeconds -gt 40) {
+                # 05/12 20:20 (Pedro: "ja gravei, demora muito, nao comeca"): o Corel ignorava o "fechar" (ficava a
+                # espera 10 min). Se a pessoa disse que ja gravou (ou o Gravar tudo gravou tudo), fecha-se a forca aos 40 s.
+                $script:forcar = $false
+                Reg 'o Corel nao fechou em 40 s: a fechar a forca (ja gravado)'
+                $txt.Text = "O CorelDRAW não fechava.`nA fechar e a atualizar..."
+                Get-Process CorelDRW -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
             } elseif (((Get-Date) - $script:t0).TotalMinutes -gt 10) {
                 $script:estado = 'inicio'
                 $txt.Text = "O CorelDRAW não fechou.`nGrave, feche-o e carregue em Já gravei."
@@ -131,9 +138,11 @@ $bGravar.Add_Click({
     $txt.Text = "A gravar os desenhos do CorelDRAW..."
     [Windows.Forms.Application]::DoEvents()
     $script:gravou = GravarTudo
+    if ($script:gravou -eq 'ok') { $script:forcar = $true }
     & $fecharEAtualizar
 })
 $script:gravou = ''
+$script:forcar = $false
 $fecharEAtualizar = {
     $p = @(Get-Process CorelDRW -ErrorAction SilentlyContinue)
     if ($p.Count -gt 0 -and $p[0].Path) { $script:exe = $p[0].Path }
@@ -144,5 +153,5 @@ $fecharEAtualizar = {
     $script:t0 = Get-Date; $script:estado = 'fechar'
     $tm.Start()
 }
-$bSim.Add_Click($fecharEAtualizar)
+$bSim.Add_Click({ $script:forcar = $true; & $fecharEAtualizar })
 [Windows.Forms.Application]::Run($f)
