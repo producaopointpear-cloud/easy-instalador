@@ -24,7 +24,9 @@ Public Rotulos As Boolean       ' True = rotulos: folha so deste objeto, plano d
 Public SemMiras As Boolean      ' esta peca nao leva miras
 Public AfastX As Double, AfastY As Double   ' afastamento entre pecas na planificacao (mm)
 Private mPreSem As Boolean, mPreAx As Double, mPreAy As Double, mPreOk As Boolean, mExtraFeito As Boolean
-Private chkSemMiras As MSForms.CheckBox, txtAfX As MSForms.TextBox, txtAfY As MSForms.TextBox
+Private chkSemMiras As MSForms.CheckBox
+Private WithEvents txtAfX As MSForms.TextBox
+Private WithEvents txtAfY As MSForms.TextBox
 Private WithEvents chkContPrint As MSForms.CheckBox
 Private txtContD As MSForms.TextBox, mPreContOn As Boolean, mPreContD As Double, mPreContOk As Boolean
 Public RestoBleed As Boolean     ' usar o mesmo bleed nos que faltam
@@ -59,7 +61,12 @@ Private WithEvents optDPlot As MSForms.CheckBox
 Private WithEvents optDLaser As MSForms.CheckBox
 Private WithEvents optDGraph As MSForms.CheckBox
 Private txtLead As MSForms.TextBox, lblLead As MSForms.Label
-Private txtQtd As MSForms.TextBox
+Private WithEvents txtQtd As MSForms.TextBox
+Private mPrevPeca As String   ' 05/12: imagem do objeto sozinho (para montar o plano dos rotulos sem voltar ao Corel)
+Private mUltMont As String    ' 05/12: valores do ultimo plano de rotulos montado
+Private mPrevMostrado As String
+Private mUltMontP As String   ' imagem do ultimo plano de rotulos montado
+Private mNMont As Long
 Private mFixo As Double      ' >0: o bleed vem do objeto anterior e não se pode mudar
 
 Private mNormal As Double
@@ -220,6 +227,7 @@ Private WithEvents txtOutroNome As MSForms.TextBox
 Private lblOutroN As MSForms.Label
 Private txtDesc As MSForms.TextBox
 Private WithEvents pbOk As MSForms.Label
+Private WithEvents pbTrace As MSForms.Label   ' 05/12: Trace redondo (imagem + etiqueta por cima do botao)
 Private WithEvents pbVoltar As MSForms.Label
 Private WithEvents pbCancelar As MSForms.Label
 Private lblPl As MSForms.Label
@@ -586,7 +594,7 @@ Public Sub Preparar(ByVal caminho As String, ByVal info As String, _
         lblPl.Caption = "Placas: " & IIf(Len(pPlaca) > 0, pPlaca, "sem placa") & " (igual)"
     End If
     On Error Resume Next
-    If Len(caminho) > 0 Then imgPrev.Picture = LoadPicture(caminho): mUltPrev = ""
+    If Len(caminho) > 0 Then imgPrev.Picture = LoadPicture(caminho): mUltPrev = "": mPrevMostrado = "": mUltMont = ""
     AtualizarCorte
 End Sub
 
@@ -863,7 +871,8 @@ End Function
 ' depois de editar no Corel: troca so a imagem do preview (o resto da janela fica como esta)
 Public Sub AtualizarPreview(ByVal caminho As String)
     On Error Resume Next
-    If Len(caminho) > 0 Then imgPrev.Picture = LoadPicture(caminho): mUltPrev = ""
+    If chkRot.Value Then LogRot "preview: AtualizarPreview " & caminho
+    If Len(caminho) > 0 Then imgPrev.Picture = LoadPicture(caminho): mUltPrev = "": mPrevMostrado = "": mUltMont = ""
 End Sub
 
 ' depois de editar no Corel: a "Medida real" passa a ser a do objeto como ficou (Pedro 01/12 17:54)
@@ -879,6 +888,21 @@ Private Sub chkRot_Click()
     On Error Resume Next
     If chkRot.Value Then chkSemMiras.Value = True
     AtualizarCaixas
+    PreverAgora
+End Sub
+
+' 05/12 (Pedro): com Rotulos ligado, mudar a quantidade ou o afastamento refaz logo o plano no preview
+Private Sub txtQtd_Change()
+    On Error Resume Next
+    If chkRot.Value Then PreverAgora
+End Sub
+Private Sub txtAfX_Change()
+    On Error Resume Next
+    If chkRot.Value Then PreverAgora
+End Sub
+Private Sub txtAfY_Change()
+    On Error Resume Next
+    If chkRot.Value Then PreverAgora
 End Sub
 
 Private Sub imgPrev_Click()
@@ -1198,14 +1222,119 @@ Private Sub PreverAgora()
     Dim k As String
     SangriaMiras.PrevCanto = BleedCanto
     k = CStr(Sangria) & "|" & CStr(BleedCanto) & "|" & Corte & "|" & CStr(Lead) & "|" & CStr(SemMiras) & "|" & CStr(tc)
-    If k = mUltPrev Then mPrevOcup = False: Exit Sub
-    p = SangriaMiras.PreviewObjeto(Sangria, Corte, Lead, SemMiras, tc)
-    If Len(p) > 0 Then mUltPrev = k
-    If Len(p) > 0 Then
-        imgPrev.Picture = LoadPicture(p)
-        If ZoomAberto() Then imgZ.Picture = imgPrev.Picture
+    If k <> mUltPrev Or Len(mPrevPeca) = 0 Then
+        p = SangriaMiras.PreviewObjeto(Sangria, Corte, Lead, SemMiras, tc)
+        If Len(p) > 0 Then mUltPrev = k: mPrevPeca = p: mUltMont = ""
     End If
+    p = mPrevPeca
+    ' 05/12 (Pedro): Rotulos ligado = o preview mostra logo a montagem do plano dos rotulos
+    If Rotulos And Len(p) > 0 Then
+        Dim km As String
+        km = mUltPrev & "|" & CStr(Quantidade) & "|" & CStr(AfastX) & "|" & CStr(AfastY) & "|" & mDimTxt
+        If km = mUltMont And Len(mUltMontP) > 0 Then
+            p = mUltMontP
+        Else
+            Dim pm As String
+            pm = MontarPlanoRot(mPrevPeca)
+            If Len(pm) > 0 Then p = pm: mUltMont = km: mUltMontP = pm
+        End If
+    End If
+    If Len(p) > 0 And p <> mPrevMostrado Then
+        Err.Clear
+        imgPrev.Picture = LoadPicture(p)
+        If Err.Number <> 0 Then LogRot "preview: nao carreguei " & p & " (erro " & Err.Number & " " & Err.Description & ")": Err.Clear Else mPrevMostrado = p
+        If ZoomAberto() Then imgZ.Picture = imgPrev.Picture
+        imgPrev.Visible = True: Me.Repaint
+    End If
+    If Rotulos Then LogRot "preview: rotulos ligado, mostrado " & mPrevMostrado
     mPrevOcup = False
+End Sub
+
+' 05/12 (Pedro): plano dos rotulos para o preview, igual a planificacao: rolo de 1,00 m (util 980 mm), plano ate 600 mm,
+' a peca deitada com o lado maior na largura (se couber), R = menor numero de repeticoes para as copias caberem num plano,
+' e a ultima fila cheia (nunca espacos vazios). A imagem junta-se com o PowerShell, sem mexer no desenho do Corel.
+Private Function MontarPlanoRot(ByVal peca As String) As String
+    Const UTIL_ROT As Double = 980, MAXPL_ROT As Double = 600, MARG As Double = 10, ESC As Double = 0.9
+    Dim W As Double, H As Double, sg As Double, wP As Double, hP As Double, ax As Double, ay As Double
+    Dim cols As Long, filasMax As Long, cap As Long, q As Long, R As Long, c As Long, filas As Long, rod As Boolean
+    Dim compr As Double, iX As Long, outp As String, ps As String, t As String, a() As String
+    On Error GoTo Fim
+    If Len(peca) = 0 Then Exit Function
+    If Len(Dir(peca)) = 0 Then Exit Function
+    ' medida do objeto (sem bleed): "100 x 50 mm"
+    t = LCase$(Replace(Replace(mDimTxt, "mm", ""), ",", "."))
+    iX = InStr(t, "x")
+    If iX = 0 Then LogRot "plano rotulos: sem medida ('" & mDimTxt & "')": Exit Function
+    W = Val(Trim$(Left$(t, iX - 1))): H = Val(Trim$(Mid$(t, iX + 1)))
+    If W <= 0 Or H <= 0 Then Exit Function
+    sg = Abs(Sangria)
+    If BleedCanto Then W = W + sg + 3: H = H + sg + 3 Else W = W + 2 * sg: H = H + 2 * sg
+    ax = AfastX: ay = AfastY
+    q = Quantidade: If q < 1 Then q = 1
+    ' lado maior na largura do rolo (se couber), como na planificacao
+    If W >= H Then wP = W: hP = H Else wP = H: hP = W
+    If wP > UTIL_ROT Then
+        If W >= H Then wP = H: hP = W Else wP = W: hP = H
+    End If
+    rod = (Abs(wP - W) > 0.001)
+    cols = Int((UTIL_ROT + ax) / (wP + ax) + 0.0001): If cols < 1 Then cols = 1
+    If hP > MAXPL_ROT Then
+        filasMax = 1: cols = 1
+    Else
+        filasMax = Int((MAXPL_ROT + ay) / (hP + ay) + 0.0001): If filasMax < 1 Then filasMax = 1
+    End If
+    cap = cols * filasMax
+    R = (q + cap - 1) \ cap
+    c = (q + R - 1) \ R
+    filas = (c + cols - 1) \ cols
+    c = filas * cols                      ' a ultima fila vai cheia
+    compr = filas * hP + (filas - 1) * ay
+    ' em pixeis (0,9 px por mm): folha com a margem de 10 mm a volta
+    Dim fw As Long, fh As Long, pw As Long, ph As Long, gx As Long, gy As Long, mg As Long, x0 As Long, y0 As Long, bw As Long, bh As Long, tx As Long
+    mg = CLng(MARG * ESC): pw = CLng(wP * ESC): ph = CLng(hP * ESC): gx = CLng(ax * ESC): gy = CLng(ay * ESC)
+    If pw < 2 Then pw = 2
+    If ph < 2 Then ph = 2
+    fw = CLng((UTIL_ROT + 2 * MARG) * ESC): fh = CLng((compr + 2 * MARG) * ESC)
+    x0 = 16: y0 = 16: tx = 48
+    bw = fw + 2 * x0: bh = fh + y0 + 12 + tx
+    ' 05/12 23:30: nome NOVO em cada montagem (com 2 nomes alternados, no 2.o objeto a imagem antiga ficava no preview)
+    mNMont = mNMont + 1
+    outp = Environ("TEMP") & "\mutoh_rot_" & Format(Now, "hhnnss") & "_" & mNMont & ".jpg"
+    On Error Resume Next
+    If Len(mUltMontP) > 0 And mUltMontP <> mPrevMostrado Then Kill mUltMontP
+    If mNMont = 1 Then Kill Environ("TEMP") & "\mutoh_rot_*.jpg"   ' restos de outras vezes
+    On Error GoTo Fim
+    t = "'Plano de r'+[char]0xF3+'tulos 1000 x " & CStr(CLng(compr + 2 * MARG)) & " mm   |   " & c & " por plano   |   imprimir " & R & _
+        "x = " & (c * R) & " un.'"
+    ps = "Add-Type -AssemblyName System.Drawing; $p=[Drawing.Image]::FromFile('" & peca & "'); " & _
+         IIf(rod, "$p.RotateFlip([Drawing.RotateFlipType]::Rotate90FlipNone); ", "") & _
+         "$b=New-Object Drawing.Bitmap " & bw & "," & bh & "; $g=[Drawing.Graphics]::FromImage($b); " & _
+         "$g.InterpolationMode=[Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic; $g.SmoothingMode=[Drawing.Drawing2D.SmoothingMode]::AntiAlias; " & _
+         "$g.Clear([Drawing.Color]::FromArgb(228,228,228)); " & _
+         "$g.FillRectangle([Drawing.Brushes]::White," & x0 & "," & y0 & "," & fw & "," & fh & "); " & _
+         "$g.DrawRectangle((New-Object Drawing.Pen ([Drawing.Color]::FromArgb(140,140,140)),2)," & x0 & "," & y0 & "," & fw & "," & fh & "); " & _
+         "for($r=0;$r -lt " & filas & ";$r++){ for($k=0;$k -lt " & cols & ";$k++){ " & _
+         "$g.DrawImage($p," & (x0 + mg) & "+$k*" & (pw + gx) & "," & (y0 + mg) & "+$r*" & (ph + gy) & "," & pw & "," & ph & ") } }; " & _
+         "$f=New-Object Drawing.Font('Segoe UI',18,[Drawing.FontStyle]::Bold); " & _
+         "$g.DrawString(" & t & ",$f,[Drawing.Brushes]::Black," & x0 & "," & (y0 + fh + 10) & "); " & _
+         "$b.Save('" & outp & "',[Drawing.Imaging.ImageFormat]::Jpeg); $g.Dispose(); $b.Dispose(); $p.Dispose()"
+    CreateObject("WScript.Shell").Run "powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command """ & ps & """", 0, True
+    If Len(Dir(outp)) > 0 Then MontarPlanoRot = outp
+    LogRot "plano rotulos: " & mDimTxt & " q=" & q & " -> " & c & " por plano, " & R & "x, " & IIf(Len(MontarPlanoRot) > 0, "ok", "FALHOU (sem imagem)")
+    Exit Function
+Fim:
+    LogRot "plano rotulos: erro " & Err.Number & " " & Err.Description & " (medida '" & mDimTxt & "')"
+    MontarPlanoRot = ""
+End Function
+
+' registo do plano dos rotulos (Dados\servico.log), para ver no PC o que se passou
+Private Sub LogRot(ByVal t As String)
+    Dim fn As Integer
+    On Error Resume Next
+    fn = FreeFile
+    Open "C:\EASY\Dados\servico.log" For Append As #fn
+    Print #fn, Format(Now, "hh:nn:ss") & "  " & t
+    Close #fn
 End Sub
 Private Sub cx1_Click(): ClicarCaixa 1: End Sub
 Private Sub cx2_Click(): ClicarCaixa 2: End Sub
@@ -1342,6 +1471,7 @@ Private Sub AtualizarCorte()
     optCRet.Enabled = tp: optCCont.Enabled = tp
     txtLead.Enabled = tc: lblLead.Enabled = tc: lblLeadMm.Enabled = tc
     If Not btnTrace Is Nothing Then btnTrace.Enabled = (tc And mSoImg)
+    If Not pbTrace Is Nothing Then If btnTrace.Enabled Then pbTrace.ForeColor = &H0& Else pbTrace.ForeColor = &HA0A0A0
     optDCnc.Enabled = tp: optDPlot.Enabled = tp: optDLaser.Enabled = tp: optDGraph.Enabled = tp
 End Sub
 
@@ -1477,6 +1607,8 @@ Private Sub UserForm_Activate()
     AtualizarCaixas               ' os quadrados grandes acompanham a posicao final dos controlos
     FilaBotoes                    ' Anterior / Seguinte / Cancelar sempre na mesma linha, sem ficarem uns em cima dos outros
     EditorFinal                   ' 05/12: o que o editor gravou fica mesmo (por ultimo) + janela mais larga para a esquerda
+    ArrumarFinal                  ' 05/12 23:45 (Pedro): titulos dentro dos cartoes, linhas alinhadas, mesma letra, Rotulos maior, quantidade
+    mRotFrente = False
     AtualizarCaixas
     CentrarJanela Me.Caption
     Me.Repaint
@@ -1649,6 +1781,229 @@ Private Sub EspacarSecoes()
     LogEsp "fim f=" & f & " E=" & E
 End Sub
 
+' ===== 05/12 23:45 (Pedro: "titulos fora da janela, cor em cima do material, corte em cima do bleed, quantidades por cima,
+' letra diferente nas 4 janelas, Rotulos mais comprido e com mais destaque") =====
+' Corre por ULTIMO (depois do editor): arruma os 4 cartoes a partir das posicoes reais dos cartoes.
+Private Sub ArrumarFinal()
+    Dim cI As Object, cB As Object, cP As Object, cC As Object, c As Object, bx As Object
+    Dim t As Single, h As Single, dyT As Single, y0 As Single, y1 As Single, passo As Single, n As Long, k As Long
+    Dim col1 As Single, col2 As Single, xr As Single, v As Variant
+    On Error Resume Next
+    Set cI = CtlN("card_imp"): Set cB = CtlN("card_bleed"): Set cP = CtlN("card_placas"): Set cC = CtlN("card_corte")
+    If cI Is Nothing Or cB Is Nothing Or cP Is Nothing Or cC Is Nothing Then Exit Sub
+    ' cartoes alinhados (os de cima com o mesmo topo e altura; os de baixo tambem)
+    t = cI.Top: If cB.Top < t Then t = cB.Top
+    h = cI.Top + cI.Height: If cB.Top + cB.Height > h Then h = cB.Top + cB.Height
+    cI.Top = t: cB.Top = t: cI.Height = h - t: cB.Height = h - t
+    t = cP.Top: If cC.Top < t Then t = cC.Top
+    If t < h + 10 Then t = h + 10
+    h = cP.Top + cP.Height: If cC.Top + cC.Height > h Then h = cC.Top + cC.Height
+    cP.Top = t: cC.Top = t: cP.Height = h - t: cC.Height = h - t
+    ' titulos: todos DENTRO do cartao, ao meio, a mesma distancia do topo que o "Impressao"
+    Set bx = CtlN("bx_impT")
+    If bx Is Nothing Then Set bx = CtlN("impT")
+    dyT = 8: If Not bx Is Nothing Then dyT = bx.Top - cI.Top
+    If dyT < 4 Or dyT > 20 Then dyT = 8
+    TituloNoCartao "impT", cI, dyT
+    TituloNoCartao "lblT", cB, dyT
+    TituloNoCartao "lblPl", cP, dyT
+    TituloNoCartao "lblCorte", cC, dyT
+    ' a mesma letra nos 4 cartoes
+    For Each c In Me.Controls
+        Select Case TypeName(c)
+        Case "CheckBox", "OptionButton"
+            If c.Name <> "chkRot" And c.Name <> "chkRestoQtd" Then
+                If DentroDe(c, cI) Or DentroDe(c, cB) Or DentroDe(c, cP) Or DentroDe(c, cC) Then c.Font.Name = "Segoe UI": c.Font.Size = TAM_LETRA + 0.5
+            End If
+        Case "Label"
+            If EtiquetaSimples(c) Then
+                If DentroDe(c, cI) Or DentroDe(c, cB) Or DentroDe(c, cP) Or DentroDe(c, cC) Then c.Font.Name = "Segoe UI": c.Font.Size = TAM_LETRA + 0.5
+            End If
+        End Select
+    Next c
+    ' PLACAS: 6 linhas (+1 com "igual nos restantes") por baixo do titulo
+    y0 = TituloFundo("lblPl", cP) + 12: y1 = cP.Top + cP.Height - 18   ' 05/12 23:55 (Pedro): mais afastado da caixa
+    n = 6: If chkRestoPlaca.Visible Then n = 7
+    passo = (y1 - y0) / n
+    col1 = cP.Left + 26: col2 = cP.Left + 142: xr = cP.Left + 252
+    ' 06/12 00:35 (Pedro): as caixas dos mm e o "mm" muito juntos: o "mm" fica 8 depois da caixa (redonda)
+    Set bx = CtlN("fx_txtAlvMm"): If bx Is Nothing Then Set bx = CtlN("txtAlvMm")
+    Dim xm As Single: xm = xr + 40: If Not bx Is Nothing Then xm = xr + bx.Width + 8
+    NaLinha "optPvc3", col1, y0 + passo * 0.5: NaLinha "optAlv", col2, y0 + passo * 0.5
+    NaLinha "txtAlvMm", xr, y0 + passo * 0.5: NaLinha "lblAlvMm", xm, y0 + passo * 0.5
+    NaLinha "optPvc5", col1, y0 + passo * 1.5: NaLinha "optAcr", col2, y0 + passo * 1.5
+    NaLinha "txtAcrMm", xr, y0 + passo * 1.5: NaLinha "lblAcrMm", xm, y0 + passo * 1.5
+    NaLinha "optPvc8", col1, y0 + passo * 2.5: NaLinha "optMad", col2, y0 + passo * 2.5
+    NaLinha "txtMadMm", xr, y0 + passo * 2.5: NaLinha "lblMadMm", xm, y0 + passo * 2.5
+    NaLinha "optDbond", col1, y0 + passo * 3.5: NaLinha "optOutro", col2, y0 + passo * 3.5
+    NaLinha "txtOutroMm", xr, y0 + passo * 3.5: NaLinha "lblOutroMm", xm, y0 + passo * 3.5
+    NaLinha "lblOutroN", col1, y0 + passo * 4.5: NaLinha "txtOutroNome", col1 + 78, y0 + passo * 4.5
+    NaLinha "lblCor", col1, y0 + passo * 5.5
+    Set bx = CtlN("bx_lblCor")
+    If bx Is Nothing Then Set bx = CtlN("lblCor")
+    If Not bx Is Nothing Then NaLinha "cboCor", bx.Left + bx.Width + 12, y0 + passo * 5.5
+    AlinharCor
+    If n = 7 Then NaLinha "chkRestoPlaca", col1, y0 + passo * 6.5
+    ' CORTE: 5 linhas por baixo do titulo; a 2.a coluna alinhada
+    y0 = TituloFundo("lblCorte", cC) + 6: y1 = cC.Top + cC.Height - 8
+    passo = (y1 - y0) / 5
+    col1 = cC.Left + 16: col2 = cC.Left + cC.Width / 2 + 6
+    NaLinha "optCRet", col1, y0 + passo * 0.5: NaLinha "optCCont", col2, y0 + passo * 0.5
+    For Each v In Array("lblLead", "txtLead", "lblLeadMm", "btnTrace")
+        NaLinha CStr(v), -1, y0 + passo * 1.5
+    Next v
+    NaLinha "lblLead", col1, y0 + passo * 1.5
+    TraceRedondo
+    NaLinha "optDPlot", col1, y0 + passo * 2.5: NaLinha "optDGraph", col2, y0 + passo * 2.5
+    NaLinha "optDCnc", col1, y0 + passo * 3.5: NaLinha "optDLaser", col2, y0 + passo * 3.5
+    For Each v In Array("chkContPrint", "lblContD", "txtContD", "lblContMm")
+        NaLinha CStr(v), -1, y0 + passo * 4.5
+    Next v
+    NaLinha "chkContPrint", col1, y0 + passo * 4.5
+    ' ROTULOS: caixa preta mais comprida, ao meio do cartao do bleed
+    RotulosGrande cB
+    ' QUANTIDADE: o "mesma quantidade nos restantes" por baixo (estava por cima da caixa da quantidade)
+    QtdArrumar
+End Sub
+
+Private Function DentroDe(ByVal c As Object, ByVal cd As Object) As Boolean
+    On Error Resume Next
+    DentroDe = (c.Left >= cd.Left - 2 And c.Left < cd.Left + cd.Width And c.Top >= cd.Top - 2 And c.Top < cd.Top + cd.Height)
+End Function
+
+' titulo (caixa preta bx_ + palavra) dentro do cartao, ao meio, a dy do topo; letras centradas na caixa
+Private Sub TituloNoCartao(ByVal nome As String, ByVal cd As Object, ByVal dy As Single)
+    Dim c As Object, bx As Object, cx As Single, w As Single, h As Single, f As String
+    On Error Resume Next
+    Set c = CtlN(nome): Set bx = CtlN("bx_" & nome)
+    If c Is Nothing Then Exit Sub
+    cx = cd.Left + cd.Width / 2
+    ' 05/12 23:55 (Pedro): a mesma letra em todos os titulos e as caixas pretas maiores, cantos redondos, texto ao meio
+    If Right$(Trim$(c.Caption), 1) = ":" Then c.Caption = Left$(Trim$(c.Caption), Len(Trim$(c.Caption)) - 1)
+    c.Font.Name = "Segoe UI": c.Font.Bold = True: c.Font.Size = TAM_LETRA + 0.5
+    If Not bx Is Nothing Then
+        w = Len(c.Caption) * c.Font.Size * 0.62 + 36: h = 28
+        f = ImagemRedonda(w, h, 0, 0, 0, 0, 9, &HFBFBFB, &H0&, &H0&)
+        If Len(f) > 0 Then bx.Picture = LoadPicture(f): bx.Width = w: bx.Height = h
+        bx.Left = cx - bx.Width / 2: bx.Top = cd.Top + dy
+        c.Width = bx.Width: c.Left = bx.Left: c.TextAlign = fmTextAlignCenter
+        c.Height = c.Font.Size * 1.45
+        c.Top = bx.Top + bx.Height / 2 - c.Font.Size * 0.74
+        bx.ZOrder 0: c.ZOrder 0
+    Else
+        c.Left = cx - c.Width / 2: c.Top = cd.Top + dy
+    End If
+End Sub
+
+' etiqueta de texto normal (nao e titulo, caixa, botao, quadrado...)
+Private Function EtiquetaSimples(ByVal c As Object) As Boolean
+    Dim n As String
+    On Error Resume Next
+    n = c.Name
+    If Len(c.Caption) = 0 Then Exit Function
+    If Left$(n, 2) = "cx" Or Left$(n, 3) = "bx_" Or Left$(n, 3) = "fx_" Or Left$(n, 4) = "pil_" Or Left$(n, 4) = "pit_" Or Left$(n, 5) = "card_" Then Exit Function
+    If Left$(n, 4) = "tit_" Or Left$(n, 6) = "painel" Then Exit Function
+    If Not CtlN("bx_" & n) Is Nothing Then Exit Function      ' titulos e etiquetas com caixa preta
+    If n = "impT" Or n = "lblT" Or n = "lblPl" Or n = "lblCorte" Or n = "lblCor" Then Exit Function
+    EtiquetaSimples = True
+End Function
+
+' Trace: botao redondo amarelo com letras pretas (a imagem e a etiqueta ficam por cima do botao, que fica escondido)
+Private Sub TraceRedondo()
+    Dim b As Object, im As Object, l As MSForms.Label, f As String, w As Single, h As Single, L0 As Single, T0 As Single
+    On Error Resume Next
+    Set b = CtlN("btnTrace")
+    If b Is Nothing Then Exit Sub
+    w = 86: h = 30
+    L0 = b.Left: T0 = b.Top + b.Height / 2 - h / 2
+    Set im = CtlN("pil_btnTrace")
+    If im Is Nothing Then
+        f = ImagemRedonda(w, h, 0, 0, 0, 0, h / 2, &HFBFBFB, &HC7FF&, &HC7FF&)
+        If Len(f) = 0 Then Exit Sub
+        Set im = NovaImagem("pil_btnTrace", L0, T0, w, h, f)
+        If im Is Nothing Then Exit Sub
+    End If
+    im.Left = L0: im.Top = T0: im.Width = w: im.Height = h
+    Set l = CtlN("pit_btnTrace")
+    If l Is Nothing Then Set l = Me.Controls.Add("Forms.Label.1", "pit_btnTrace", True)
+    l.Caption = "Trace": l.TextAlign = fmTextAlignCenter: l.BackStyle = 0
+    l.Font.Name = "Segoe UI": l.Font.Bold = True: l.Font.Size = TAM_LETRA + 0.5
+    l.Left = L0: l.Width = w: l.Height = l.Font.Size * 1.45
+    l.Top = T0 + h / 2 - l.Font.Size * 0.74
+    l.ControlTipText = b.ControlTipText
+    If b.Enabled Then l.ForeColor = &H0& Else l.ForeColor = &HA0A0A0
+    b.Visible = False
+    im.ZOrder 0: l.ZOrder 0
+    Set pbTrace = l
+End Sub
+
+Private Function TituloFundo(ByVal nome As String, ByVal cd As Object) As Single
+    Dim c As Object
+    On Error Resume Next
+    Set c = CtlN("bx_" & nome)
+    If c Is Nothing Then Set c = CtlN(nome)
+    If c Is Nothing Then TituloFundo = cd.Top + 30 Else TituloFundo = c.Top + c.Height
+End Function
+
+' poe o controlo (e a sua caixa bx_/fx_) com o MEIO na altura yc; x = -1 deixa a esquerda como esta
+Private Sub NaLinha(ByVal nome As String, ByVal x As Single, ByVal yc As Single)
+    Dim c As Object, ref As Object, nt As Single, nl As Single
+    On Error Resume Next
+    Set c = CtlN(nome)
+    If c Is Nothing Then Exit Sub
+    Set ref = CtlN("bx_" & nome)
+    If ref Is Nothing Then Set ref = CtlN("fx_" & nome)
+    If ref Is Nothing Then Set ref = CtlN("pil_" & nome)
+    If ref Is Nothing Then Set ref = c
+    If x < 0 Then nl = ref.Left Else nl = x
+    If TypeName(c) = "Label" And ref Is c Then
+        c.Height = c.Font.Size * 1.45
+        nt = yc - c.Font.Size * 0.74
+    Else
+        nt = yc - ref.Height / 2
+    End If
+    MoverC nome, nl - ref.Left, nt - ref.Top
+    If TypeName(c) = "Label" And Not ref Is c Then
+        c.Height = c.Font.Size * 1.45
+        c.Top = ref.Top + ref.Height / 2 - c.Font.Size * 0.74
+    End If
+End Sub
+
+' Rotulos: caixa preta com quase a largura do cartao, ao meio, letra maior
+Private Sub RotulosGrande(ByVal cd As Object)
+    Dim im As Object, f As String, w As Single, h As Single, yc As Single
+    On Error Resume Next
+    Set im = CtlN("bx_chkRot")
+    If im Is Nothing Then Exit Sub
+    yc = im.Top + im.Height / 2
+    w = cd.Width - 80: h = 50
+    f = ImagemRedonda(w, h, 0, 0, 0, 0, 12, &HFBFBFB, &H0&, &H0&)
+    If Len(f) > 0 Then im.Picture = LoadPicture(f)
+    im.Width = w: im.Height = h
+    im.Left = cd.Left + (cd.Width - w) / 2: im.Top = yc - h / 2
+    chkRot.Width = 150: chkRot.Height = 38
+    chkRot.Left = im.Left + (w - chkRot.Width) / 2
+    chkRot.Top = im.Top + (h - chkRot.Height) / 2
+    chkRot.ForeColor = &HC7FF&: chkRot.Font.Bold = True
+    im.ZOrder 0: chkRot.ZOrder 0
+End Sub
+
+' Quantidade: "Quantidade:" + caixa numa linha; o "mesma quantidade nos restantes" por baixo, ao meio
+Private Sub QtdArrumar()
+    Dim a As Object, b As Object, L As Single, R As Single, fundo As Single
+    On Error Resume Next
+    If Not chkRestoQtd.Visible Then Exit Sub
+    Set a = CtlN("bx_lblQ"): If a Is Nothing Then Set a = CtlN("lblQ")
+    Set b = CtlN("fx_txtQtd"): If b Is Nothing Then Set b = CtlN("txtQtd")
+    If a Is Nothing Or b Is Nothing Then Exit Sub
+    L = a.Left: R = b.Left + b.Width
+    fundo = a.Top + a.Height: If b.Top + b.Height > fundo Then fundo = b.Top + b.Height
+    chkRestoQtd.WordWrap = False: chkRestoQtd.Height = 23
+    If chkRestoQtd.Width < 200 Then chkRestoQtd.Width = 240
+    chkRestoQtd.Left = (L + R) / 2 - chkRestoQtd.Width / 2
+    chkRestoQtd.Top = fundo + 6
+End Sub
+
 Private Sub LogEsp(ByVal t As String)
     Dim n As Integer
     On Error Resume Next
@@ -1705,6 +2060,10 @@ Private Sub QtdPerto()
 End Sub
 
 Private Sub pbOk_Click(): btnOk_Click: End Sub
+Private Sub pbTrace_Click()
+    On Error Resume Next
+    If btnTrace.Enabled Then btnTrace_Click
+End Sub
 Private Sub pbVoltar_Click(): btnVoltar_Click: End Sub
 Private Sub pbCancelar_Click(): btnCancelar_Click: End Sub
 

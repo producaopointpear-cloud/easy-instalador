@@ -18,8 +18,22 @@ if ($Versao -match '^(\d{4})(\d\d)(\d\d)(\d\d)(\d\d)$') { $Versao = $Matches[1] 
 $vTxt = if ($Versao -match '^\d+\.\d+[A-Da-d]?$') { " (V$($Versao.ToLower()))" } elseif ($Versao) { " (v$Versao)" } else { '' }
 # 05/12 18:16 (Pedro): mostrar a versao que se esta a instalar (1.a linha do versao.txt do instalador, ex.: 3.6D)
 $vNova = ''
-try { $vNova = ([string](Get-Content -LiteralPath (Join-Path $Local 'versao.txt') -TotalCount 1 -ErrorAction Stop)).Trim() } catch { }
-if (-not $vNova -and $Versao) { $vNova = $Versao }
+# 06/12 03:15 (Pedro: a janela dizia 3.14A, mas "a instalar"/"instalado" diziam uma versao antiga): o versao.txt da pasta
+# do instalador pode estar atrasado. Usa sempre a versao MAIS ALTA de todos os versao.txt (e a que o controlador passou).
+function VersaoMaisAlta([string[]]$lista) {
+    $melhor = ''; $mk = -1
+    foreach ($s in $lista) {
+        if (-not $s) { continue }
+        $s = ([string]$s).Trim()
+        if ($s -match '^[vV]?(\d+)\.(\d+)([A-Za-z]?)') {
+            $k = [int64]$Matches[1] * 100000 + [int64]$Matches[2] * 100 + $(if ($Matches[3]) { [int][char]($Matches[3].ToUpper()) - 64 } else { 0 })
+            if ($k -gt $mk) { $mk = $k; $melhor = $s.TrimStart('v','V') }
+        }
+    }
+    return $melhor
+}
+function LerVersao([string]$f) { try { if (Test-Path -LiteralPath $f) { return ([string](Get-Content -LiteralPath $f -TotalCount 1 -ErrorAction Stop)).Trim() } } catch { }; return '' }
+$vNova = VersaoMaisAlta @((LerVersao (Join-Path $Local 'versao.txt')), (LerVersao 'C:\EASY\GitHub\instalador-easy\versao.txt'), (LerVersao (Join-Path $Dados 'versao.txt')), $Versao)
 $logI = Join-Path $Dados 'instalar-agora.log'
 function Reg($t) { try { Add-Content -LiteralPath (Join-Path $Dados 'atualizacao-pendente.log') -Value ((Get-Date -f 'yyyy-MM-dd HH:mm:ss') + ' | ' + $t) } catch { } }
 function Adiar { try { Set-Content -LiteralPath (Join-Path $Dados 'adiar-atualizacao.txt') -Value ((Get-Date).AddHours(1).ToString('yyyyMMddHHmm')) -Encoding ASCII } catch { } }
@@ -104,7 +118,7 @@ $tm.Add_Tick({
                 } catch { }
             }
         }
-        'fim' { if (((Get-Date) - $script:t0).TotalSeconds -gt 10) { $tm.Stop(); $f.Close() } }
+        'fim' { if (((Get-Date) - $script:t0).TotalSeconds -gt 5) { $tm.Stop(); $f.Close() } }   # 06/12 (Pedro): "atualizado" metade do tempo (10 -> 5 s)
     }
 })
 # 1.o clique: AVISO antes de fechar o Corel (a pessoa pode estar a meio de um trabalho) -> confirmar ou voltar

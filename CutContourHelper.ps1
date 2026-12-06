@@ -220,8 +220,13 @@ namespace CutContourTool
                     }
                     List<List<V>> loops = OuterLoops(March(field, W, H), minArea);
                     sb.Append("SHAPE ").Append(k).Append("\r\n");
+                    // 06/12 (Pedro): o corte NUNCA entra no desenho (ex.: a ponta do bico do tucano ficava cortada).
+                    // Cada contorno e verificado contra a linha verdadeira (sem suavizar); se entrar mais do que
+                    // 'limCut' em algum sitio, refaz-se com menos suavizacao e erro menor, ate ficar bem.
+                    double limCut = Math.Max(0.12 / mmpp, 0.75);
                     foreach (List<V> lp in loops)
                     {
+                        List<V[]> best = null;
                         if (vivos)
                         {
                             List<V> rp = Resample(lp, 0.25 / mmpp);
@@ -230,12 +235,28 @@ namespace CutContourTool
                             List<V[]> sv = null; okV = false;
                             try { sv = FitSharp(rp, errPx, Math.Abs(D), mmpp, cantoMm, out okV); }
                             catch { okV = false; }           // qualquer problema nos cantos: usa o contorno normal
-                            if (okV) { WriteLoopRaw(sb, sv, pad, mmppX, mmppY); continue; }
+                            if (okV) best = sv;
                         }
-                        List<V> pts = Smooth(Resample(lp, 0.25 / mmpp), 2, 2);
-                        if (pts.Count < 4) continue;
-                        List<V[]> segs = FitClosed(pts, errPx);
-                        WriteLoopRaw(sb, segs, pad, mmppX, mmppY);
+                        if (best == null)
+                        {
+                            List<V> pts = Smooth(Resample(lp, 0.25 / mmpp), 2, 2);
+                            if (pts.Count < 4) continue;
+                            best = FitClosed(pts, errPx);
+                        }
+                        // so os bocados que entram no desenho sao refeitos (o resto fica com poucos nos)
+                        try { best = Refinar(lp, best, limCut, errPx, mmpp); } catch { }
+                        // 06/12 (Pedro): a linha nunca sai para fora do contorno verdadeiro (bico na ponta da folha que toca
+                        // a borda da imagem). Todos os pontos ficam dentro do retangulo do contorno verdadeiro.
+                        // 06/12 18:20 (Pedro): menos nos e curvas suaves (a linha estava com muitos vertices e aos bicos).
+                        // Volta a ajustar cada troco entre cantos verdadeiros com curvas compridas e alavancas alinhadas,
+                        // sempre sem o corte entrar no desenho nem fugir para os vaos.
+                        if (D >= 0)
+                        {
+                            if (dIn == null) dIn = Edt(mask, W, H, false);
+                            try { best = Suavizar(best, mask, dOut, dIn, W, H, D, mmpp); } catch { }
+                        }
+                        Prender(best, lp);
+                        WriteLoopRaw(sb, best, pad, mmppX, mmppY);
                     }
                 }
                 sb.Append("END\r\n");
@@ -277,6 +298,16 @@ namespace CutContourTool
                   .Append(F(a2.X)).Append(' ').Append(F(a2.Y)).Append(' ')
                   .Append(F(a3.X)).Append(' ').Append(F(a3.Y)).Append("\r\n");
             }
+        }
+
+        static void Prender(List<V[]> o, List<V> lp)
+        {
+            double x0 = double.MaxValue, y0 = double.MaxValue, x1 = double.MinValue, y1 = double.MinValue;
+            foreach (V p in lp) { if (p.X < x0) x0 = p.X; if (p.X > x1) x1 = p.X; if (p.Y < y0) y0 = p.Y; if (p.Y > y1) y1 = p.Y; }
+            x0 -= 0.5; y0 -= 0.5; x1 += 0.5; y1 += 0.5;
+            foreach (V[] b in o)
+                for (int i = 0; i < b.Length; i++)
+                    b[i] = new V(Math.Min(x1, Math.Max(x0, b[i].X)), Math.Min(y1, Math.Max(y0, b[i].Y)));
         }
 
         static void WriteLoopRaw(StringBuilder sb, List<V[]> o, int pad, double sx, double sy)
@@ -878,6 +909,264 @@ namespace CutContourTool
             double a = 0; int n = l.Count;
             for (int i = 0; i < n; i++) { V p = l[i], q = l[(i + n - 1) % n]; a += p.X * q.Y - q.X * p.Y; }
             return 0.5 * a;
+        }
+        // 06/12: refaz SO os segmentos em que a linha verdadeira 'lp' fica fora do contorno mais do que 'lim'
+        // (o corte entraria no desenho): esse troco e ajustado de novo aos pontos verdadeiros, sem suavizar.
+
+        // ---- SUAVIZAR (06/12 18:20) ----
+        static double Campo(double[] f, int W, int H, V p)
+        {
+            int x = (int)Math.Round(p.X), y = (int)Math.Round(p.Y);
+            if (x < 0) x = 0; if (y < 0) y = 0; if (x >= W) x = W - 1; if (y >= H) y = H - 1;
+            return f[y * W + x];
+        }
+        // quanto um troco de curvas entra no desenho (ent) e quanto se afasta dele a mais (fora), em px
+        static void Medir(List<V[]> segs, bool[] mask, double[] dOut, double[] dIn, int W, int H, double D, out double ent, out double fora)
+        {
+            ent = 0; fora = 0;
+            foreach (V[] b in segs)
+            {
+                int nk = 24;
+                for (int k = 0; k <= nk; k++)
+                {
+                    V p = b.Length == 2 ? Lerp(b[0], b[1], k / (double)nk) : Bez(b, k / (double)nk);
+                    int x = (int)Math.Round(p.X), y = (int)Math.Round(p.Y);
+                    if (x < 0) x = 0; if (y < 0) y = 0; if (x >= W) x = W - 1; if (y >= H) y = H - 1;
+                    double sd = mask[y * W + x] ? -dIn[y * W + x] : dOut[y * W + x];   // distancia ao desenho (negativa dentro)
+                    double e = D - sd, f = sd - D;
+                    if (e > ent) ent = e; if (f > fora) fora = f;
+                }
+            }
+        }
+        static List<V> Amostrar(List<V[]> segs, double passo)
+        {
+            List<V> P = new List<V>();
+            foreach (V[] b in segs)
+            {
+                double L = b.Length == 2 ? (b[1] - b[0]).Len() : ((b[1] - b[0]).Len() + (b[2] - b[1]).Len() + (b[3] - b[2]).Len());
+                int nk = Math.Max(2, (int)Math.Ceiling(L / passo));
+                for (int k = (P.Count == 0 ? 0 : 1); k <= nk; k++)
+                {
+                    V p = b.Length == 2 ? Lerp(b[0], b[1], k / (double)nk) : Bez(b, k / (double)nk);
+                    if (P.Count == 0 || (p - P[P.Count - 1]).Len() > 1e-6) P.Add(p);
+                }
+            }
+            return P;
+        }
+
+        // dois nos quase juntos nas pontas (troco < 0,6 mm entre dois cantos): passam a UM so bico, onde as duas direcoes se cruzam
+        static List<V[]> Bicos(List<V[]> segs, bool[] mask, double[] dOut, double[] dIn, int W, int H, double D, double mmpp)
+        {
+            double curto = 0.6 / mmpp, cosC = Math.Cos(20.0 * Math.PI / 180.0), limE = Math.Max(0.15 / mmpp, 0.75);
+            for (int volta = 0; volta < 3; volta++)
+            {
+                bool mud = false;
+                for (int i = 0; i < segs.Count && segs.Count > 3; i++)
+                {
+                    int n = segs.Count;
+                    V[] a = segs[(i + n - 1) % n], b = segs[i], c = segs[(i + 1) % n];
+                    if ((Fim(b) - Ini(b)).Len() > curto) continue;
+                    V tin = TanFim(a) * -1, tout = TanIni(c);
+                    if (V.Dot(tin, TanIni(b)) > cosC && V.Dot(TanFim(b) * -1, tout) > cosC) continue;   // nao e ponta
+                    double t, u;
+                    if (!Intersect(Fim(a), tin, Ini(c), tout * -1, out t, out u)) continue;
+                    if (t < 0 || u < 0) continue;
+                    V X = Fim(a) + tin * t;
+                    if ((X - Fim(a)).Len() > 1.0 / mmpp || (X - Ini(c)).Len() > 1.0 / mmpp) continue;
+                    V[] a2 = (V[])a.Clone(), c2 = (V[])c.Clone();
+                    V da = X - Fim(a), dc = X - Ini(c);
+                    a2[a2.Length - 1] = X; if (a2.Length == 4) a2[2] = a2[2] + da;
+                    c2[0] = X; if (c2.Length == 4) c2[1] = c2[1] + dc;
+                    double e1, f1; Medir(new List<V[]> { a2, c2 }, mask, dOut, dIn, W, H, D, out e1, out f1);
+                    if (e1 > limE) continue;
+                    segs = new List<V[]>(segs);
+                    segs[(i + n - 1) % n] = a2; segs[(i + 1) % n] = c2; segs.RemoveAt(i);
+                    mud = true; i--;
+                }
+                if (!mud) break;
+            }
+            return segs;
+        }
+        static List<V[]> Suavizar(List<V[]> segs, bool[] mask, double[] dOut, double[] dIn, int W, int H, double D, double mmpp)
+        {
+            int ns = segs.Count; if (ns < 3) return segs;
+            segs = Bicos(segs, mask, dOut, dIn, W, H, D, mmpp); ns = segs.Count; if (ns < 3) return segs;
+            double cosCanto = Math.Cos(30.0 * Math.PI / 180.0);
+            double longa = 2 * MinLinePx;
+            // ancora = no onde ha um canto verdadeiro, ou ponta de uma reta comprida (fica como esta)
+            bool[] anc = new bool[ns]; bool[] fixo = new bool[ns];
+            for (int i = 0; i < ns; i++)
+            {
+                V[] a = segs[(i + ns - 1) % ns], b = segs[i];
+                V tin = TanFim(a) * -1, tout = TanIni(b);
+                if (V.Dot(tin, tout) < cosCanto) anc[i] = true;
+                if (b.Length == 2 && (b[1] - b[0]).Len() > longa) { fixo[i] = true; anc[i] = true; anc[(i + 1) % ns] = true; }
+            }
+            int s0 = -1;
+            for (int i = 0; i < ns; i++) if (anc[i]) { s0 = i; break; }
+            bool semAnc = s0 < 0;
+            if (semAnc)
+            {   // sem cantos: comeca no no de maior viragem
+                double mn = 2; s0 = 0;
+                for (int i = 0; i < ns; i++) { double c = V.Dot(TanFim(segs[(i + ns - 1) % ns]) * -1, TanIni(segs[i])); if (c < mn) { mn = c; s0 = i; } }
+            }
+            double limE = Math.Max(0.15 / mmpp, 0.75), limF = Math.Max(0.50 / mmpp, 1.5);
+            // lado de fora: o contorno exterior roda num sentido; a normal 'direita' * sgn aponta para fora
+            List<V> todo = Amostrar(segs, 4.0); double ar = Area(todo);
+            double sgn = ar > 0 ? -1 : 1;
+            double[] errs = { 0.30 / mmpp, 0.20 / mmpp, 0.13 / mmpp, 0.08 / mmpp };
+            List<V[]> o = new List<V[]>();
+            int c0 = 0;
+            while (c0 < ns)
+            {
+                int i0 = (s0 + c0) % ns;
+                if (fixo[i0]) { o.Add(segs[i0]); c0++; continue; }
+                List<V[]> span = new List<V[]>(); span.Add(segs[i0]);
+                int c1 = c0 + 1;
+                while (c1 < ns && !anc[(s0 + c1) % ns]) { span.Add(segs[(s0 + c1) % ns]); c1++; }
+                c0 = c1;
+                if (span.Count < 2) { o.AddRange(span); continue; }
+                double e0, f0; Medir(span, mask, dOut, dIn, W, H, D, out e0, out f0);
+                double lE = Math.Max(limE, e0 + 0.03 / mmpp), lF = Math.Max(limF, f0 + 0.05 / mmpp);
+                List<V> P0 = Amostrar(span, 1.0);
+                if (P0.Count < 4) { o.AddRange(span); continue; }
+                V t1 = TanIni(span[0]), t2 = TanFim(span[span.Count - 1]);
+                List<V[]> melhor = null;
+                foreach (double er in errs)
+                {
+                    // os pontos vao um pouco para fora (0,6 x erro): a curva suave balanca para fora, nunca para dentro do desenho
+                    List<V> P = new List<V>(P0.Count);
+                    for (int k = 0; k < P0.Count; k++)
+                    {
+                        V tg = (P0[Math.Min(P0.Count - 1, k + 2)] - P0[Math.Max(0, k - 2)]).Norm();
+                        V nr = new V(tg.Y, -tg.X) * sgn;
+                        P.Add(k == 0 || k == P0.Count - 1 ? P0[k] : P0[k] + nr * (0.6 * er));
+                    }
+                    List<V[]> f = new List<V[]>();
+                    FitGreedy(P, 0, P.Count - 1, t1, t2, er, f);
+                    double lt = Math.Max(er * 0.5, 1.5);
+                    for (int k = 0; k < f.Count; k++) if (Direita(f[k], lt)) f[k] = Line(f[k][0], f[k][3]);
+                    try { Juntar(P, f, er, lt); } catch { }
+                    if (f.Count == 0 || f.Count >= span.Count) continue;
+                    double e1, f1; Medir(f, mask, dOut, dIn, W, H, D, out e1, out f1);
+                    if (e1 <= lE && f1 <= lF) { melhor = f; break; }
+                }
+                o.AddRange(melhor ?? span);
+            }
+            return o;
+        }
+        static List<V[]> Refinar(List<V> lp, List<V[]> segs, double lim, double err, double mmpp)
+        {
+            List<V> raw = Resample(lp, Math.Max(0.1 / mmpp, 1.0));
+            int nr = raw.Count; if (nr < 8) return segs;
+            for (int volta = 0; volta < 8; volta++)
+            {
+                int ns = segs.Count;
+                List<V> poly = new List<V>(); List<int> dono = new List<int>();
+                for (int i = 0; i < ns; i++)
+                {
+                    V[] b = segs[i];
+                    if (b.Length == 2) { poly.Add(b[0]); dono.Add(i); continue; }
+                    for (int k = 0; k < 12; k++) { poly.Add(Bez(b, k / 12.0)); dono.Add(i); }
+                }
+                int n = poly.Count; if (n < 3) return segs;
+                bool[] mau = new bool[ns]; bool algum = false;
+                for (int i = 0; i < nr; i++)
+                {
+                    V p = raw[i];
+                    if (Inside(p, poly)) continue;
+                    double dm = double.MaxValue; int js = 0;
+                    for (int j = 0, k = n - 1; j < n; k = j++)
+                    {
+                        V a = poly[k], ab = poly[j] - a; double L2 = V.Dot(ab, ab);
+                        double t = L2 > 1e-12 ? V.Dot(p - a, ab) / L2 : 0; if (t < 0) t = 0; if (t > 1) t = 1;
+                        double d = (p - (a + ab * t)).Len(); if (d < dm) { dm = d; js = dono[k]; }
+                    }
+                    if (dm > lim) { mau[js] = true; algum = true; }
+                }
+                // 06/12 18:15 (Pedro, folhas da palmeira): a linha tambem nao pode fugir para fora do desenho
+                // (saltar os vaos entre as folhas). Pontos da linha ajustada que ficam a mais de limFora da linha
+                // verdadeira marcam esse troco para refazer.
+                double limFora = Math.Max(0.3 / mmpp, 1.5);
+                for (int q = 0; q < n; q++)
+                {
+                    if (mau[dono[q]]) continue;
+                    V p = poly[q];
+                    if (Inside(p, raw)) continue;
+                    double dm = double.MaxValue;
+                    for (int j = 0, k = nr - 1; j < nr; k = j++)
+                    {
+                        V a = raw[k], ab = raw[j] - a; double L2 = V.Dot(ab, ab);
+                        double t = L2 > 1e-12 ? V.Dot(p - a, ab) / L2 : 0; if (t < 0) t = 0; if (t > 1) t = 1;
+                        double d = (p - (a + ab * t)).Len(); if (d < dm) dm = d;
+                        if (dm <= limFora) break;
+                    }
+                    if (dm > limFora) { mau[dono[q]] = true; algum = true; }
+                }
+                if (!algum) return segs;
+                List<V[]> o = new List<V[]>();
+                double e2 = Math.Max(err * Math.Pow(0.6, volta), 0.4);
+                int s0 = 0;
+                while (s0 < ns && mau[s0]) s0++;
+                if (s0 == ns) return segs;
+                for (int c = 0; c < ns; c++)
+                {
+                    int i = (s0 + c) % ns;
+                    if (!mau[i]) { o.Add(segs[i]); continue; }
+                    int iEnd = i; int cc = c;
+                    while (cc + 1 < ns && mau[(s0 + cc + 1) % ns]) { cc++; iEnd = (s0 + cc) % ns; }
+                    V pA = Ini(segs[i]), pB = Fim(segs[iEnd]);
+                    int ia = Perto(raw, pA), ib = Perto(raw, pB);
+                    List<V> sp = new List<V>(); sp.Add(pA);
+                    int m = ib - ia; if (m <= 0) m += nr;
+                    for (int k = 1; k < m; k++) sp.Add(raw[(ia + k) % nr]);
+                    sp.Add(pB);
+                    if (sp.Count < 3) { for (int k = i; ; k = (k + 1) % ns) { o.Add(segs[k]); if (k == iEnd) break; } }
+                    else
+                    {
+                        List<V[]> f = new List<V[]>();
+                        FitPath(sp, false, e2, f);
+                        if (f.Count == 0) { for (int k = i; ; k = (k + 1) % ns) { o.Add(segs[k]); if (k == iEnd) break; } }
+                        else o.AddRange(f);
+                    }
+                    c = cc;
+                }
+                segs = o;
+            }
+            return segs;
+        }
+        static int Perto(List<V> l, V p)
+        {
+            int bi = 0; double bd = double.MaxValue;
+            for (int i = 0; i < l.Count; i++) { double d = (l[i] - p).Len(); if (d < bd) { bd = d; bi = i; } }
+            return bi;
+        }
+        // quanto (px) a linha verdadeira 'lp' fica FORA do contorno ajustado (= o corte entra no desenho)
+        static double Corta(List<V> lp, List<V[]> segs)
+        {
+            List<V> poly = new List<V>();
+            foreach (V[] b in segs)
+            {
+                if (b.Length == 2) { poly.Add(b[0]); continue; }
+                for (int k = 0; k < 12; k++) poly.Add(Bez(b, k / 12.0));
+            }
+            int n = poly.Count; if (n < 3) return double.MaxValue;
+            double mx = 0;
+            int passo = Math.Max(1, lp.Count / 4000);
+            for (int i = 0; i < lp.Count; i += passo)
+            {
+                V p = lp[i];
+                if (Inside(p, poly)) continue;
+                double dm = double.MaxValue;
+                for (int j = 0, k = n - 1; j < n; k = j++)
+                {
+                    V a = poly[k], ab = poly[j] - a; double L2 = V.Dot(ab, ab);
+                    double t = L2 > 1e-12 ? V.Dot(p - a, ab) / L2 : 0; if (t < 0) t = 0; if (t > 1) t = 1;
+                    double d = (p - (a + ab * t)).Len(); if (d < dm) dm = d;
+                }
+                if (dm > mx) mx = dm;
+            }
+            return mx;
         }
         static bool Inside(V p, List<V> l)
         {

@@ -395,12 +395,17 @@ function Aviso-Atualizado {
         $av = Join-Path $PSScriptRoot 'AvisoAtualizado.ps1'
         if (-not (Test-Path -LiteralPath $av)) { return }
         # 05/12 02:08 (Pedro): o aviso tem de mostrar SEMPRE a versao (ex.: "Versao 3.3A"); antes so aceitava "3.3" e com a letra mostrava a data
-        $v = ''
+        # 06/12 03:15 (Pedro): o "instalado" dizia uma versao antiga -> a mais alta de todos os versao.txt
+        $v = ''; $vk = -1
         foreach ($vf in @((Join-Path $PSScriptRoot 'versao.txt'), 'C:\EASY\Dados\versao.txt', 'C:\EASY\GitHub\instalador-easy\versao.txt')) {
-            if (-not $v -and (Test-Path -LiteralPath $vf)) { try { $v = ([string](Get-Content -LiteralPath $vf -TotalCount 1)).Trim() } catch { } }
+            $s = ''; if (Test-Path -LiteralPath $vf) { try { $s = ([string](Get-Content -LiteralPath $vf -TotalCount 1)).Trim() } catch { } }
+            if ($s -match '^[vV]?(\d+)\.(\d+)([A-Za-z]?)') {
+                $k = [int64]$Matches[1] * 100000 + [int64]$Matches[2] * 100 + $(if ($Matches[3]) { [int][char]($Matches[3].ToUpper()) - 64 } else { 0 })
+                if ($k -gt $vk) { $vk = $k; $v = $s.TrimStart('v','V') }
+            }
         }
         $linha2 = if ($v) { 'Vers' + [char]0x00E3 + 'o ' + $v.ToUpper() } else { (Get-Date -f 'dd/MM/yyyy') }
-        $a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $av + '"'), '-Texto', 'Atualizado', '-Data', ('"' + $linha2 + '"'), '-Hora', ('"' + (Get-Date -f 'dd/MM/yyyy HH:mm') + '"'), '-Segundos', '10')
+        $a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $av + '"'), '-Texto', 'Atualizado', '-Data', ('"' + $linha2 + '"'), '-Hora', ('"' + (Get-Date -f 'dd/MM/yyyy HH:mm') + '"'), '-Segundos', '4')   # 06/12 02:18 (Pedro): menos tempo no ecra (era 10 s)
         if (-not (Get-Process CorelDRW -ErrorAction SilentlyContinue)) { $a += '-SemCorel' }
         Start-Process powershell.exe -WindowStyle Hidden -ArgumentList $a
     } catch { }

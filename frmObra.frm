@@ -197,9 +197,10 @@ Private Sub IniciarNovaFicha()
     nomes = Array("bMutoh", "bUv", "bDtf", "bCnc", "bXerox", "bEditar", "bNCanc")
     caps = Array("PRINT", "UV", "DTF", "CNC - LASER", "XEROX", "EDITAR", "Cancelar")
     mods = Array("", "UvArea", "DtfArea", "CncArea", "XrxArea", "", "")
-    bw2 = (cw - 28 - 6 * 6) / 7.6                 ' CNC - LASER e mais largo (1,6 botoes)
+    bw2 = (cw - 28 - 5 * 6) / 6.6   ' 06/12 (Pedro): sem o EDITAR (ja esta na janela FICHA DE SERVICO)                 ' CNC - LASER e mais largo (1,6 botoes)
     x = cx + 14
     For i = 0 To 6
+        If i = 5 Then GoTo ProxArea
         ativo = True
         If Len(mods(i)) > 0 Then ativo = AreaExiste(CStr(mods(i)))
         If i = 3 Then ativo = AreaExiste("CncArea") Or AreaExiste("LasArea")
@@ -230,6 +231,7 @@ Private Sub IniciarNovaFicha()
         End Select
         If i <= 4 And ativo Then mHovOk = mHovOk & ";" & nomes(i) & ";"
         x = x + IIf(i = 3, bw2 * 1.6, bw2) + 6
+ProxArea:
     Next i
 
     ' cartao 3: observacoes (opcional), por baixo das areas

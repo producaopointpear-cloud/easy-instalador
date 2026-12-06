@@ -189,6 +189,7 @@ Private Const TAM_LETRA As Single = 12.5  ' tamanho da letra da janela
 
 Private WithEvents mRsSel As MSForms.Label
 Private Const RS_W As Single = 87
+Private mModoPlanos As Boolean   ' 06/12: janela CONCLUSAO com um preview por plano
 Private Const RS_H As Single = 56
 Private Const RS_G As Single = 6
 Private Const RS_X0 As Single = 10
@@ -448,7 +449,7 @@ End Function
 Private Sub UserForm_Initialize()
     Dim lbl As MSForms.Label
     Cancelado = True
-    Me.Caption = "SERVI" & ChrW(199) & "OS"
+    Me.Caption = "CONCLUS" & ChrW(195) & "O"
     Me.Width = 690
     Me.Height = 440 + dy
 
@@ -781,6 +782,7 @@ End Function
 Public Sub AtualizarPreview(ByVal caminho As String)
     On Error Resume Next
     If Len(caminho) > 0 Then imgPrev.Picture = LoadPicture(caminho)
+    If mModoPlanos Then MontarMateriais: Me.Repaint: Exit Sub     ' 06/12: um bloco por plano (pode ter mudado o numero de planos)
     ' 05/12 19:10 (Pedro): com blocos por material o imgPrev esta escondido - refazer tambem a imagem de cada material
     Dim g As Long, im As Object, f As String
     For g = 1 To 6
@@ -1300,7 +1302,7 @@ Private Sub btnOk_Click()
         s = s & "Laminação mate" & vbLf
     End If
     If Len(s) = 0 And Len(ImpObjetos) = 0 Then
-        EditorLayout.EasyMsg "Escolha o material de cada objeto na janela do bleed (carregue em ""Anterior"").", vbExclamation, "SERVI" & ChrW(199) & "OS"
+        EditorLayout.EasyMsg "Escolha o material de cada objeto na janela do bleed (carregue em ""Anterior"").", vbExclamation, "CONCLUS" & ChrW(195) & "O"
         Exit Sub
     End If
     DataEntrega = Trim(txtEntrega.Text)
@@ -1314,12 +1316,12 @@ Private Sub btnOk_Click()
             On Error GoTo 0
         End If
         If Not okD Then
-            EditorLayout.EasyMsg "Escreva a data de entrega s" & ChrW(243) & " com n" & ChrW(250) & "meros, por exemplo 20112026 (ou deixe vazio).", vbExclamation, "SERVI" & ChrW(199) & "OS"
+            EditorLayout.EasyMsg "Escreva a data de entrega s" & ChrW(243) & " com n" & ChrW(250) & "meros, por exemplo 20112026 (ou deixe vazio).", vbExclamation, "CONCLUS" & ChrW(195) & "O"
             txtEntrega.SetFocus
             Exit Sub
         End If
         If dd < Date Then
-            EditorLayout.EasyMsg "A data de entrega n" & ChrW(227) & "o pode ser anterior a hoje (" & Format(Date, "dd/mm/yyyy") & ").", vbExclamation, "SERVI" & ChrW(199) & "OS"
+            EditorLayout.EasyMsg "A data de entrega n" & ChrW(227) & "o pode ser anterior a hoje (" & Format(Date, "dd/mm/yyyy") & ").", vbExclamation, "CONCLUS" & ChrW(195) & "O"
             txtEntrega.SetFocus
             Exit Sub
         End If
@@ -1330,7 +1332,7 @@ Private Sub btnOk_Click()
     hr = Replace(Trim(txtHora.Text), ":", "")
     If Len(hr) > 0 Then
         If Len(DataEntrega) = 0 Then
-            EditorLayout.EasyMsg "Escreva primeiro a data de entrega (a hora fica nesse dia).", vbExclamation, "SERVI" & ChrW(199) & "OS"
+            EditorLayout.EasyMsg "Escreva primeiro a data de entrega (a hora fica nesse dia).", vbExclamation, "CONCLUS" & ChrW(195) & "O"
             txtEntrega.SetFocus
             Exit Sub
         End If
@@ -1338,7 +1340,7 @@ Private Sub btnOk_Click()
         If Len(hr) = 1 Or Len(hr) = 2 Then hr = Right$("0" & hr, 2) & "00"
         If Len(hr) <> 4 Or Not IsNumeric(hr) Then hh = 99 Else hh = CLng(Left$(hr, 2)): mi = CLng(Right$(hr, 2))
         If hh > 23 Or mi > 59 Then
-            EditorLayout.EasyMsg "Escreva a hora de entrega s" & ChrW(243) & " com n" & ChrW(250) & "meros, por exemplo 1500 (15:00), ou deixe vazio.", vbExclamation, "SERVI" & ChrW(199) & "OS"
+            EditorLayout.EasyMsg "Escreva a hora de entrega s" & ChrW(243) & " com n" & ChrW(250) & "meros, por exemplo 1500 (15:00), ou deixe vazio.", vbExclamation, "CONCLUS" & ChrW(195) & "O"
             txtHora.SetFocus
             Exit Sub
         End If
@@ -1347,13 +1349,13 @@ Private Sub btnOk_Click()
     Cliente = UCase$(Trim(txtCliente.Text))
     DescTrabalho = Trim(txtDescTrab.Text)
     If Len(Cliente) = 0 Or Len(DescTrabalho) = 0 Then
-        EditorLayout.EasyMsg "Preencha o Cliente e a Descrição do trabalho antes de carregar Seguinte.", vbExclamation, "SERVI" & ChrW(199) & "OS"
+        EditorLayout.EasyMsg "Preencha o Cliente e a Descrição do trabalho antes de carregar Seguinte.", vbExclamation, "CONCLUS" & ChrW(195) & "O"
         If Len(Cliente) = 0 Then txtCliente.SetFocus Else txtDescTrab.SetFocus
         Exit Sub
     End If
     Responsavel = UCase$(Trim(txtResp.Text))
     If Len(Responsavel) = 0 Then
-        EditorLayout.EasyMsg "Preencha o Responsável (quem faz a ficha) antes de carregar Seguinte.", vbExclamation, "SERVI" & ChrW(199) & "OS"
+        EditorLayout.EasyMsg "Preencha o Responsável (quem faz a ficha) antes de carregar Seguinte.", vbExclamation, "CONCLUS" & ChrW(195) & "O"
         txtResp.SetFocus
         Exit Sub
     End If
@@ -1552,9 +1554,9 @@ Private Sub UserForm_Activate()
     Me.Zoom = ZOOM_FORM: Me.Width = 677: Me.Height = 634 + extra
     If Not mEscalada Then mEscalada = True: mK = FatorEcra(Me.Caption, 677)   ' monitores grandes: encolhe para o mesmo tamanho fisico
     If mK > 0 And mK < 0.97 Then Me.Zoom = CInt(ZOOM_FORM * mK): Me.Width = 677 * mK: Me.Height = (634 + extra) * mK
-    Me.Caption = "SERVI" & ChrW(199) & "OS"
+    Me.Caption = "CONCLUS" & ChrW(195) & "O"
     BarraAzul Me.Caption
-    BarraCriar Me, "SERVI" & ChrW(199) & "OS", True, ZOOM_FORM
+    BarraCriar Me, "CONCLUS" & ChrW(195) & "O", True, ZOOM_FORM
     On Error Resume Next
     With Me.Controls("tit_barra"): .TextAlign = 1: .Left = 16: .Width = .Width - 16: End With   ' titulo encostado a esquerda
     On Error GoTo 0
@@ -1654,6 +1656,7 @@ Private Sub MontarMateriais()
     Set pv = Nothing
     Set pv = Me.Controls("imgPrev")
     If pv Is Nothing Then Exit Sub
+    If MontarPlanos() Then Exit Sub         ' 06/12 (Pedro): um preview por plano
     MtLimpar
     ng = 0
     ng = SangriaMiras.NMateriais()
@@ -1704,6 +1707,200 @@ Private Sub MontarMateriais()
     MtObs x0, topo + hB + 12, wTot, baixo
 End Sub
 
+' ---------- 06/12/2026 (Pedro): janela CONCLUSAO ----------
+' Sai a parte de cima (cliente, data da ficha, descricao, entrega, hora, responsavel: ja estao na 1.a folha) e, em vez de
+' um preview com tudo, UM PREVIEW POR PLANO: os planos compridos (mais de 0,50 m) num preview largo cada um, os pequenos
+' lado a lado (3 por linha). Por baixo de cada um: material, quantos planos, medida, metros lineares, area e placas.
+' Ficam as observacoes, os quadrados do resumo e os botoes.
+
+' Esconde a parte de cima (so se cliente, descricao e responsavel ja estiverem preenchidos). Devolve onde ela comecava.
+Private Function TirarTopo() As Single
+    Dim nm As Variant, pf As Variant, c As Object, t0 As Single, lim As Single
+    On Error Resume Next
+    If Len(Trim$(txtCliente.Text)) = 0 Or Len(Trim$(txtDescTrab.Text)) = 0 Or Len(Trim$(txtResp.Text)) = 0 Then Exit Function
+    lim = imgPrev.Top - 2
+    t0 = 99999
+    For Each nm In Array("painelFT", "lblCli", "txtCliente", "lblDF", "lblDFv", "lblDT", "txtDescTrab", "lblDE", "txtEntrega", _
+                         "lblHora", "txtHora", "lblResp", "txtResp", "linFT")
+        For Each pf In Array("", "fx_", "bx_")
+            Set c = Nothing
+            Set c = Me.Controls(CStr(pf) & CStr(nm))
+            If Not c Is Nothing Then
+                If c.Top < t0 Then t0 = c.Top
+                c.Visible = False
+                c.TabStop = False
+            End If
+        Next pf
+    Next nm
+    If t0 > 99998 Then Exit Function
+    ' o que sobrar nessa faixa (setas das caixas, etc.)
+    For Each c In Me.Controls
+        If c.Visible Then
+            If c.Top >= t0 - 1 And c.Top + c.Height <= lim And Left$(c.Name, 4) <> "tit_" Then c.Visible = False
+        End If
+    Next c
+    TirarTopo = t0
+End Function
+
+' um cartao de plano: preview em cima e os textos por baixo
+Private Sub CartaoPlano(ByVal j As Long, ByVal g As Long, ByVal x As Single, ByVal y As Single, ByVal w As Single, ByVal h As Single, ByVal ih As Single)
+    Dim f As String, im As MSForms.Image, rp As Long, lg As Double, cp As Double, t As String, yt As Single, pl As String
+    On Error Resume Next
+    f = ImagemRedonda(w + 5, h + 5, 0, 0, 5, 5, 10, Me.BackColor, &HFFFFFF, &HFFFFFF)
+    If Len(f) > 0 Then NovaImagem "mt_f" & g, x, y, w + 5, h + 5, f
+    Set im = Nothing
+    Set im = Me.Controls.Add("Forms.Image.1", "mt_i" & g, True)
+    If Not im Is Nothing Then
+        im.Left = x + 6: im.Top = y + 6: im.Width = w - 12: im.Height = ih
+        im.BorderStyle = 1: im.BorderColor = &HD2D2D2: im.BackColor = &HFFFFFF: im.PictureSizeMode = 3
+        im.ControlTipText = "Clique para ver e editar o plano no Corel"
+        f = SangriaMiras.PagPrevI(j)
+        If Len(f) > 0 Then im.Picture = LoadPicture(f)
+        MtLigar g, im
+    End If
+    rp = SangriaMiras.PagRepI(j): lg = SangriaMiras.PagLargI(j): cp = SangriaMiras.PagCompI(j)
+    yt = y + 6 + ih + 6
+    MtLbl "mt_m" & g, x, yt, w, 15, "PLANO " & j & " " & ChrW(183) & " " & SangriaMiras.PagNomeI(j), 8.5, True, &H1A1A1A
+    MtLbl "mt_p" & g, x, yt + 15, w, 21, rp & IIf(rp = 1, " plano", " planos"), 14, True, &H3C3CD6
+    t = Format(lg, "0.00") & " x " & Format(cp, "0.00") & " m  " & ChrW(183) & "  " & Format(cp * rp, "0.00") & " m lineares"
+    MtLbl "mt_d" & g, x, yt + 36, w, 15, t, 9, False, &H404040
+    t = ChrW(193) & "rea ocupada: " & Format(lg * cp * rp, "0.00") & " m" & ChrW(178)
+    MtLbl "mt_a" & g, x, yt + 51, w, 15, t, 9, False, &H404040
+    pl = SangriaMiras.PagPlacaI(j)
+    If Len(pl) > 0 Then MtLbl "mt_l" & g, x, yt + 66, w, 15, "Placa " & pl, 9, True, &H404040
+End Sub
+
+Private Function MontarPlanos() As Boolean
+    Dim np As Long, j As Long, pv As Object, pn As Object, cd As Object, t0 As Single
+    Dim x0 As Single, topo As Single, wTot As Single, baixo As Single, zona As Single, gap As Single
+    Dim vis As Long, nL As Long, nS As Long, nLin As Long, tb As Single, rh As Single, ih As Single
+    Dim ws As Single, x As Single, y As Single, g As Long, k As Long, temPl As Boolean, yFim As Single
+    Dim yObs As Single, nLinha As Long, iLinha As Long, porL As Long
+    On Error Resume Next
+    np = 0
+    np = SangriaMiras.NPlanosPag()
+    If np < 1 Then Exit Function
+    Set pv = Nothing
+    Set pv = Me.Controls("imgPrev")
+    If pv Is Nothing Then Exit Function
+    mModoPlanos = True
+    MontarPlanos = True
+    SangriaMiras.LogJanela "conclusao: " & np & " planos"
+    MtLimpar
+    Me.Controls.Remove "mt_mais"
+    pv.Visible = False
+    MtEsconder "lblInfo": MtEsconder "imgLogo": MtEsconder "lblPlanoDim": MtEsconder "painelImp"
+    x0 = pv.Left: topo = pv.Top
+    wTot = 660 - x0
+    Set pn = Nothing
+    Set pn = Me.Controls("painelImp")
+    If Not pn Is Nothing Then wTot = (pn.Left + pn.Width) - x0
+    t0 = TirarTopo()
+    SangriaMiras.LogJanela "conclusao: topo escondido (" & t0 & ")"
+    If t0 > 0 And t0 < topo Then topo = t0
+    MtEsconder "fx_painelImp"
+    ' 06/12 01:20 (Pedro): os quadrados do resumo descem para junto dos botoes; observacoes mais baixas; o resto e preview
+    baixo = DescerResumo()
+    If baixo < topo + 200 Then baixo = topo + 300
+    yObs = baixo - 8 - 34 - 20                 ' etiqueta "Observacoes" + caixa de 34
+    zona = yObs - 8 - topo
+    If zona < 150 Then zona = 150
+    vis = np: If vis > 6 Then vis = 6
+    For j = 1 To vis
+        If PlanoLargo(j) Then nL = nL + 1 Else nS = nS + 1
+        If Len(SangriaMiras.PagPlacaI(j)) > 0 Then temPl = True
+    Next j
+    porL = 4                                   ' pequenos: ate 4 por linha, e a linha divide-se pelos que tem
+    nLin = nL + (nS + porL - 1) \ porL
+    If nLin < 1 Then nLin = 1
+    gap = 8
+    tb = 6 + 6 + 66 + IIf(temPl, 15, 0) + 6
+    rh = (zona - (nLin - 1) * gap) / nLin
+    ih = rh - tb
+    If ih < 36 Then ih = 36: rh = ih + tb
+    ws = (wTot - 2 * gap) / 3
+    y = topo: g = 0
+    ' 1.o os compridos (cada um na sua linha, preview largo)
+    For j = 1 To vis
+        If PlanoLargo(j) Then
+            g = g + 1
+            SangriaMiras.LogJanela "conclusao: plano " & j & " (largo) " & SangriaMiras.PagPrevI(j)
+            CartaoPlano j, g, x0, y, wTot, rh, ih
+            y = y + rh + gap
+        End If
+    Next j
+    ' depois os pequenos: cada linha ocupa a largura toda, dividida pelos planos dessa linha (2 -> metade cada, 4 -> um quarto)
+    k = 0
+    For j = 1 To vis
+        If Not PlanoLargo(j) Then
+            g = g + 1
+            iLinha = k \ porL
+            nLinha = nS - iLinha * porL: If nLinha > porL Then nLinha = porL
+            ws = (wTot - (nLinha - 1) * gap) / nLinha
+            x = x0 + (k Mod porL) * (ws + gap)
+            SangriaMiras.LogJanela "conclusao: plano " & j & " " & SangriaMiras.PagPrevI(j)
+            CartaoPlano j, g, x, y + iLinha * (rh + gap), ws, rh, ih
+            k = k + 1
+        End If
+    Next j
+    If np > vis Then MtLbl "mt_mais", x0, yObs - 14, wTot, 14, "(+" & (np - vis) & " planos)", 8, False, &H808080
+    ObsEmBaixo x0, yObs, wTot, 34
+    SangriaMiras.LogJanela "conclusao: janela montada"
+End Function
+
+' plano com preview largo (linha so dele): compridos (> 0,50 m) que nao sejam rotulos; os rotulos ficam sempre lado a lado
+Private Function PlanoLargo(ByVal j As Long) As Boolean
+    On Error Resume Next
+    PlanoLargo = (SangriaMiras.PagCompI(j) > 0.5 And Not SangriaMiras.PagRotI(j))
+End Function
+
+' Desce os quadrados do resumo (rs_...) para logo acima dos botoes. Devolve o topo deles (onde acaba a zona de cima).
+Private Function DescerResumo() As Single
+    Dim c As Object, tMin As Single, bMax As Single, lim As Single, d As Single, b As Object
+    On Error Resume Next
+    tMin = 99999: bMax = 0
+    For Each c In Me.Controls
+        If Left$(c.Name, 3) = "rs_" And c.Visible Then
+            If c.Top < tMin Then tMin = c.Top
+            If c.Top + c.Height > bMax Then bMax = c.Top + c.Height
+        End If
+    Next c
+    If tMin > 99998 Then DescerResumo = 0: Exit Function
+    Set b = Nothing
+    Set b = Me.Controls("pil_btnOk")
+    If b Is Nothing Then Set b = Me.Controls("btnOk")
+    If Not b Is Nothing Then lim = b.Top - 6 Else lim = bMax
+    d = lim - bMax
+    If d > 1 Then
+        For Each c In Me.Controls
+            If Left$(c.Name, 3) = "rs_" Then c.Top = c.Top + d
+        Next c
+        tMin = tMin + d
+    End If
+    DescerResumo = tMin
+End Function
+
+' Observacoes por baixo dos previews: etiqueta em T e caixa (com o fundo redondo) de altura h
+Private Sub ObsEmBaixo(ByVal x0 As Single, ByVal T As Single, ByVal w As Single, ByVal h As Single)
+    Dim lb As Object, bx As Object, tb As Object, fx As Object, dx As Single, dy2 As Single
+    On Error Resume Next
+    Set tb = Nothing
+    Set tb = Me.Controls("txtObs")
+    If tb Is Nothing Then Exit Sub
+    Set lb = Nothing
+    Set lb = Me.Controls("lblObs")
+    If Not lb Is Nothing Then
+        dx = (x0 + 2) - lb.Left: dy2 = T - lb.Top
+        lb.Left = lb.Left + dx: lb.Top = lb.Top + dy2
+        Set bx = Nothing
+        Set bx = Me.Controls("bx_lblObs")
+        If Not bx Is Nothing Then bx.Left = bx.Left + dx: bx.Top = bx.Top + dy2
+    End If
+    tb.Left = x0: tb.Top = T + 20: tb.Width = w: tb.Height = h
+    Set fx = Nothing
+    Set fx = Me.Controls("fx_txtObs")      ' fundo redondo da caixa: anda com ela (antes ficava no sitio antigo)
+    If Not fx Is Nothing Then fx.Left = tb.Left - 4: fx.Top = tb.Top - 3: fx.Width = tb.Width + 9: fx.Height = tb.Height + 8: fx.ZOrder 1
+End Sub
 ' Observacoes: logo acima dos cartoes do resumo (antes ficavam por cima deles)
 Private Sub MtObs(ByVal x0 As Single, ByVal T As Single, ByVal w As Single, ByVal baixo As Single)
     Dim lb As Object, bx As Object, tb As Object, h As Single, dx As Single, dy2 As Single

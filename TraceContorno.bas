@@ -15,10 +15,12 @@ Private Const APP_KEY As String = "CorelCutContour"
 Private Const DPI_BASE As Long = 400             ' 400 dpi = 0,064 mm por pixel (definicao do contorno)
 Private Const PX_MIN As Long = 800
 Private Const PX_MAX As Long = 7500
-Private Const ROUND_MM As Double = 0.15          ' raio minimo nos cantos interiores (0,5 mm: mantem o detalhe das folhas)
+Private Const ROUND_MM As Double = 0.5           ' raio minimo nos cantos interiores. 06/12 (Pedro): 0,15 fazia lacos nos cantos apertados (bico)
 Private Const NOME_PREV As String = "TRACE PREVIEW"
 Public EditarSoObjeto As Boolean ' 05/12 19:40: True = editar UM objeto (frmObra pede para agrupar antes do OK)
-Public PreviewBleedMm As Double   ' >0: o preview mostra a imagem ja com bleed (corte ao tamanho real)
+Public PreviewBleedMm As Double   ' (ja nao e usado no calculo: o corte e sempre da imagem REAL, sem bleed)
+Public PreviewBlApMm As Double    ' 06/12 (Pedro): bleed que JA esta aplicado a imagem no desenho (0 = imagem real)
+Public PreviewCantoBl As Boolean  ' esse bleed e "esquerda e baixo"
 Private Const NOME_MANUAL As String = "EASY_MANUAL"
 Public TraceManual As Boolean     ' True: o utilizador editou os nos a mao; o contorno final e a curva guardada (CopiaManual / TomarManual)
 Private mPrevCurva As Shape, mPrevMarcas As Shape, mManualShp As Shape
@@ -129,15 +131,46 @@ Private Function PrepararPng(ByVal src As Shape) As Boolean
     If hpx < 10 Then hpx = 10
     mPng = Environ$("TEMP") & "\trace_" & Format(Now, "yyyymmdd_hhnnss") & ".png"
     mTxt = Left$(mPng, Len(mPng) - 4) & ".txt"
-    src.CreateSelection
-    Set ef = doc.ExportBitmap(mPng, cdrPNG, cdrSelection, cdrRGBColorImage, wpx, hpx, dpi, dpi, _
-                              cdrNormalAntiAliasing, False, True, False, False, cdrCompressionNone)
-    ef.Finish
+    ' 06/12 17:55 (Pedro): separar de vez a imagem e o corte. A imagem e copiada SOZINHA para um documento
+    ' temporario, numa pagina com a medida exata do objeto, e exporta-se a PAGINA. Assim o PNG corresponde
+    ' sempre ao retangulo mBX/mBY/mBW/mBH (a linha nao fica descentrada) e nada mais do desenho entra no calculo.
+    ' O helper faz a silhueta (tudo o que nao e transparente = preto) e tira o contorno dela.
+    If Not ExportarNaPagina(doc, src, wpx, hpx, dpi) Then
+        On Error Resume Next
+        doc.Activate
+        On Error GoTo Erro
+        src.CreateSelection
+        Set ef = doc.ExportBitmap(mPng, cdrPNG, cdrSelection, cdrRGBColorImage, wpx, hpx, dpi, dpi, _
+                                  cdrNormalAntiAliasing, False, True, False, False, cdrCompressionNone)
+        ef.Finish
+    End If
     PrepararPng = (Len(Dir(mPng)) > 0)
     If Not PrepararPng Then mErro = "Nao consegui exportar a imagem."
     Exit Function
 Erro:
     mErro = "Exportar: " & Err.Description
+End Function
+
+' copia so a imagem para um documento novo, pagina = medida exata do objeto, e exporta a pagina (transparente)
+Private Function ExportarNaPagina(ByVal doc As Document, ByVal src As Shape, ByVal wpx As Long, ByVal hpx As Long, ByVal dpi As Double) As Boolean
+    Dim td As Document, pg As Page, cp As Shape, ef As ExportFilter
+    On Error GoTo Falhou
+    Set td = CreateDocument
+    td.Unit = cdrMillimeter
+    Set pg = td.Pages(1)
+    pg.SetSize mBW, mBH
+    Set cp = src.CopyToLayer(td.ActiveLayer)
+    If cp Is Nothing Then GoTo Falhou
+    cp.SetBoundingBox pg.LeftX, pg.BottomY, mBW, mBH, False
+    Set ef = td.ExportBitmap(mPng, cdrPNG, cdrCurrentPage, cdrRGBColorImage, wpx, hpx, dpi, dpi, _
+                             cdrNormalAntiAliasing, False, True, False, False, cdrCompressionNone)
+    ef.Finish
+    ExportarNaPagina = (Len(Dir(mPng)) > 0)
+Falhou:
+    On Error Resume Next
+    If Not td Is Nothing Then td.Dirty = False: td.Close
+    doc.Activate
+    doc.Unit = cdrMillimeter
 End Function
 
 ' corre o helper (PowerShell). Devolve "" se correu
@@ -392,17 +425,13 @@ Public Sub PreviewDesenhar(ByVal src As Shape, ByVal lead As Double, ByVal tol A
     ' o que nela esta (o helper recebia uma imagem vazia: "O parametro nao e valido").
     Dim blp As Shape, bx As Double, by As Double, bw As Double, bh As Double
     Dim trSrc As Shape, trLead As Double
+    ' 06/12 (Pedro): o corte e SEMPRE o da imagem REAL (medida antes do bleed). O bleed e outra coisa
+    ' (pode esticar sem proporcao) e nao entra no calculo do corte.
     Set trSrc = src: trLead = lead
-    If PreviewBleedMm > 0 Then
+    If PreviewBlApMm > 0 Then
         On Error Resume Next
-        src.GetBoundingBox bx, by, bw, bh, False
-        Set blp = src.Duplicate(0, 0)
-        If Not blp Is Nothing Then
-            blp.SetSizeEx bx + bw / 2, by + bh / 2, bw + 2 * PreviewBleedMm, bh + 2 * PreviewBleedMm
-            ' o corte e calculado na imagem JA CRESCIDA (como vai impressa) e recua a medida do bleed para dentro
-            ' - igual ao corte final (SangriaMiras: refCnt esticado, LeadDe - bleed)
-            Set trSrc = blp: trLead = lead - PreviewBleedMm
-        End If
+        Set blp = CopiaReal(src, PreviewBlApMm, PreviewCantoBl, 3)
+        If Not blp Is Nothing Then Set trSrc = blp
         Err.Clear
         On Error GoTo Erro
         doc.Unit = cdrMillimeter
@@ -421,6 +450,11 @@ Public Sub PreviewDesenhar(ByVal src As Shape, ByVal lead As Double, ByVal tol A
         LimparPreview
         GoTo Fim
     End If
+    ' 06/12 (Pedro): o preview MOSTRA a imagem aumentada com o bleed (a mesma imagem, so esticada, sem efeitos),
+    ' por baixo da linha - igual ao que vai impresso. O corte continua a ser o da imagem real (calculado acima).
+    ' 06/12 (Pedro): o Trace e SO o corte, sobre a imagem real (uma so imagem). O bleed ve-se depois, no preview.
+    ' 06/12 17:20 (Pedro): no Trace quer VER a imagem esticada com o bleed (a linha continua a ser da imagem real)
+    If PreviewBlApMm <= 0 And PreviewBleedMm > 0 Then MostrarBleedPreview src, lyr, s
     mx = mBW: If mBH > mx Then mx = mBH
     lw = 0.35
     h = mx / 1800: If h < 0.12 Then h = 0.12
@@ -450,6 +484,28 @@ Fim:
     On Error Resume Next
     If Not blp Is Nothing Then blp.Delete          ' nunca deixa a copia esticada no desenho
     doc.Unit = un
+End Sub
+
+' 06/12 (Pedro): copia da imagem aumentada PreviewBleedMm para cada lado (esticada, como na impressao; com
+' "esquerda e baixo" cresce o bleed a esquerda e em baixo e 3 mm a direita e em cima). Fica na camada do preview
+' (nao imprime, apaga-se com o preview), bloqueada e por baixo da linha magenta.
+Private Sub MostrarBleedPreview(ByVal src As Shape, ByVal lyr As Layer, ByVal linha As Shape)
+    Dim d As Shape, x As Double, y As Double, w As Double, h As Double, l As Double, r As Double
+    On Error GoTo Fim
+    If Not SoImagem(src) Then Exit Sub
+    src.GetBoundingBox x, y, w, h, False
+    l = PreviewBleedMm: r = PreviewBleedMm
+    If PreviewCantoBl Then r = 3
+    Set d = src.Duplicate(0, 0)
+    d.MoveToLayer lyr
+    d.SetBoundingBox x - l, y - l, w + l + r, h + l + r, False
+    d.OrderBackOf linha
+    d.Locked = True
+    ' 06/12 17:20 (Pedro): ve-se so a imagem esticada (por cima da real, debaixo da linha), sem transparencia
+    Exit Sub
+Fim:
+    On Error Resume Next
+    If Not d Is Nothing Then d.Delete
 End Sub
 
 ' enquadra o objeto na janela do Corel e guarda a vista para repor depois
@@ -778,7 +834,18 @@ Private Sub GuardarManual(ByVal src As Shape)
     lyr.Printable = False
     lyr.Visible = False
     sh.GetBoundingBox x1, y1, w1, h1, False
-    src.GetBoundingBox x2, y2, w2, h2, False
+    ' 06/12 (Pedro): o desvio e medido a imagem REAL (sem o bleed ja aplicado), a mesma referencia que o corte
+    ' final usa (ContornoReal). Medir a imagem com bleed deixava a linha editada a mao fora do sitio ("torta").
+    Dim rc As Shape
+    On Error Resume Next
+    Set rc = CopiaReal(src, PreviewBlApMm, PreviewCantoBl, 3)
+    On Error GoTo Fim
+    If rc Is Nothing Then
+        src.GetBoundingBox x2, y2, w2, h2, False
+    Else
+        rc.GetBoundingBox x2, y2, w2, h2, False
+        rc.Delete
+    End If
     mManDx = (x1 + w1 / 2) - (x2 + w2 / 2): mManDy = (y1 + h1 / 2) - (y2 + h2 / 2)
     Set mManualShp = sh
     TraceManual = True
@@ -852,7 +919,40 @@ Fim:
     LimparPreview
     LimparCache
     PreviewBleedMm = 0          ' so vale para esta janela (o botao CutContour da barra nao tem bleed)
+    PreviewBlApMm = 0: PreviewCantoBl = False
     ReporVista
+End Function
+
+' --------------------------------------------------------------------------
+' 06/12 (Pedro): IMAGEM REAL para o corte. Se a imagem do desenho ja tem bleed aplicado ('blAp' mm, esticada sem
+' proporcao), devolve uma copia temporaria com a medida e o sitio da imagem REAL (antes do bleed); quem chama apaga-a.
+' Bleed normal: blAp em cada lado. "Esquerda e baixo": blAp a esquerda e em baixo + 'exR' mm a direita e em cima.
+' Devolve Nothing quando nao ha bleed aplicado ou nao e so imagem (usa-se o proprio objeto).
+' --------------------------------------------------------------------------
+Public Function CopiaReal(ByVal src As Shape, ByVal blAp As Double, ByVal canto As Boolean, ByVal exR As Double) As Shape
+    Dim d As Shape, x As Double, y As Double, w As Double, h As Double, un As cdrUnit
+    Dim l As Double, r As Double, b As Double, t As Double
+    On Error GoTo Fim
+    If blAp <= 0 Then Exit Function
+    If Not SoImagem(src) Then Exit Function
+    un = ActiveDocument.Unit: ActiveDocument.Unit = cdrMillimeter
+    src.GetBoundingBox x, y, w, h, False
+    If canto Then
+        l = blAp: b = blAp: r = exR: t = exR
+    Else
+        l = blAp: b = blAp: r = blAp: t = blAp
+    End If
+    If w - l - r > 0.5 And h - b - t > 0.5 Then
+        Set d = src.Duplicate(0, 0)
+        d.SetBoundingBox x + l, y + b, w - l - r, h - b - t, False
+        Set CopiaReal = d
+    End If
+    ActiveDocument.Unit = un
+    Exit Function
+Fim:
+    On Error Resume Next
+    If Not d Is Nothing Then d.Delete
+    ActiveDocument.Unit = un
 End Function
 
 ' --------------------------------------------------------------------------

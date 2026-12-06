@@ -156,6 +156,7 @@ Private mPrevCutKey As String, mPrevCutCrv As Curve     ' linha de corte do prev
 ' True: cada objeto tem o seu plano numa pagina propria e o seu PDF (com as suas repeticoes no RIP). False: comportamento antigo (planos empilhados numa so pagina / um so PDF)
 Private Const PLANOS_SEPARADOS As Boolean = True
 Private mFcThumb() As String, mFcDim() As String, mFcMat As String, mFcN As Long   ' imagens/medidas das pecas da ficha (todas)
+Private mPrevFicha As String   ' 06/12: copia da imagem que a janela SERVICOS mostrou PARA ESTA ficha (vai para o EasyPrint)
 Private mPrevPag() As String, mPrevPagN As Long      ' preview de CADA plano (a ficha mostra todos)
 Private mPcShp As Collection, mHdBar As Shape          ' pecas desenhadas na ficha e barra do cabecalho (a ficha CNC LASER muda-os)
 ' Resolucao (pixeis do lado maior) das imagens da ficha final: mais baixo = ficha mais rapida (a ficha mostra o rolo a ~180 mm e cada peca a ~60 mm)
@@ -210,6 +211,8 @@ Private mVin() As String, mLam() As String   ' impressao de cada objeto (janela 
 ' Materiais DIFERENTES do trabalho (vinil + laminacao): cada material tem os seus planos e o seu PDF
 Private mMatN As Long, mMatK() As String, mMatNm() As String
 Private mMatPl() As Long, mMatComp() As Double, mMatLarg() As Double, mMatPrev() As String
+' 06/12 (Pedro, janela CONCLUSAO): um preview por PLANO (pagina de impressao), com material, planos, area e placas
+Private mPgN As Long, mPgObj() As Long, mPgRep() As Long, mPgW() As Double, mPgH() As Double, mPgPrev() As String, mPgMat() As String, mPgPl() As String
 Private mRots() As Boolean      ' True = objeto de rotulos: folha so dele, plano curto (50 cm, cresce ate 90) e repeticoes
 Private mCapO() As Double       ' comprimento maximo do plano de cada objeto (mm); 0 = o normal
 Private mBleedSolto As ShapeRange   ' 01/12: fundos de bleed feitos para uma FORMA SOLTA (nao agrupada): tem de ir com ela
@@ -542,7 +545,7 @@ Private Function CampoTxt(ByVal t As String, ByVal pasta As String, ByVal campo 
     If LCase$(campo) = "cliente" And InStr(k, " - ") > 0 Then CampoTxt = Trim$(Mid$(k, InStr(k, " - ") + 3))
 End Function
 
-' "pasta|T-xxx|cliente|trabalho|entrega|quem" por linha, os mais antigos primeiro
+' "pasta|T-xxx|cliente|trabalho|entrega|quem|data" por linha, o mais recente primeiro
 Public Function PedidosLista() As String
     Dim raiz As String, p As String, d As String, nomes As New Collection, v As Variant, r As String, pa As String, e As String
     Dim pf As Variant, tx As String, t0 As Double, t1 As Double, i As Long
@@ -569,7 +572,7 @@ Public Function PedidosLista() As String
         tx = LerTextoUtf8(pa & "\pedido.txt")             ' uma so leitura por pedido
         If PedSim(CampoTxt(tx, pa, "enviado")) Then ok.Add CStr(v): txs.Add tx
     Next v
-    ' a tabela mostra 8 linhas: ficam os 8 mais recentes (os P-xxx novos aparecem sempre), os mais antigos primeiro
+    ' a tabela mostra 8 linhas: ficam os 8 mais recentes (os P-xxx novos aparecem sempre), o mais recente primeiro
     For Each v In ok
         i = i + 1
         If i > ok.Count - 8 Then
@@ -577,8 +580,9 @@ Public Function PedidosLista() As String
             tx = txs(i)
             e = CampoTxt(tx, pa, "entrega")
             If Len(CampoTxt(tx, pa, "hora")) > 0 Then e = Trim$(e & " " & CampoTxt(tx, pa, "hora"))
-            r = r & pa & "|" & CampoTxt(tx, pa, "pedido") & "|" & CampoTxt(tx, pa, "cliente") & "|" & _
-                CampoTxt(tx, pa, "trabalho") & "|" & e & "|" & CampoTxt(tx, pa, "quem") & "|" & DataPedido(CampoTxt(tx, pa, "data")) & vbLf
+            ' 05/12 22:55 (Pedro): o mais recente em CIMA (cada pedido entra a frente dos anteriores)
+            r = pa & "|" & CampoTxt(tx, pa, "pedido") & "|" & CampoTxt(tx, pa, "cliente") & "|" & _
+                CampoTxt(tx, pa, "trabalho") & "|" & e & "|" & CampoTxt(tx, pa, "quem") & "|" & DataPedido(CampoTxt(tx, pa, "data")) & vbLf & r
         End If
     Next v
     If Len(r) > 0 Then r = Left$(r, Len(r) - 1)
@@ -1216,7 +1220,7 @@ Private Sub Executar(ByVal modo As Long, ByVal planif As Boolean)
     ' Ao planificar, trabalha em cópias: os grupos originais ficam na página 1
     mDuplicados = planif
     mContAtivo = False
-    mRepet = 0: mMatN = 0      ' lista de materiais do trabalho feita de novo
+    mRepet = 0: mMatN = 0: mPgN = 0      ' lista de materiais (e de planos) do trabalho feita de novo
     If planif Then
         Dim copias As New Collection, orig As Shape
         Set mOrig = alvos
@@ -1618,7 +1622,8 @@ Reiniciar:
                 End If
                 If f.PedirTrace Then
                     trT = f.TraceTol: trL = f.TraceLead
-                    TraceContorno.PreviewBleedMm = f.Sangria
+                    TraceContorno.PreviewBleedMm = f.Sangria      ' 06/12 (Pedro): o preview do Trace mostra a imagem aumentada
+                    TraceContorno.PreviewBlApMm = BlApDe(mPrevIdx): TraceContorno.PreviewCantoBl = f.BleedCanto   ' 06/12: corte da imagem REAL
                     If TraceAjustar(trT, trL) Then
                         f.TraceTol = trT
                         GuardarManualObj mPrevIdx
@@ -2197,7 +2202,7 @@ Private Function AplicarSangriaEMiras(ByVal alvos As Collection, ByVal modo As L
             Dim exC As Double
             exC = SANGRIA_NORMAL: If BlApDe(idx) > 0 Then exC = 0
             If TraceContorno.SoImagem(s) Then
-                CrescerCanto s, sa, False, exC
+                CrescerCanto s, sa, False, exC     ' 06/12 (Pedro): UMA so imagem, esticada (o corte ja foi feito na imagem real)
             ElseIf modo = MODO_PROPORCIONAL Then
                 CrescerCanto s, sa, True, exC
             Else
@@ -2210,6 +2215,8 @@ Private Function AplicarSangriaEMiras(ByVal alvos As Collection, ByVal modo As L
             LogServico "bleed " & Format(mSangria, "0.#") & " mm esquerda e baixo + " & SANGRIA_NORMAL & " mm direita e cima: " & Format(w, "0") & "x" & Format(h, "0") & _
                        " -> " & Format(w + sa + exC, "0") & "x" & Format(h + sa + exC, "0")
         ElseIf sa <> 0 And TraceContorno.SoImagem(s) Then
+            ' 06/12 (Pedro): UMA so imagem, esticada 'sa' mm para cada lado (sem proporcao). O corte e calculado
+            ' antes, na imagem real (mOrig), e nao mexe com o bleed.
             s.SetSizeEx cx, cy, w + 2 * sa, h + 2 * sa
             feito = True
             LogServico "bleed " & Format(mSangria, "0.#") & " mm: imagem esticada " & Format(w, "0") & "x" & Format(h, "0") & _
@@ -2607,22 +2614,11 @@ Private Sub CortesNoRolo()
                         ' Imagem so com bleed: o print leva a imagem esticada (+bleed em cada lado). O contorno e calculado nessa
                         ' imagem tal como vai impressa (copia temporaria com o mesmo tamanho) e recua o bleed, para ficar no sitio da
                         ' imagem real e alinhado com ela (sem fator de escala nem desvio).
-                        Dim refCnt As Shape, refBz As Double, rfx As Double, rfy As Double, rfw As Double, rfh As Double
-                        Set refCnt = mOrig(i): refBz = 0
+                        ' 06/12 (Pedro): o corte e SEMPRE o contorno da imagem REAL (medida antes do bleed), com o lead pedido.
+                        ' O bleed (imagem esticada, mesmo sem proporcao) e outra coisa e nao entra no calculo do corte.
                         On Error Resume Next
-                        ' Corte = contorno da imagem JA CRESCIDA (como vai impressa), recuado a medida do bleed para dentro.
-                        If mLista(i) > 0 And Not CantoDe(i) Then
-                            If TraceContorno.SoImagem(mOrig(i)) Then
-                                Set refCnt = mOrig(i).Duplicate(0, 0)
-                                refCnt.GetBoundingBox rfx, rfy, rfw, rfh, False
-                                refCnt.SetSizeEx rfx + rfw / 2, rfy + rfh / 2, rfw + 2 * mLista(i), rfh + 2 * mLista(i)
-                                refBz = mLista(i)
-                            End If
-                        End If
-                        On Error Resume Next
-                        Set cont(i) = ContornoObj(i, refCnt, LeadDe(i) - refBz, lyr, TraceTolDe(i))   ' recua o bleed (igual ao preview do Trace)
-                        If Not cont(i) Is Nothing Then OfsContorno cont(i), refCnt, ofx(i), ofy(i), 1, 1
-                        If refBz > 0 Then refCnt.Delete
+                        Set cont(i) = ContornoReal(i, mOrig(i), LeadDe(i), lyr, TraceTolDe(i))
+                        If Not cont(i) Is Nothing Then OfsContorno cont(i), mOrig(i), ofx(i), ofy(i), 1, 1
                     End If
                 End If
                 eP = 1
@@ -2846,7 +2842,7 @@ Private Function PorBleedECorteReal(ByVal idx As Long, ByVal sang As Double, ByV
     ' 1.o a linha de corte, calculada sobre o objeto SEM o bleed novo
     If temCorte And Not TemLinhaCorte(s) Then
         Set lc = Nothing
-        If corte = "C" Then Set lc = ContornoObj(idx, s, lead, lyr)
+        If corte = "C" Then Set lc = ContornoReal(idx, s, lead, lyr)     ' 06/12: imagem REAL (sem o bleed ja aplicado)
         If lc Is Nothing Then
             s.GetBoundingBox x, y, w, h, False
             Set lc = lyr.CreateRectangle(x, y + h, x + w, y)
@@ -2864,6 +2860,12 @@ Private Function PorBleedECorteReal(ByVal idx As Long, ByVal sang As Double, ByV
     If Abs(d) > 0.001 Then
         s.GetBoundingBox x, y, w, h, False
         cx = x + w / 2: cy = y + h / 2
+        If TraceContorno.SoImagem(s) And BlApDe(idx) <= 0 Then
+            ' 06/12 (Pedro): imagem - o desenho fica SEMPRE com a medida real (o corte faz-se nela). O bleed so e
+            ' aplicado nas copias dos planos, no fim; nunca na imagem original (senao o ficheiro ficava com a imagem esticada).
+            LogServico "editar no Corel: imagem fica real (o bleed de " & Format(sang, "0.#") & " mm so vai nos planos)"
+            Exit Function
+        End If
         If PrevCanto Then
             Dim exE As Double
             exE = SANGRIA_NORMAL: If BlApDe(idx) > 0 Then exE = 0      ' os 3 mm da direita e de cima so na 1.a vez
@@ -3113,7 +3115,7 @@ Public Function PreviewObjeto(ByVal sang As Double, ByVal corte As String, ByVal
     Set lyr = d.Layer
     If sang <> 0 And PrevCanto Then
         If TraceContorno.SoImagem(d) Then
-            CrescerCanto d, sang, False
+            CrescerCanto d, sang, False     ' 06/12 (Pedro): uma so imagem, esticada
         ElseIf mPrevModo = MODO_PROPORCIONAL Then
             CrescerCanto d, sang, True
         Else
@@ -3121,7 +3123,10 @@ Public Function PreviewObjeto(ByVal sang As Double, ByVal corte As String, ByVal
             CrescerCantoVet d, sang, SANGRIA_NORMAL      ' 01/12 18:57: vetores - o miolo nao mexe
         End If
     ElseIf sang <> 0 Then
-        If mPrevModo = MODO_PROPORCIONAL Then
+        If TraceContorno.SoImagem(d) And mPrevModo <> MODO_PROPORCIONAL Then
+            ' 06/12 (Pedro): igual ao trabalho - UMA so imagem, esticada (o corte e o da imagem real, calculado antes)
+            d.SetSizeEx cx, cy, w + 2 * sang, h + 2 * sang
+        ElseIf mPrevModo = MODO_PROPORCIONAL Then
             f = (w + 2 * sang) / w
             If (h + 2 * sang) / h > f Then f = (h + 2 * sang) / h
             d.SetSizeEx cx, cy, w * f, h * f
@@ -3163,7 +3168,7 @@ Public Function PreviewObjeto(ByVal sang As Double, ByVal corte As String, ByVal
             If Not man And ck = mPrevCutKey And Not mPrevCutCrv Is Nothing Then
                 Set lc = lyr.CreateCurve(mPrevCutCrv)
             Else
-                Set lc = ContornoObj(mPrevIdx, s, lead, lyr)
+                Set lc = ContornoReal(mPrevIdx, s, lead, lyr)     ' 06/12: igual ao trabalho final (imagem real)
                 Set mPrevCutCrv = Nothing: mPrevCutKey = ""
                 If Not lc Is Nothing And Not man Then If lc.Type = cdrCurveShape Then Set mPrevCutCrv = lc.Curve.GetCopy: mPrevCutKey = ck
             End If
@@ -3172,7 +3177,8 @@ Public Function PreviewObjeto(ByVal sang As Double, ByVal corte As String, ByVal
         LinhaCorte lc
         If Not mManterPrev Then
             ' 01/12 (Pedro): o corte tem de se VER no preview pequeno - linha mais grossa (~3 pixeis) e cor magenta
-            lc.Outline.SetProperties lwV
+            ' 06/12 17:30 (Pedro): contorno (Trace) com linha fina (~1,5 pixeis) - a grossa tapava as folhas finas a magenta
+            If corte = "C" Then lc.Outline.SetProperties lwV / 2 Else lc.Outline.SetProperties lwV
             lc.Outline.Color.RGBAssign 236, 0, 140
         End If
         lc.OrderToFront
@@ -3365,6 +3371,11 @@ Private Function PlanificarPecas(ByVal pecas As Collection) As String
     Dim ux0 As Double, uy0 As Double, ux1 As Double, uy1 As Double, g2 As Boolean, d2 As Double, algCont As Boolean, algLinha As Boolean
     Dim escP As Long, mxL As Double
     ReDim rotd(1 To n)
+    ' 06/12 (Pedro): rotulos - as repeticoes sao pela medida do CORTE (imagem real), nao pela do bleed.
+    ' insL/insR/insT/insB = quanto o bleed passa para fora do corte em cada lado (as pecas arrumam-se pelo corte
+    ' e o bleed de cada uma pode ir para o espaco entre elas)
+    Dim insL() As Double, insR() As Double, insT() As Double, insB() As Double, iob As Long, bA As Double, bB As Double, tq As Double
+    ReDim insL(1 To n): ReDim insR(1 To n): ReDim insT(1 To n): ReDim insB(1 To n)
     mPlOk = False: mPlN = 0
     mPlNPag = 0
     ReDim mPlPgW(1 To n + 1): ReDim mPlPgH(1 To n + 1): ReDim mPlPagina(1 To n + 1): ReDim mPlEsc(1 To n + 1): ReDim mPlIdx(1 To n + 1)
@@ -3413,6 +3424,25 @@ Private Function PlanificarPecas(ByVal pecas As Collection) As String
                     shp(i).GetBoundingBox x, y, w, h, False
                 End If
                 pw(i) = w: ph(i) = h
+                iob = ObjDe(i)
+                If RotOn(iob) Then
+                    On Error Resume Next
+                    bA = mLista(iob): bB = bA
+                    If CantoDe(iob) Then bB = SANGRIA_NORMAL        ' esq./baixo: bA a esquerda e em baixo, 3 mm a direita e em cima
+                    If CorteDe(iob) = "C" And LeadDe(iob) > 0 Then bA = bA - LeadDe(iob): bB = bB - LeadDe(iob)
+                    If bA < 0 Then bA = 0
+                    If bB < 0 Then bB = 0
+                    On Error GoTo 0
+                    insL(i) = bA: insB(i) = bA: insR(i) = bB: insT(i) = bB
+                    If rotd(i) Then           ' rodou 90 (sentido contrario aos ponteiros): esq.->baixo, baixo->dir., dir.->cima, cima->esq.
+                        tq = insL(i): insL(i) = insT(i): insT(i) = insR(i): insR(i) = insB(i): insB(i) = tq
+                    End If
+                    If pw(i) - insL(i) - insR(i) > 1 And ph(i) - insT(i) - insB(i) > 1 Then
+                        pw(i) = pw(i) - insL(i) - insR(i): ph(i) = ph(i) - insT(i) - insB(i)
+                    Else
+                        insL(i) = 0: insR(i) = 0: insT(i) = 0: insB(i) = 0
+                    End If
+                End If
             End If
         Next i
     End If
@@ -3462,7 +3492,7 @@ Private Function PlanificarPecas(ByVal pecas As Collection) As String
                     colocado = False
                     If nFilas > 0 Then
                         For j = 1 To nFilas
-                            If filaUsado(j) + AfastX() + pw(T) <= util + 0.001 Then
+                            If filaUsado(j) + AfastX() + pw(T) <= util - insL(T) - insR(T) + 0.001 Then
                                 px(T) = filaUsado(j) + AfastX()
                                 py(T) = filaY(j)
                                 filaUsado(j) = px(T) + pw(T)
@@ -3475,7 +3505,7 @@ Private Function PlanificarPecas(ByVal pecas As Collection) As String
                         If nFilas = 0 Then
                             nPl = nPl + 1: planAtual = nPl
                             nFilas = 1: filaY(1) = 0
-                        ElseIf filaY(nFilas) + filaH(nFilas) + AfastY() + ph(T) > MaxPl(ObjDe(T)) + 0.001 Then
+                        ElseIf filaY(nFilas) + filaH(nFilas) + AfastY() + ph(T) > MaxPl(ObjDe(T)) - insT(T) - insB(T) + 0.001 Then
                             nPl = nPl + 1: planAtual = nPl
                             nFilas = 1: filaY(1) = 0
                         Else
@@ -3487,6 +3517,14 @@ Private Function PlanificarPecas(ByVal pecas As Collection) As String
                         px(T) = 0: py(T) = filaY(nFilas)
                     End If
                     pl(T) = planAtual
+                End If
+            Next i
+            ' 06/12: rotulos arrumados pelo corte -> volta a caixa inteira (com o bleed) para o resto (pagina, mover a peca)
+            For i = 1 To m
+                T = idx(i)
+                If insL(T) + insR(T) + insT(T) + insB(T) > 0 Then
+                    px(T) = px(T) - insL(T): py(T) = py(T) - insT(T)      ' o bleed do 1.o pode ficar antes do 0 (a pagina acompanha)
+                    pw(T) = pw(T) + insL(T) + insR(T): ph(T) = ph(T) + insT(T) + insB(T)
                 End If
             Next i
             For i = 1 To m
@@ -4548,6 +4586,18 @@ Private Sub PerguntarFolha()
     LogServico "passo: janela da ficha"
     Dim pvJ As String: pvJ = PreviewJanela()
     LogServico "preview da janela da ficha: " & IIf(Len(pvJ) = 0, "VAZIO", pvJ) & " planos=" & mPrevPagN
+    ' 06/12 (Pedro: ficha 0297 ficou com o desenho de outro trabalho): guarda JA uma copia da imagem DESTE trabalho
+    mPrevFicha = ""
+    If Len(pvJ) > 0 Then
+        If Len(Dir(pvJ)) > 0 Then
+            On Error Resume Next
+            Kill Environ("TEMP") & "\ep_prev_ficha_janela.jpg"
+            Err.Clear: FileCopy pvJ, Environ("TEMP") & "\ep_prev_ficha_janela.jpg"
+            If Err.Number = 0 Then mPrevFicha = Environ("TEMP") & "\ep_prev_ficha_janela.jpg"
+            Err.Clear
+            On Error GoTo 0
+        End If
+    End If
     f.Preparar pvJ, "Servi" & ChrW(231) & "o n.º " & mNumero
     LogServico "passo: janela preparada"
     If Len(mInfoImp) > 0 Then f.DefinirResumo mResRolo, mResLg, mResTot, mResTot, mResAreaP, mApr, CLng(mEscala): f.DefinirPlacasM2 ListaPlacasM2()
@@ -5310,20 +5360,17 @@ Private Sub EnviarPreviews(ByVal orig As Document, ByVal num As String)
     ' envia SEMPRE a imagem que a janela SERVICOS ja mostrou (todos os planos), feita durante o servico.
     Dim pj As String, ex As String, tMax As Date, pc As String
     LogServico "previews da ficha " & num & ": a enviar"
-    ex = Dir(Environ("TEMP") & "\mutoh_rolo_todos_*.jpg")
-    Do While Len(ex) > 0
-        If FileDateTime(Environ("TEMP") & "\" & ex) > tMax Then tMax = FileDateTime(Environ("TEMP") & "\" & ex): pj = Environ("TEMP") & "\" & ex
-        ex = Dir()
-    Loop
-    If Len(pj) > 0 Then If DateDiff("n", tMax, Now) > 120 Then pj = ""
-    If Len(pj) = 0 Then pj = Environ("TEMP") & "\mutoh_rolo.jpg"
-    If Len(Dir(pj)) > 0 Then
+    ' 06/12 (Pedro: a ficha 0297 ficou com o desenho de um teste antigo): antes ia buscar a imagem mais recente do TEMP
+    ' (ate 2 h), que podia ser de OUTRO trabalho. Agora so a copia feita na janela SERVICOS deste trabalho.
+    pj = mPrevFicha: mPrevFicha = ""
+    If Len(pj) > 0 Then If Len(Dir(pj)) = 0 Then pj = ""
+    If Len(pj) > 0 Then
         pc = Environ("TEMP") & "\ep_prev_ficha.jpg"
         Err.Clear: FileCopy pj, pc
         If Err.Number = 0 Then PostPreview pc, "Ficha.jpg", num, True: primeiro = False
-        Err.Clear
+        Err.Clear: Kill pj: Err.Clear
     Else
-        LogServico "previews da ficha " & num & ": nao encontrei a imagem da janela SERVICOS"
+        LogServico "previews da ficha " & num & ": nao ha imagem da janela SERVICOS deste trabalho (nao envio nenhuma antiga)"
     End If
     ' conjunto: todos os objetos originais
     If Not mOrig Is Nothing Then
@@ -6416,6 +6463,24 @@ Private Function Entra(ByVal i As Long, ByVal dest As String) As Boolean
         Entra = (TemCorte(i) And ((InStr(d, "CNC") > 0) Or (Not hp And Not hl And Not hg)))
     End If
 End Function
+
+' 06/12 (Pedro: "porque deixaste de fazer o PDF do CUT?"): o PDF CUT (pagina a parte, PDF a parte) leva ROLAND, GRAPHTECH e as pecas
+' que vao para a Roland pelas miras (contorno "C" maior que 50 cm que nao seja GraphTech), a mesma regra das miras Roland
+' nos CortesNoRolo. Antes so entravam as que tinham ROLAND marcado: o print saia com miras Roland e sem ficheiro CUT (ficha 0296).
+' So usado nos PDFs de corte (ExportarPDFPlacas / ExportarPDFPlacasPlan); o Entra fica igual (nao mexe nos planos de 500 mm).
+Private Function EntraCorte(ByVal i As Long, ByVal dest As String) As Boolean
+    Dim gx As Double, gy As Double, gw As Double, gh As Double, und As cdrUnit
+    On Error Resume Next
+    EntraCorte = Entra(i, dest)
+    If EntraCorte Or dest <> "PLOT" Then Exit Function
+    ' 06/12 03:45 (Pedro: "queria que saisse na Roland e na Graphtec"): GRAPHTECH marcado tambem entra no PDF CUT
+    If Entra(i, "GRAPH") Then EntraCorte = True: Exit Function
+    If mCortes(i) <> "C" Then Exit Function
+    und = ActiveDocument.Unit: ActiveDocument.Unit = cdrMillimeter
+    mOrig(i).GetBoundingBox gx, gy, gw, gh, False
+    ActiveDocument.Unit = und
+    If gw > 500 Or gh > 500 Then EntraCorte = True
+End Function
 ' Corte escolhido para o objeto i ("R" se nao houver escolha)
 Private Function CorteDe(ByVal i As Long) As String
     On Error Resume Next
@@ -6529,6 +6594,22 @@ Private Sub ApagarManuais()
 End Sub
 
 ' contorno de corte do objeto i: a curva editada a mao (se houver), senao o calculado (ContornoDe)
+' 06/12 (Pedro): contorno de corte da IMAGEM REAL: se a imagem ja tem bleed aplicado no desenho (editar no Corel),
+' o corte e calculado numa copia com a medida real (antes do bleed); o bleed nunca mexe no corte.
+Private Function ContornoReal(ByVal i As Long, ByVal src As Shape, ByVal lead As Double, ByVal lyr As Layer, Optional ByVal tolMm As Double = 0) As Shape
+    Dim rc As Shape
+    On Error Resume Next
+    Set rc = TraceContorno.CopiaReal(src, BlApDe(i), CantoDe(i), SANGRIA_NORMAL)
+    On Error GoTo 0
+    If rc Is Nothing Then
+        Set ContornoReal = ContornoObj(i, src, lead, lyr, tolMm)
+    Else
+        Set ContornoReal = ContornoObj(i, rc, lead, lyr, tolMm)
+        On Error Resume Next
+        rc.Delete
+    End If
+End Function
+
 Private Function ContornoObj(ByVal i As Long, ByVal src As Shape, ByVal lead As Double, ByVal lyr As Layer, Optional ByVal tolMm As Double = 0) As Shape
     Dim c As Shape, x1 As Double, y1 As Double, w1 As Double, h1 As Double, x2 As Double, y2 As Double, w2 As Double, h2 As Double
     If ManualObj(i) Then
@@ -6731,7 +6812,7 @@ Private Function ExportarPDFPlacas(Optional ByVal dest As String = "CNC") As Str
     If mPlOk And dest <> "CNC" And dest <> "LASER" Then ExportarPDFPlacas = ExportarPDFPlacasPlan(dest): Exit Function   ' mesma planificacao do print
     n = mOrig.Count
     For i = 1 To n
-        If Entra(i, dest) Then tot = tot + QtdCorte(i, dest)
+        If EntraCorte(i, dest) Then tot = tot + QtdCorte(i, dest)
     Next i
     If tot = 0 Then Exit Function
     On Error GoTo Erro
@@ -6750,15 +6831,15 @@ Private Function ExportarPDFPlacas(Optional ByVal dest As String = "CNC") As Str
     Set lyr = pg.ActiveLayer
     ' contornos pela forma (os que tem "Contorno" escolhido)
     For i = 1 To n
-        If Entra(i, dest) And CorteDe(i) = "C" Then
-            Set cont(i) = ContornoObj(i, mOrig(i), LeadDe(i), lyr, TraceTolDe(i))
+        If EntraCorte(i, dest) And CorteDe(i) = "C" Then
+            Set cont(i) = ContornoReal(i, mOrig(i), LeadDe(i), lyr, TraceTolDe(i))
             If Not cont(i) Is Nothing Then nCont = nCont + 1
         End If
     Next i
 
     cx = MARG: cy = TOPO
     For i = 1 To n
-        If Entra(i, dest) Then
+        If EntraCorte(i, dest) Then
             If cont(i) Is Nothing Then
                 mOrig(i).GetBoundingBox x, y, w, h, False
             Else
@@ -6839,7 +6920,7 @@ Private Function ExportarPDFPlacasPlan(ByVal dest As String) As String
     If mOrig Is Nothing Then Exit Function
     n = mOrig.Count
     For i = 1 To n
-        If Entra(i, dest) Then tot = tot + QtdDe(i)
+        If EntraCorte(i, dest) Then tot = tot + QtdDe(i)
     Next i
     If tot = 0 Then Exit Function
     On Error GoTo Erro
@@ -6857,7 +6938,7 @@ Private Function ExportarPDFPlacasPlan(ByVal dest As String) As String
             novo = False
             For r = 1 To mPlN
                 If mPlPg(r) = k Then
-                    If Entra(mPlObj(r), dest) Then
+                    If EntraCorte(mPlObj(r), dest) Then
                         If Not objFeito(mPlObj(r)) Then novo = True
                     End If
                 End If
@@ -6865,7 +6946,7 @@ Private Function ExportarPDFPlacasPlan(ByVal dest As String) As String
             If novo Then
                 For r = 1 To mPlN
                     If mPlPg(r) = k Then
-                        If Entra(mPlObj(r), dest) Then objFeito(mPlObj(r)) = True
+                        If EntraCorte(mPlObj(r), dest) Then objFeito(mPlObj(r)) = True
                     End If
                 Next r
                 Set pgs(k) = orig.AddPagesEx(1, mPlPgW(k), mPlPgH(k))
@@ -6879,7 +6960,7 @@ Private Function ExportarPDFPlacasPlan(ByVal dest As String) As String
     Set lyr0 = pgs(k0).ActiveLayer
     ' contornos pela forma (os que tem "Contorno" escolhido), ao tamanho real
     For i = 1 To n
-        If Entra(i, dest) And CorteDe(i) = "C" And Not TemLinhaCorte(mOrig(i)) Then   ' ficheiro com corte proprio: usa-o, nao calcula outro
+        If EntraCorte(i, dest) And CorteDe(i) = "C" And Not TemLinhaCorte(mOrig(i)) Then   ' ficheiro com corte proprio: usa-o, nao calcula outro
             Set cont(i) = ContornoObj(i, mOrig(i), LeadDe(i) / FatorMed(i), lyr0, TraceTolDe(i))
             If Not cont(i) Is Nothing Then OfsContorno cont(i), mOrig(i), ofx(i), ofy(i), FatorX(i), FatorY(i)
         End If
@@ -6888,7 +6969,7 @@ Private Function ExportarPDFPlacasPlan(ByVal dest As String) As String
     For r = 1 To mPlN
         i = mPlObj(r)
         tem = False
-        If Entra(i, dest) Then tem = Not (pgs(mPlPg(r)) Is Nothing)
+        If EntraCorte(i, dest) Then tem = Not (pgs(mPlPg(r)) Is Nothing)
         If tem Then
             Set pg = pgs(mPlPg(r))
             pg.Activate
@@ -7274,7 +7355,10 @@ Private Sub CalcularMateriais()
     Dim i As Long, g As Long, o As Long, und As cdrUnit, rp As Long, hp As Double, wp As Double
     Dim lst() As String, nImg() As Long, pv As String, r As Long, pj As String
     On Error Resume Next
+    mPgN = 0
     If mMatN < 1 Then Exit Sub
+    ReDim mPgObj(1 To ActiveDocument.Pages.Count): ReDim mPgRep(1 To ActiveDocument.Pages.Count): ReDim mPgW(1 To ActiveDocument.Pages.Count)
+    ReDim mPgH(1 To ActiveDocument.Pages.Count): ReDim mPgPrev(1 To ActiveDocument.Pages.Count): ReDim mPgMat(1 To ActiveDocument.Pages.Count): ReDim mPgPl(1 To ActiveDocument.Pages.Count)
     ReDim mMatPl(1 To mMatN): ReDim mMatComp(1 To mMatN): ReDim mMatLarg(1 To mMatN): ReDim mMatPrev(1 To mMatN)
     ReDim lst(1 To mMatN): ReDim nImg(1 To mMatN)
     und = ActiveDocument.Unit: ActiveDocument.Unit = cdrMillimeter
@@ -7289,6 +7373,11 @@ Private Sub CalcularMateriais()
             mMatComp(g) = mMatComp(g) + hp * rp
             If wp > mMatLarg(g) Then mMatLarg(g) = wp
             If Len(mMatPrev(g)) = 0 Then mMatPrev(g) = PrevDaPagina(i)
+            mPgN = mPgN + 1
+            mPgObj(mPgN) = o: mPgRep(mPgN) = rp: mPgW(mPgN) = wp: mPgH(mPgN) = hp: mPgMat(mPgN) = mMatNm(g)
+            mPgPrev(mPgN) = PrevDaPagina(i)
+            mPgPl(mPgN) = PlacaDoPlano(mPgN)      ' calculado ja aqui (nunca com a janela aberta)
+            If hp > 2 * wp Then mPgPrev(mPgN) = ImagemDeitada(mPgPrev(mPgN), "mutoh_pl" & mPgN)   ' plano comprido: preview deitado (largo)
             ' 01/12 (Pedro): o preview do material mostra cada plano diferente UMA vez, um por baixo do outro
             ' (uma imagem por pagina, sem repetir pelas copias; no maximo 30 imagens)
             pv = PrevDaPagina(i)
@@ -7322,6 +7411,80 @@ Private Function JuntarImagens(ByVal lista As String, ByVal nome As String) As S
     CreateObject("WScript.Shell").Run "powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command """ & ps & """", 0, True
     If Len(Dir(outp)) > 0 Then JuntarImagens = outp
 Fim:
+End Function
+
+' Imagem do plano comprido deitada (rodada 90 graus no sentido do relogio; 270 ficava de pernas para o ar - Pedro 06/12) para caber no preview largo. Se ja for larga ou falhar: a mesma.
+Private Function ImagemDeitada(ByVal f As String, ByVal nome As String) As String
+    Dim outp As String, ps As String
+    On Error GoTo Fim
+    ImagemDeitada = f
+    If Len(f) = 0 Then Exit Function
+    If Len(Dir(f)) = 0 Then Exit Function
+    outp = Environ("TEMP") & "\" & nome & "_" & Format(Now, "hhnnss") & ".jpg"
+    ps = "Add-Type -AssemblyName System.Drawing; $i=[Drawing.Image]::FromFile('" & f & "'); " & _
+         "if($i.Height -gt $i.Width){ $b=New-Object Drawing.Bitmap $i; $b.RotateFlip([Drawing.RotateFlipType]::Rotate90FlipNone); " & _
+         "$b.Save('" & outp & "',[Drawing.Imaging.ImageFormat]::Jpeg); $b.Dispose() }; $i.Dispose()"
+    CreateObject("WScript.Shell").Run "powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command """ & ps & """", 0, True
+    If Len(Dir(outp)) > 0 Then ImagemDeitada = outp
+Fim:
+End Function
+
+' ---------- Planos (paginas de impressao) para a janela CONCLUSAO: um preview por plano ----------
+Public Function NPlanosPag() As Long
+    NPlanosPag = mPgN
+End Function
+Public Function PagNomeI(ByVal j As Long) As String
+    On Error Resume Next
+    If j < 1 Or j > mPgN Then Exit Function
+    PagNomeI = mPgMat(j)
+    If mRots(mPgObj(j)) Then PagNomeI = "R" & ChrW(211) & "TULOS " & ChrW(183) & " " & PagNomeI
+End Function
+Public Function PagRotI(ByVal j As Long) As Boolean
+    On Error Resume Next
+    If j >= 1 And j <= mPgN Then PagRotI = mRots(mPgObj(j))
+End Function
+Public Function PagRepI(ByVal j As Long) As Long
+    On Error Resume Next
+    PagRepI = 1
+    If j >= 1 And j <= mPgN Then PagRepI = mPgRep(j)
+    If PagRepI < 1 Then PagRepI = 1
+End Function
+Public Function PagLargI(ByVal j As Long) As Double
+    On Error Resume Next
+    If j >= 1 And j <= mPgN Then PagLargI = mPgW(j)
+End Function
+Public Function PagCompI(ByVal j As Long) As Double
+    On Error Resume Next
+    If j >= 1 And j <= mPgN Then PagCompI = mPgH(j)
+End Function
+Public Function PagPrevI(ByVal j As Long) As String
+    On Error Resume Next
+    If j >= 1 And j <= mPgN Then PagPrevI = mPgPrev(j)
+End Function
+' placa do objeto deste plano e quanto gasta (so no 1.o plano do objeto): "PVC 5 mm: 0,50 m2"; "" = sem placa
+Public Function PagPlacaI(ByVal j As Long) As String
+    On Error Resume Next
+    If j >= 1 And j <= mPgN Then PagPlacaI = mPgPl(j)
+End Function
+' para a janela CONCLUSAO poder escrever no servico.log (para saber onde parou se o Corel fechar)
+Public Sub LogJanela(ByVal t As String)
+    LogServico t
+End Sub
+Private Function PlacaDoPlano(ByVal j As Long) As String
+    Dim o As Long, k As Long, x As Double, y As Double, w As Double, h As Double, und As cdrUnit
+    On Error Resume Next
+    If j < 1 Or j > mPgN Then Exit Function
+    o = mPgObj(j)
+    If o < 1 Or mOrig Is Nothing Then Exit Function
+    If o > mOrig.Count Then Exit Function
+    For k = 1 To j - 1
+        If mPgObj(k) = o Then Exit Function
+    Next k
+    If Len(mPlacas(o)) = 0 Then Exit Function
+    und = ActiveDocument.Unit: ActiveDocument.Unit = cdrMillimeter
+    mOrig(o).GetBoundingBox x, y, w, h, False
+    ActiveDocument.Unit = und
+    PlacaDoPlano = mPlacas(o) & ": " & Format((w / 1000) * (h / 1000) * QtdDe(o), "0.00") & " m" & ChrW(178)
 End Function
 
 Public Function NMateriais() As Long
