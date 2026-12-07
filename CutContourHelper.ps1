@@ -146,6 +146,129 @@ namespace CutContourTool
             File.WriteAllText(outTxt, sb.ToString(), Encoding.ASCII);
         }
 
+        // ---- ESTENDER (06/12 18:45, Pedro): o bleed e a propria imagem, estendida 3 mm a toda a volta do corte ----
+        // A zona da borda (de 'banda' mm para dentro ate ao contorno) estica-se para fora ate 'B' mm; o miolo nao mexe.
+        // Uma so imagem, sem copias por tras e sem continuar a cor da borda. Furos (por dentro) ficam como estao.
+        public static void Estender(string inPng, string outPng, string outTxt, string wMm, string hMm, string bleedMm, string thr)
+        {
+            StringBuilder sb = new StringBuilder();
+            try
+            {
+                double widthMm = P(wMm), heightMm = P(hMm), Bmm = P(bleedMm);
+                int threshold = (int)P(thr);
+                int W0, H0; byte[] raw; int stride;
+                using (Bitmap bmp = new Bitmap(inPng))
+                {
+                    W0 = bmp.Width; H0 = bmp.Height;
+                    BitmapData bd = bmp.LockBits(new Rectangle(0, 0, W0, H0), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+                    stride = bd.Stride;
+                    raw = new byte[stride * H0];
+                    Marshal.Copy(bd.Scan0, raw, 0, raw.Length);
+                    bmp.UnlockBits(bd);
+                }
+                double mmppX = widthMm / W0, mmppY = heightMm / H0, mmpp = (mmppX + mmppY) / 2.0;
+                double B = Bmm / mmpp, L = Math.Max(2.0 * Bmm, 4.0) / mmpp;
+                int pad = (int)Math.Ceiling(B) + 3;
+                int W = W0 + 2 * pad, H = H0 + 2 * pad;
+                // desenho = alfa >= limiar; "fora" = fundo ligado a borda (os furos contam como desenho)
+                bool[] fora = new bool[W * H];
+                {
+                    bool[] fundo = new bool[W * H];
+                    for (int y = 0; y < H; y++)
+                        for (int x = 0; x < W; x++)
+                        {
+                            int ix = x - pad, iy = y - pad;
+                            bool des = ix >= 0 && iy >= 0 && ix < W0 && iy < H0 && raw[iy * stride + ix * 4 + 3] >= threshold;
+                            fundo[y * W + x] = !des;
+                        }
+                    Stack<int> st = new Stack<int>(); st.Push(0); fora[0] = true;
+                    while (st.Count > 0)
+                    {
+                        int p = st.Pop(); int px = p % W, py = p / W;
+                        if (px > 0 && fundo[p - 1] && !fora[p - 1]) { fora[p - 1] = true; st.Push(p - 1); }
+                        if (px < W - 1 && fundo[p + 1] && !fora[p + 1]) { fora[p + 1] = true; st.Push(p + 1); }
+                        if (py > 0 && fundo[p - W] && !fora[p - W]) { fora[p - W] = true; st.Push(p - W); }
+                        if (py < H - 1 && fundo[p + W] && !fora[p + W]) { fora[p + W] = true; st.Push(p + W); }
+                    }
+                }
+                bool[] dentro = new bool[W * H];
+                bool algum = false;
+                for (int i = 0; i < W * H; i++) { dentro[i] = !fora[i]; if (dentro[i]) algum = true; }
+                if (!algum) throw new Exception("NOTRANSPARENCY");
+                double[] dO = Edt(dentro, W, H, true);    // fora: distancia ao desenho
+                double[] dI = Edt(dentro, W, H, false);   // dentro: distancia ao fundo
+                float[] sd = new float[W * H];
+                for (int i = 0; i < W * H; i++) sd[i] = (float)(dentro[i] ? -(dI[i] - 0.5) : (dO[i] - 0.5));
+                dO = null; dI = null;
+                int maxA = 0; for (int y = 0; y < H0; y++) for (int x = 0; x < W0; x++) { int a0 = raw[y * stride + x * 4 + 3]; if (a0 > maxA) maxA = a0; }
+                int solido = Math.Max(threshold, (int)(0.92 * maxA));   // pixel bem dentro do desenho (sem o rebordo)
+                byte[] o = new byte[W * H * 4];
+                int lb = -1, lg = 0, lr = 0;
+                double E = Math.Max(0.4 / mmpp, 2.0);           // a cor vem sempre de ~0,4 mm para dentro (sem o rebordo escuro/claro)
+                double k = (L - E) / (L + B);
+                for (int y = 0; y < H; y++)
+                {
+                    for (int x = 0; x < W; x++)
+                    {
+                        int p = y * W + x;
+                        double s = sd[p];
+                        int ok = p * 4;
+                        if (s > B + 1) continue;                     // fora do bleed: transparente
+                        int ix = x - pad, iy = y - pad;
+                        if (s < -L)
+                        {   // miolo: igual ao original
+                            int r = iy * stride + ix * 4;
+                            o[ok] = raw[r]; o[ok + 1] = raw[r + 1]; o[ok + 2] = raw[r + 2]; o[ok + 3] = raw[r + 3];
+                            continue;
+                        }
+                        // direcao para fora (gradiente da distancia)
+                        int xa = Math.Max(0, x - 2), xb = Math.Min(W - 1, x + 2), ya = Math.Max(0, y - 2), yb = Math.Min(H - 1, y + 2);
+                        double gx = sd[y * W + xb] - sd[y * W + xa], gy = sd[yb * W + x] - sd[ya * W + x];
+                        double gl = Math.Sqrt(gx * gx + gy * gy);
+                        if (gl < 1e-6) { gx = 0; gy = 0; } else { gx /= gl; gy /= gl; }
+                        double s2 = -L + (s + L) * k;              // distancia de onde vem a cor ([-L, B] -> [-L, -E])
+                        double mv = s - s2;                         // quanto se anda para dentro
+                        double sx = ix - gx * mv, sy = iy - gy * mv;
+                        int b0 = 0, g0 = 0, r0 = 0; bool achou = false;
+                        for (int t = 0; t < 400 && !achou; t++)
+                        {
+                            int qx = (int)Math.Round(sx), qy = (int)Math.Round(sy);
+                            if (qx >= 0 && qy >= 0 && qx < W0 && qy < H0)
+                            {
+                                int r = qy * stride + qx * 4;
+                                if (raw[r + 3] >= solido) { b0 = raw[r]; g0 = raw[r + 1]; r0 = raw[r + 2]; achou = true; break; }
+                            }
+                            sx -= gx; sy -= gy;                     // caiu num vao: continua para dentro ate ao desenho
+                            if (gl < 1e-6) break;
+                        }
+                        if (!achou)
+                        {
+                            if (lb < 0) continue;
+                            b0 = lb; g0 = lg; r0 = lr;              // sem cor segura: a do pixel ao lado
+                        }
+                        lb = b0; lg = g0; lr = r0;
+                        double a = B + 0.5 - s; if (a > 1) a = 1; if (a < 0) a = 0;   // borda de fora suave
+                        o[ok] = (byte)b0; o[ok + 1] = (byte)g0; o[ok + 2] = (byte)r0; o[ok + 3] = (byte)Math.Round(255 * a);
+                    }
+                }
+                using (Bitmap ob = new Bitmap(W, H, PixelFormat.Format32bppArgb))
+                {
+                    BitmapData od = ob.LockBits(new Rectangle(0, 0, W, H), ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
+                    if (od.Stride == W * 4) Marshal.Copy(o, 0, od.Scan0, o.Length);
+                    else for (int y = 0; y < H; y++) Marshal.Copy(o, y * W * 4, new IntPtr(od.Scan0.ToInt64() + (long)y * od.Stride), W * 4);
+                    ob.UnlockBits(od);
+                    ob.Save(outPng, ImageFormat.Png);
+                }
+                sb.Append("OK ").Append(pad).Append(' ').Append(W).Append(' ').Append(H).Append(' ').Append(mmppX.ToString("0.########", IC)).Append(" ").Append(mmppY.ToString("0.########", IC)).Append("\r\n");
+            }
+            catch (Exception ex)
+            {
+                sb = new StringBuilder();
+                sb.Append("ERROR ").Append(ex.Message.Replace("\r", " ").Replace("\n", " ")).Append("\r\n");
+            }
+            File.WriteAllText(outTxt, sb.ToString(), Encoding.ASCII);
+        }
+
         public static void Run(string inPng, string outTxt, string wMm, string hMm, string dists,
                                string round, string tol, string thr, string cantos)
         {
@@ -955,6 +1078,7 @@ namespace CutContourTool
         }
 
         // dois nos quase juntos nas pontas (troco < 0,6 mm entre dois cantos): passam a UM so bico, onde as duas direcoes se cruzam
+        public static double CANTO_GRAUS = 60, LIM_FORA_MM = 0.7;
         static List<V[]> Bicos(List<V[]> segs, bool[] mask, double[] dOut, double[] dIn, int W, int H, double D, double mmpp)
         {
             double curto = 0.6 / mmpp, cosC = Math.Cos(20.0 * Math.PI / 180.0), limE = Math.Max(0.15 / mmpp, 0.75);
@@ -972,7 +1096,7 @@ namespace CutContourTool
                     if (!Intersect(Fim(a), tin, Ini(c), tout * -1, out t, out u)) continue;
                     if (t < 0 || u < 0) continue;
                     V X = Fim(a) + tin * t;
-                    if ((X - Fim(a)).Len() > 1.0 / mmpp || (X - Ini(c)).Len() > 1.0 / mmpp) continue;
+                    if ((X - Fim(a)).Len() > 2.0 / mmpp || (X - Ini(c)).Len() > 2.0 / mmpp) continue;
                     V[] a2 = (V[])a.Clone(), c2 = (V[])c.Clone();
                     V da = X - Fim(a), dc = X - Ini(c);
                     a2[a2.Length - 1] = X; if (a2.Length == 4) a2[2] = a2[2] + da;
@@ -991,7 +1115,7 @@ namespace CutContourTool
         {
             int ns = segs.Count; if (ns < 3) return segs;
             segs = Bicos(segs, mask, dOut, dIn, W, H, D, mmpp); ns = segs.Count; if (ns < 3) return segs;
-            double cosCanto = Math.Cos(30.0 * Math.PI / 180.0);
+            double cosCanto = Math.Cos(CANTO_GRAUS * Math.PI / 180.0);
             double longa = 2 * MinLinePx;
             // ancora = no onde ha um canto verdadeiro, ou ponta de uma reta comprida (fica como esta)
             bool[] anc = new bool[ns]; bool[] fixo = new bool[ns];
@@ -1010,11 +1134,11 @@ namespace CutContourTool
                 double mn = 2; s0 = 0;
                 for (int i = 0; i < ns; i++) { double c = V.Dot(TanFim(segs[(i + ns - 1) % ns]) * -1, TanIni(segs[i])); if (c < mn) { mn = c; s0 = i; } }
             }
-            double limE = Math.Max(0.15 / mmpp, 0.75), limF = Math.Max(0.50 / mmpp, 1.5);
+            double limE = Math.Max(0.15 / mmpp, 0.75), limF = Math.Max(LIM_FORA_MM / mmpp, 1.5);
             // lado de fora: o contorno exterior roda num sentido; a normal 'direita' * sgn aponta para fora
             List<V> todo = Amostrar(segs, 4.0); double ar = Area(todo);
             double sgn = ar > 0 ? -1 : 1;
-            double[] errs = { 0.30 / mmpp, 0.20 / mmpp, 0.13 / mmpp, 0.08 / mmpp };
+            double[] errs = { 0.60 / mmpp, 0.45 / mmpp, 0.30 / mmpp, 0.20 / mmpp, 0.13 / mmpp, 0.08 / mmpp };
             List<V[]> o = new List<V[]>();
             int c0 = 0;
             while (c0 < ns)
@@ -1349,5 +1473,5 @@ function GuardarUltimo {
     }
   } catch {}
 }
-if ($Mode -eq 'bleed') { [CutContourTool.Engine]::Bleed($In, $OutPng, $Out, $WidthMm, $HeightMm, $BleedMm, $Thr) } else { [CutContourTool.Engine]::Run($In, $Out, $WidthMm, $HeightMm, $Dists, $Round, $Tol, $Thr, $Cantos) }
-if ($Mode -ne 'bleed') { GuardarUltimo }
+if ($Mode -eq 'estender') { [CutContourTool.Engine]::Estender($In, $OutPng, $Out, $WidthMm, $HeightMm, $BleedMm, $Thr) } elseif ($Mode -eq 'bleed') { [CutContourTool.Engine]::Bleed($In, $OutPng, $Out, $WidthMm, $HeightMm, $BleedMm, $Thr) } else { [CutContourTool.Engine]::Run($In, $Out, $WidthMm, $HeightMm, $Dists, $Round, $Tol, $Thr, $Cantos) }
+if ($Mode -eq 'contour') { GuardarUltimo }

@@ -152,6 +152,7 @@ Private mSangria As Double      ' sangria do objeto que está a ser tratado
 ' Posicao horizontal do menu: centro da janela, em % da largura do Corel. 67 = ~150 px antes do painel Objetos (maior = mais a direita)
 Private Const POS_MENU_PCT As Long = 67
 Private Const LARG_CORTE As Double = 0.01   ' espessura da linha de corte (mm). O corte segue o centro da linha; as contas usam sempre a geometria (sem espessura)
+Private mCorteBlPrev As Double, mCorteBlPrevOn As Boolean   ' 06/12 22:55: bleed do preview para o corte (so durante o preview)
 Private mPrevCutKey As String, mPrevCutCrv As Curve     ' linha de corte do preview ja calculada (objeto|indice|distancia)
 ' True: cada objeto tem o seu plano numa pagina propria e o seu PDF (com as suas repeticoes no RIP). False: comportamento antigo (planos empilhados numa so pagina / um so PDF)
 Private Const PLANOS_SEPARADOS As Boolean = True
@@ -1939,6 +1940,10 @@ Private Sub CalcularRepeticoes(ByVal pecas As Collection)
         mQPl(i) = (QtdDe(i) + mRepetO(i) - 1) \ mRepetO(i)
     Next i
     PreencherFalhas w, h, n, util      ' nunca deixar espacos vazios no plano: faz mais pecas
+    mRepet = 1
+    For i = 1 To n
+        If mRepetO(i) > mRepet Then mRepet = mRepetO(i)
+    Next i
 Fim:
     ActiveDocument.Unit = und
     Exit Sub
@@ -2008,11 +2013,20 @@ Private Sub PreencherFalhas(w() As Double, h() As Double, ByVal n As Long, ByVal
             ReDim cnt(1 To n)
             cnt(i) = mQPl(i)
             If SimFilas(w, h, n, util, cnt, nF0) = 1 Then
-                For volta = 1 To 300
+                ' 07/12 16:15 (Pedro): ROTULOS = plano sempre cheio ate ao maximo (500/600 mm), mais filas se couberem,
+                ' e menos repeticoes no RIP (ex.: tucanos 301x132 so iam 6 por plano em 289 mm).
+                For volta = 1 To 1000
                     cnt(i) = cnt(i) + 1
-                    If Not (SimFilas(w, h, n, util, cnt, nF1) = 1 And nF1 = nF0) Then cnt(i) = cnt(i) - 1: Exit For
+                    If RotOn(i) Then
+                        If SimFilas(w, h, n, util, cnt, nF1) <> 1 Then cnt(i) = cnt(i) - 1: Exit For
+                    ElseIf Not (SimFilas(w, h, n, util, cnt, nF1) = 1 And nF1 = nF0) Then
+                        cnt(i) = cnt(i) - 1: Exit For
+                    End If
                 Next volta
                 mQPl(i) = cnt(i)
+                If RotOn(i) And cnt(i) > 0 Then
+                    mRepetO(i) = (QtdDe(i) + cnt(i) - 1) \ cnt(i): If mRepetO(i) < 1 Then mRepetO(i) = 1
+                End If
             End If
         End If
     Next i
@@ -2217,9 +2231,18 @@ Private Function AplicarSangriaEMiras(ByVal alvos As Collection, ByVal modo As L
         ElseIf sa <> 0 And TraceContorno.SoImagem(s) Then
             ' 06/12 (Pedro): UMA so imagem, esticada 'sa' mm para cada lado (sem proporcao). O corte e calculado
             ' antes, na imagem real (mOrig), e nao mexe com o bleed.
-            s.SetSizeEx cx, cy, w + 2 * sa, h + 2 * sa
+            ' 06/12 18:50 (Pedro): a imagem estende-se 'sa' mm a toda a volta do corte (adapta-se ao corte; as pontas
+            ' nao ficam cortadas). So se nao der, fica esticada como antes.
+            Dim ext As Shape
+            Set ext = TraceContorno.EstenderImagem(s, sa)
+            If ext Is Nothing Then
+                LogServico "bleed estendido nao saiu (" & TraceContorno.UltimoErro & "): imagem esticada"
+                s.SetSizeEx cx, cy, w + 2 * sa, h + 2 * sa
+            Else
+                Set s = ext: Set sw = ext
+            End If
             feito = True
-            LogServico "bleed " & Format(mSangria, "0.#") & " mm: imagem esticada " & Format(w, "0") & "x" & Format(h, "0") & _
+            LogServico "bleed " & Format(mSangria, "0.#") & " mm: imagem " & IIf(ext Is Nothing, "esticada ", "estendida a volta do corte ") & Format(w, "0") & "x" & Format(h, "0") & _
                        " -> " & Format(w + 2 * mSangria, "0") & "x" & Format(h + 2 * mSangria, "0")
         End If
 
@@ -3125,7 +3148,14 @@ Public Function PreviewObjeto(ByVal sang As Double, ByVal corte As String, ByVal
     ElseIf sang <> 0 Then
         If TraceContorno.SoImagem(d) And mPrevModo <> MODO_PROPORCIONAL Then
             ' 06/12 (Pedro): igual ao trabalho - UMA so imagem, esticada (o corte e o da imagem real, calculado antes)
-            d.SetSizeEx cx, cy, w + 2 * sang, h + 2 * sang
+            Dim dExt As Shape
+            Set dExt = TraceContorno.EstenderImagem(d, sang, 1600)     ' 06/12 18:50: estendida a volta do corte (19:45: em pequeno, so para ver)
+            If dExt Is Nothing Then
+                LogServico "preview: bleed estendido nao saiu (" & TraceContorno.UltimoErro & "): imagem esticada"
+                d.SetSizeEx cx, cy, w + 2 * sang, h + 2 * sang
+            Else
+                Set d = dExt
+            End If
         ElseIf mPrevModo = MODO_PROPORCIONAL Then
             f = (w + 2 * sang) / w
             If (h + 2 * sang) / h > f Then f = (h + 2 * sang) / h
@@ -3163,12 +3193,14 @@ Public Function PreviewObjeto(ByVal sang As Double, ByVal corte As String, ByVal
         If corte = "C" Then
             ' a linha de corte so muda com o objeto e a distancia: guarda-a e reaproveita (o calculo demora uns segundos)
             Dim ck As String, man As Boolean
-            ck = CStr(s.StaticID) & "|" & CStr(mPrevIdx) & "|" & CStr(lead)
+            ck = CStr(s.StaticID) & "|" & CStr(mPrevIdx) & "|" & CStr(lead) & "|" & CStr(IIf(PrevCanto, 0, sang))
             man = ManualObj(mPrevIdx)
             If Not man And ck = mPrevCutKey And Not mPrevCutCrv Is Nothing Then
                 Set lc = lyr.CreateCurve(mPrevCutCrv)
             Else
+                mCorteBlPrev = IIf(PrevCanto, 0, sang): mCorteBlPrevOn = True
                 Set lc = ContornoReal(mPrevIdx, s, lead, lyr)     ' 06/12: igual ao trabalho final (imagem real)
+                mCorteBlPrevOn = False
                 Set mPrevCutCrv = Nothing: mPrevCutKey = ""
                 If Not lc Is Nothing And Not man Then If lc.Type = cdrCurveShape Then Set mPrevCutCrv = lc.Curve.GetCopy: mPrevCutKey = ck
             End If
@@ -6599,6 +6631,7 @@ End Sub
 Private Function ContornoReal(ByVal i As Long, ByVal src As Shape, ByVal lead As Double, ByVal lyr As Layer, Optional ByVal tolMm As Double = 0) As Shape
     Dim rc As Shape
     On Error Resume Next
+    TraceContorno.CorteBleedMm = BleedDoCorte(i, src)
     Set rc = TraceContorno.CopiaReal(src, BlApDe(i), CantoDe(i), SANGRIA_NORMAL)
     On Error GoTo 0
     If rc Is Nothing Then
@@ -6608,6 +6641,25 @@ Private Function ContornoReal(ByVal i As Long, ByVal src As Shape, ByVal lead As
         On Error Resume Next
         rc.Delete
     End If
+    TraceContorno.CorteBleedMm = 0
+End Function
+
+' 06/12 22:55 (Pedro): imagem com bleed = a imagem INTEIRA esticada; o corte segue a forma real mas nunca sai da
+' imagem esticada (o helper recebe -StretchMm). Canto, proporcional e vetores: 0 (corte normal).
+Private Function BleedDoCorte(ByVal i As Long, ByVal src As Shape) As Double
+    Dim bl As Double, fm As Double
+    On Error Resume Next
+    BleedDoCorte = 0
+    If CantoDe(i) Then Exit Function
+    If mPrevModo = MODO_PROPORCIONAL Then Exit Function
+    If Not TraceContorno.SoImagem(src) Then Exit Function
+    If mCorteBlPrevOn Then
+        bl = mCorteBlPrev
+    Else
+        bl = mLista(i)
+        fm = FatorMed(i): If fm > 0 Then bl = bl / fm
+    End If
+    If bl > 0 Then BleedDoCorte = bl
 End Function
 
 Private Function ContornoObj(ByVal i As Long, ByVal src As Shape, ByVal lead As Double, ByVal lyr As Layer, Optional ByVal tolMm As Double = 0) As Shape

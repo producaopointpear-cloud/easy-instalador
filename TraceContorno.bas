@@ -21,6 +21,7 @@ Public EditarSoObjeto As Boolean ' 05/12 19:40: True = editar UM objeto (frmObra
 Public PreviewBleedMm As Double   ' (ja nao e usado no calculo: o corte e sempre da imagem REAL, sem bleed)
 Public PreviewBlApMm As Double    ' 06/12 (Pedro): bleed que JA esta aplicado a imagem no desenho (0 = imagem real)
 Public PreviewCantoBl As Boolean  ' esse bleed e "esquerda e baixo"
+Public CorteBleedMm As Double     ' 06/12 22:55 (Pedro): bleed da imagem esticada; o corte segue a forma real sem sair da imagem esticada
 Private Const NOME_MANUAL As String = "EASY_MANUAL"
 Public TraceManual As Boolean     ' True: o utilizador editou os nos a mao; o contorno final e a curva guardada (CopiaManual / TomarManual)
 Private mPrevCurva As Shape, mPrevMarcas As Shape, mManualShp As Shape
@@ -33,6 +34,8 @@ Private Declare Sub Sleep Lib "kernel32" (ByVal dwMilliseconds As Long)
 
 Private mPng As String, mTxt As String
 Private mBX As Double, mBY As Double, mBW As Double, mBH As Double
+' 07/12 16:00 (Pedro): 0 = ENCOSTADO a imagem (tirado o recuo de 0,5 mm)
+Private mPngBl As Double   ' 23:10 Pedro: bleed com que o PNG foi exportado (imagem esticada)
 Private mErro As String
 Private mZoom As Double, mOX As Double, mOY As Double, mVistaOk As Boolean
 
@@ -42,6 +45,36 @@ End Function
 
 Private Function HelperDir() As String
     HelperDir = Environ$("APPDATA") & "\CorelCutContour\"
+End Function
+
+' 06/12 21:50 (Pedro: "quero isto arranjado de uma vez por todas"): o Windows passou a nao deixar correr o
+' powershell -ExecutionPolicy Bypass -WindowStyle Hidden lancado pelo Corel (nao saia nada: sem corte e sem bleed).
+' Agora usa o CutContourHelper.exe (o MESMO motor, compilado, sem PowerShell). So se o .exe faltar e que usa o .ps1.
+Private Function CmdHelper() As String
+    Dim e As String
+    On Error Resume Next
+    e = PastaPlugin() & "CutContourHelper.exe"
+    If Len(Dir(e)) = 0 Then e = HelperDir() & "CutContourHelper.exe"
+    If Len(Dir(e)) > 0 Then
+        CmdHelper = """" & e & """"
+    Else
+        CmdHelper = "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File """ & HelperDir() & "CutContourHelper.ps1"""
+    End If
+End Function
+
+' 06/12 22:00: o Corel NAO esperava que o helper acabasse (o .exe escrevia o resultado depois de o EASY ja ter
+' desistido: "sem resultado do helper" e o corte em retangulo). Agora espera ate o ficheiro aparecer (com texto).
+Private Function EsperarTxt(ByVal f As String, ByVal seg As Double) As Boolean
+    Dim t0 As Double, t As Double
+    On Error Resume Next
+    t0 = Timer
+    Do
+        If Len(Dir(f)) > 0 Then
+            If FileLen(f) > 0 Then EsperarTxt = True: Exit Function
+        End If
+        DoEvents
+        t = Timer: If t < t0 Then t = t + 86400
+    Loop While t - t0 < seg
 End Function
 
 Private Function PastaPlugin() As String
@@ -106,11 +139,11 @@ Public Sub LimparCache()
     On Error Resume Next
     If Len(mPng) > 0 Then Kill mPng
     If Len(mTxt) > 0 Then Kill mTxt
-    mPng = "": mTxt = ""
+    mPng = "": mTxt = "": mPngBl = 0
 End Sub
 
 ' exporta o objeto (50 dpi, fundo transparente) para PNG; guarda a caixa em mBX/mBY/mBW/mBH
-Private Function PrepararPng(ByVal src As Shape) As Boolean
+Private Function PrepararPng(ByVal src As Shape, Optional ByVal pxMax As Long = 0, Optional ByVal blMm As Double = 0) As Boolean
     Dim doc As Document, ef As ExportFilter, wpx As Long, hpx As Long, dpi As Double, mx As Double
     On Error GoTo Erro
     Set doc = ActiveDocument
@@ -119,12 +152,18 @@ Private Function PrepararPng(ByVal src As Shape) As Boolean
     src.Page.Activate
     On Error GoTo Erro
     src.GetBoundingBox mBX, mBY, mBW, mBH
+    ' 06/12 23:10 (Pedro): PRIMEIRO o bleed - a imagem toda aumentada blMm para cada lado (sem efeitos de cor);
+    ' o corte e o contorno DESSA imagem, blMm para dentro (a imagem real ja nao entra).
+    If blMm > 0 Then mBX = mBX - blMm: mBY = mBY - blMm: mBW = mBW + 2 * blMm: mBH = mBH + 2 * blMm
+    mPngBl = blMm
     mx = mBW: If mBH > mx Then mx = mBH
     If mx < 0.5 Then mErro = "Objeto demasiado pequeno.": Exit Function
     ' resolucao SEMPRE inteira (o Corel arredonda os dpi; um valor fracionario muda a area exportada e desvia o contorno)
     dpi = DPI_BASE
     If mx / 25.4 * dpi < PX_MIN Then dpi = -Int(-(PX_MIN / (mx / 25.4)))      ' objetos pequenos: mais pixeis (dpi inteiro)
     If mx / 25.4 * dpi > PX_MAX Then dpi = Int(PX_MAX / (mx / 25.4)): If dpi < 10 Then dpi = 10
+    ' 06/12 19:45: previews pequenos (janela Objeto, preview do Trace) nao precisam de 400 dpi: menos memoria e mais rapido
+    If pxMax > 0 Then If mx / 25.4 * dpi > pxMax Then dpi = Int(pxMax / (mx / 25.4)): If dpi < 10 Then dpi = 10
     dpi = CLng(dpi)
     wpx = CLng(mBW / 25.4 * dpi): hpx = CLng(mBH / 25.4 * dpi)
     If wpx < 10 Then wpx = 10
@@ -136,13 +175,22 @@ Private Function PrepararPng(ByVal src As Shape) As Boolean
     ' sempre ao retangulo mBX/mBY/mBW/mBH (a linha nao fica descentrada) e nada mais do desenho entra no calculo.
     ' O helper faz a silhueta (tudo o que nao e transparente = preto) e tira o contorno dela.
     If Not ExportarNaPagina(doc, src, wpx, hpx, dpi) Then
+        Dim exS As Shape, dupS As Shape
         On Error Resume Next
         doc.Activate
         On Error GoTo Erro
-        src.CreateSelection
+        Set exS = src
+        ' 07/12 (Pedro): com bleed exporta-se uma copia da imagem ESTICADA blMm para cada lado (apagada a seguir)
+        If blMm > 0 Then
+            Set dupS = src.Duplicate
+            dupS.SetBoundingBox mBX, mBY, mBW, mBH, False
+            Set exS = dupS
+        End If
+        exS.CreateSelection
         Set ef = doc.ExportBitmap(mPng, cdrPNG, cdrSelection, cdrRGBColorImage, wpx, hpx, dpi, dpi, _
                                   cdrNormalAntiAliasing, False, True, False, False, cdrCompressionNone)
         ef.Finish
+        If Not dupS Is Nothing Then dupS.Delete
     End If
     PrepararPng = (Len(Dir(mPng)) > 0)
     If Not PrepararPng Then mErro = "Nao consegui exportar a imagem."
@@ -179,12 +227,20 @@ Private Function RodarHelper(ByVal lead As Double, ByVal tol As Double) As Strin
     On Error Resume Next
     Kill mTxt
     On Error GoTo 0
-    cmd = "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File """ & HelperDir() & "CutContourHelper.ps1""" & _
+    ' 07/12 16:05 (Pedro: "0 e encostado; o que acaba em bico acaba em bico"): CorteReal.exe - linha na borda exata,
+    ' bicos em bico, sem arredondar cantos. Se faltar, usa o helper antigo.
+    Dim crx As String
+    crx = PastaPlugin() & "CorteReal.exe"
+    If Len(Dir(crx)) > 0 Then cmd = """" & crx & """" Else cmd = CmdHelper()
+    cmd = cmd & _
           " -In """ & mPng & """ -Out """ & mTxt & """" & _
           " -WidthMm " & N(mBW) & " -HeightMm " & N(mBH) & _
-          " -Dists """ & ";" & N(lead) & """ -Round " & N(ROUND_MM) & " -Tol " & N(tol) & " -Cantos vivos"
+          " -Dists """ & ";" & N(lead - mPngBl) & """ -Round " & N(ROUND_MM) & " -Tol " & N(tol) & " -Cantos vivos"  ' 23:05 Pedro "tudo mal": corte = so a imagem real (sem -StretchMm)
+    On Error Resume Next
+    Err.Clear
     CreateObject("WScript.Shell").Run cmd, 0, True
-    If Len(Dir(mTxt)) > 0 Then Exit Function
+    If Err.Number <> 0 Then RodarHelper = "nao consegui arrancar o PowerShell (memoria?): " & Err.Description: Exit Function
+    If EsperarTxt(mTxt, 120) Then Exit Function
     ' nao saiu nada: repete com a saida do PowerShell guardada, para o log dizer PORQUE falhou
     RodarHelper = DiagnosticoHelper(cmd)
 End Function
@@ -205,7 +261,7 @@ Private Function DiagnosticoHelper(ByVal cmd As String) As String
     Kill lg
     c2 = "cmd.exe /c " & q & cmd & " > " & q & q & lg & q & q & " 2>&1" & q
     CreateObject("WScript.Shell").Run c2, 0, True
-    If Len(Dir(mTxt)) > 0 Then Exit Function      ' a segunda tentativa resultou
+    If EsperarTxt(mTxt, 60) Then Exit Function      ' a segunda tentativa resultou
     If Len(Dir(lg)) > 0 Then
         f = FreeFile
         Open lg For Input As #f
@@ -221,7 +277,7 @@ Private Function DiagnosticoHelper(ByVal cmd As String) As String
         Close #f
     End If
     If Len(s) = 0 Then
-        DiagnosticoHelper = "o PowerShell nao escreveu mensagem nenhuma; o helper existe (" & ps & "), por isso parece estar a ser bloqueado (politica de execucao ou antivirus)."
+        DiagnosticoHelper = "o helper nao escreveu mensagem nenhuma (" & cmd & "), por isso parece estar a ser bloqueado (politica de execucao ou antivirus)."
     Else
         DiagnosticoHelper = "o PowerShell respondeu: " & Left$(s, 400)
     End If
@@ -229,9 +285,32 @@ End Function
 
 ' acrescenta os segmentos Bezier ao subpath e fecha-o (igual ao CutContour CNC)
 Private Sub FlushLoop(sp As SubPath, segs As Collection)
-    Dim i As Long, p As Variant
+    ' 07/12 17:10 (Pedro: espinhos e linhas cruzadas nos buracos pequenos): o Corel, ao juntar segmentos e ao
+    ' fechar o laco, mexe sozinho nas alavancas dos nos vizinhos. Agora: cria os segmentos, fecha, poe TODOS os
+    ' nos em bico (nao mexem uns nos outros) e volta a por as alavancas EXATAS de cada segmento, encontrado pelo
+    ' no onde comeca (ou acaba, se o Corel o tiver invertido).
+    Dim i As Long, p As Variant, n As Long
     If sp Is Nothing Or segs Is Nothing Then Exit Sub
-    For i = 1 To segs.Count - 1
+    n = segs.Count
+    If n = 0 Then Set sp = Nothing: Set segs = Nothing: Exit Sub
+    Dim sx() As Double, sy() As Double
+    ReDim sx(1 To n): ReDim sy(1 To n)
+    On Error Resume Next
+    sx(1) = sp.StartNode.PositionX: sy(1) = sp.StartNode.PositionY
+    On Error GoTo 0
+    For i = 1 To n
+        p = segs(i)
+        If i < n Then
+            If p(0) = "L" Then
+                sx(i + 1) = mBX + Val(p(1)): sy(i + 1) = mBY + mBH - Val(p(2))
+            Else
+                sx(i + 1) = mBX + Val(p(5)): sy(i + 1) = mBY + mBH - Val(p(6))
+            End If
+        End If
+    Next
+    ' 17:25: o Closed do Corel NAO acrescenta um segmento: junta o ULTIMO no ao primeiro. Por isso acrescentam-se
+    ' TODOS os segmentos (o ultimo acaba no ponto de partida) e so depois se fecha.
+    For i = 1 To n
         p = segs(i)
         If p(0) = "L" Then          ' reta verdadeira (sem alavancas)
             sp.AppendLineSegment mBX + Val(p(1)), mBY + mBH - Val(p(2))
@@ -243,15 +322,36 @@ Private Sub FlushLoop(sp As SubPath, segs As Collection)
     Next
     sp.Closed = True
     On Error Resume Next
-    p = segs(segs.Count)
-    Dim sg As Segment: Set sg = sp.Segments(sp.Segments.Count)
-    If p(0) = "L" Then
-        sg.Type = cdrLineSegment
-    Else
-        sg.Type = cdrCurveSegment
-        sg.StartingControlPointX = mBX + Val(p(1)): sg.StartingControlPointY = mBY + mBH - Val(p(2))
-        sg.EndingControlPointX = mBX + Val(p(3)): sg.EndingControlPointY = mBY + mBH - Val(p(4))
-    End If
+    Dim nd As Object, sg As Segment, k As Long, j As Long, ax As Double, ay As Double, bx As Double, by As Double
+    For Each nd In sp.Nodes
+        nd.Type = cdrCuspNode
+    Next nd
+    For k = 1 To sp.Segments.Count
+        Set sg = sp.Segments(k)
+        ax = sg.StartNode.PositionX: ay = sg.StartNode.PositionY
+        bx = sg.EndNode.PositionX: by = sg.EndNode.PositionY
+        ' 17:35: o segmento j certo e o que comeca E acaba mais perto destes nos (sem tolerancia fixa;
+        ' antes, quando a posicao nao batia ao 0,0005 mm, ia buscar as alavancas do segmento seguinte)
+        Dim melhor As Long, dm As Double, dd As Double, ex As Double, ey As Double
+        melhor = 0: dm = 1E+30
+        For j = 1 To n
+            If j < n Then ex = sx(j + 1): ey = sy(j + 1) Else ex = sx(1): ey = sy(1)
+            dd = Abs(sx(j) - ax) + Abs(sy(j) - ay) + Abs(ex - bx) + Abs(ey - by)
+            If dd < dm Then dm = dd: melhor = j
+        Next j
+        If Abs(ax - bx) + Abs(ay - by) < 0.0005 Then
+            sg.Type = cdrLineSegment                ' segmento de comprimento 0
+        ElseIf melhor > 0 And dm < 0.05 Then
+            p = segs(melhor)
+            If p(0) = "L" Then
+                sg.Type = cdrLineSegment
+            Else
+                sg.Type = cdrCurveSegment
+                sg.StartingControlPointX = mBX + Val(p(1)): sg.StartingControlPointY = mBY + mBH - Val(p(2))
+                sg.EndingControlPointX = mBX + Val(p(3)): sg.EndingControlPointY = mBY + mBH - Val(p(4))
+            End If
+        End If
+    Next k
     On Error GoTo 0
     Set sp = Nothing: Set segs = Nothing
 End Sub
@@ -315,8 +415,9 @@ Public Function TraceCurva(ByVal src As Shape, ByVal lead As Double, ByVal tol A
     un = doc.Unit
     doc.Unit = cdrMillimeter
     On Error GoTo Erro
-    If Not reutilizar Or Len(mPng) = 0 Then
-        If Not PrepararPng(src) Then GoTo Fim
+    If Not reutilizar Or Len(mPng) = 0 Or mPngBl <> 0 Then
+        ' 07/12 (Pedro, opcao 2): o corte e SEMPRE o da imagem REAL, colado ao desenho
+        If Not PrepararPng(src, 0, 0) Then GoTo Fim
     End If
     r = RodarHelper(lead, tol)
     If Len(r) > 0 Then mErro = r: GoTo Fim
@@ -338,7 +439,7 @@ End Function
 ' sem esticar a imagem. Devolve a imagem do bleed (para ficar por baixo da original) ou Nothing
 ' (sem transparencia / falhou: o chamador usa o metodo antigo).
 ' --------------------------------------------------------------------------
-Public Function CriarBleedImagem(ByVal src As Shape, ByVal bleed As Double, ByVal lyr As Layer) As Shape
+Public Function CriarBleedImagem(ByVal src As Shape, ByVal bleed As Double, ByVal lyr As Layer, Optional ByVal modo As String = "bleed", Optional ByVal pxMax As Long = 0) As Shape
     Dim doc As Document, un As cdrUnit, cmd As String, outPng As String, f As Integer, ln As String, p() As String
     Dim pad As Long, mx As Double, my As Double, bl As Shape, x As Double, y As Double, w As Double, h As Double
     Dim ifl As ImportFilter
@@ -348,16 +449,28 @@ Public Function CriarBleedImagem(ByVal src As Shape, ByVal bleed As Double, ByVa
     Set doc = ActiveDocument
     un = doc.Unit: doc.Unit = cdrMillimeter
     On Error GoTo Fim
-    If Not PrepararPng(src) Then mErro = "PrepararPng: " & mErro: GoTo Fim
+    If Not PrepararPng(src, pxMax) Then mErro = "PrepararPng: " & mErro: GoTo Fim
     outPng = Left$(mPng, Len(mPng) - 4) & "_bleed.png"
     On Error Resume Next
     Kill mTxt: Kill outPng
     On Error GoTo Fim
-    cmd = "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File """ & HelperDir() & "CutContourHelper.ps1""" & _
-          " -Mode bleed -In """ & mPng & """ -Out """ & mTxt & """ -OutPng """ & outPng & """" & _
+    ' 07/12 (Pedro, opcao 2): bleed = a imagem fica igual e as cores da borda sao puxadas para fora (BleedBorda.exe)
+    Dim bb As String
+    bb = PastaPlugin() & "BleedBorda.exe"
+    If modo = "estender" And Len(Dir(bb)) > 0 Then
+        cmd = """" & bb & """" & " -In """ & mPng & """ -Out """ & mTxt & """ -OutPng """ & outPng & """" & _
+              " -WidthMm " & N(mBW) & " -HeightMm " & N(mBH) & " -BleedMm " & N(bleed)
+    Else
+    cmd = CmdHelper() & _
+          " -Mode " & modo & " -In """ & mPng & """ -Out """ & mTxt & """ -OutPng """ & outPng & """" & _
           " -WidthMm " & N(mBW) & " -HeightMm " & N(mBH) & " -BleedMm " & N(bleed) & " -Dists "";0"""
+    End If
+    Err.Clear
+    On Error Resume Next
     CreateObject("WScript.Shell").Run cmd, 0, True
-    If Len(Dir(mTxt)) = 0 Then mErro = "sem resultado": GoTo Fim
+    If Err.Number <> 0 Then mErro = "nao consegui arrancar o PowerShell: " & Err.Description: GoTo Fim
+    On Error GoTo Fim
+    If Not EsperarTxt(mTxt, 90) Then mErro = "sem resultado do helper (" & modo & ")": GoTo Fim
     f = FreeFile
     Open mTxt For Input As #f
     Line Input #f, ln
@@ -390,6 +503,30 @@ Fim:
     On Error Resume Next
     If Len(outPng) > 0 Then Kill outPng
     doc.Unit = un
+End Function
+
+' 06/12 18:50 (Pedro): BLEED DAS IMAGENS = a propria imagem estendida 'bleed' mm a toda a volta do corte (a zona
+' da borda estica-se para fora; o miolo nao mexe; uma so imagem, sem copias por tras). Troca a imagem 's' pela
+' imagem estendida (mesmo centro, mesma camada e ordem) e apaga 's'. Devolve Nothing se nao der (fica 's').
+Public Function EstenderImagem(ByVal s As Shape, ByVal bleed As Double, Optional ByVal pxMax As Long = 0) As Shape
+    Dim e As Shape, nm As String
+    On Error GoTo Fim
+    If bleed <= 0 Then Exit Function
+    If Not SoImagem(s) Then Exit Function
+    nm = s.Name
+    Set e = CriarBleedImagem(s, bleed, s.Layer, "estender", pxMax)
+    LimparCache
+    If e Is Nothing Then Exit Function          ' o motivo fica em mErro (UltimoErro)
+    e.OrderFrontOf s
+    If Len(nm) > 0 Then e.Name = nm
+    s.Delete
+    Set EstenderImagem = e
+    Exit Function
+Fim:
+    On Error Resume Next
+    mErro = "estender imagem: " & Err.Description
+    If Not e Is Nothing Then e.Delete
+    Set EstenderImagem = Nothing
 End Function
 
 ' --------------------------------------------------------------------------
@@ -436,7 +573,9 @@ Public Sub PreviewDesenhar(ByVal src As Shape, ByVal lead As Double, ByVal tol A
         On Error GoTo Erro
         doc.Unit = cdrMillimeter
     End If
+    CorteBleedMm = 0: If PreviewBlApMm <= 0 And Not PreviewCantoBl Then CorteBleedMm = PreviewBleedMm
     Set s = TraceCurva(trSrc, trLead, tol, lyr, nNos, True)
+    CorteBleedMm = 0
     If Not blp Is Nothing Then
         ' a copia esticada so serve para o calculo: apaga-se logo (ficava uma 2.a imagem por cima da original, desviada)
         On Error Resume Next
@@ -456,7 +595,7 @@ Public Sub PreviewDesenhar(ByVal src As Shape, ByVal lead As Double, ByVal tol A
     ' 06/12 17:20 (Pedro): no Trace quer VER a imagem esticada com o bleed (a linha continua a ser da imagem real)
     If PreviewBlApMm <= 0 And PreviewBleedMm > 0 Then MostrarBleedPreview src, lyr, s
     mx = mBW: If mBH > mx Then mx = mBH
-    lw = 0.35
+    lw = 0.1     ' 07/12 (Pedro): linha mais fina para se ver melhor (era 0,35)
     h = mx / 1800: If h < 0.12 Then h = 0.12
     If h > 0.6 Then h = 0.6
     s.Fill.ApplyNoFill
@@ -493,6 +632,16 @@ Private Sub MostrarBleedPreview(ByVal src As Shape, ByVal lyr As Layer, ByVal li
     Dim d As Shape, x As Double, y As Double, w As Double, h As Double, l As Double, r As Double
     On Error GoTo Fim
     If Not SoImagem(src) Then Exit Sub
+    ' 06/12 18:50 (Pedro): o bleed e a propria imagem estendida 3 mm a toda a volta do corte (as pontas das folhas
+    ' e o bico ja nao ficam cortados). So se nao der, fica a imagem esticada como antes.
+    If Not PreviewCantoBl Then
+        Set d = CriarBleedImagem(src, PreviewBleedMm, lyr, "estender", 3000)
+        If Not d Is Nothing Then
+            d.OrderBackOf linha
+            d.Locked = True
+            Exit Sub
+        End If
+    End If
     src.GetBoundingBox x, y, w, h, False
     l = PreviewBleedMm: r = PreviewBleedMm
     If PreviewCantoBl Then r = 3

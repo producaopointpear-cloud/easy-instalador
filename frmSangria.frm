@@ -1284,10 +1284,10 @@ Private Function MontarPlanoRot(ByVal peca As String) As String
         filasMax = Int((MAXPL_ROT + ay) / (hP + ay) + 0.0001): If filasMax < 1 Then filasMax = 1
     End If
     cap = cols * filasMax
-    R = (q + cap - 1) \ cap
-    c = (q + R - 1) \ R
-    filas = (c + cols - 1) \ cols
-    c = filas * cols                      ' a ultima fila vai cheia
+    ' 07/12 16:15 (Pedro): plano dos rotulos SEMPRE cheio ate ao maximo (600 mm); so as repeticoes mudam
+    R = (q + cap - 1) \ cap: If R < 1 Then R = 1
+    c = cap
+    filas = filasMax
     compr = filas * hP + (filas - 1) * ay
     ' em pixeis (0,9 px por mm): folha com a margem de 10 mm a volta
     Dim fw As Long, fh As Long, pw As Long, ph As Long, gx As Long, gy As Long, mg As Long, x0 As Long, y0 As Long, bw As Long, bh As Long, tx As Long
