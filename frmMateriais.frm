@@ -1776,6 +1776,7 @@ Private Function MontarPlanos() As Boolean
     Dim vis As Long, nL As Long, nS As Long, nLin As Long, tb As Single, rh As Single, ih As Single
     Dim ws As Single, x As Single, y As Single, g As Long, k As Long, temPl As Boolean, yFim As Single
     Dim yObs As Single, nLinha As Long, iLinha As Long, porL As Long
+    Dim porLL As Long, kL As Long, wl As Single
     On Error Resume Next
     np = 0
     np = SangriaMiras.NPlanosPag()
@@ -1805,13 +1806,14 @@ Private Function MontarPlanos() As Boolean
     yObs = baixo - 8 - 34 - 20                 ' etiqueta "Observacoes" + caixa de 34
     zona = yObs - 8 - topo
     If zona < 150 Then zona = 150
-    vis = np: If vis > 6 Then vis = 6
+    vis = np: If vis > 12 Then vis = 12        ' 08/12 (Pedro): os ultimos planos (ex. as ovais) tem de aparecer - antes so 6
     For j = 1 To vis
         If PlanoLargo(j) Then nL = nL + 1 Else nS = nS + 1
         If Len(SangriaMiras.PagPlacaI(j)) > 0 Then temPl = True
     Next j
     porL = 4                                   ' pequenos: ate 4 por linha, e a linha divide-se pelos que tem
-    nLin = nL + (nS + porL - 1) \ porL
+    porLL = 1: If nL > 3 Then porLL = 2         ' 08/12: muitos planos compridos -> 2 por linha
+    nLin = (nL + porLL - 1) \ porLL + (nS + porL - 1) \ porL
     If nLin < 1 Then nLin = 1
     gap = 8
     tb = 6 + 6 + 66 + IIf(temPl, 15, 0) + 6
@@ -1820,15 +1822,19 @@ Private Function MontarPlanos() As Boolean
     If ih < 36 Then ih = 36: rh = ih + tb
     ws = (wTot - 2 * gap) / 3
     y = topo: g = 0
-    ' 1.o os compridos (cada um na sua linha, preview largo)
+    ' 1.o os compridos (cada um na sua linha, preview largo; mais de 3 -> 2 por linha)
+    kL = 0
+    wl = (wTot - (porLL - 1) * gap) / porLL
     For j = 1 To vis
         If PlanoLargo(j) Then
             g = g + 1
             SangriaMiras.LogJanela "conclusao: plano " & j & " (largo) " & SangriaMiras.PagPrevI(j)
-            CartaoPlano j, g, x0, y, wTot, rh, ih
-            y = y + rh + gap
+            CartaoPlano j, g, x0 + (kL Mod porLL) * (wl + gap), y, wl, rh, ih
+            kL = kL + 1
+            If kL Mod porLL = 0 Then y = y + rh + gap
         End If
     Next j
+    If kL Mod porLL <> 0 Then y = y + rh + gap
     ' depois os pequenos: cada linha ocupa a largura toda, dividida pelos planos dessa linha (2 -> metade cada, 4 -> um quarto)
     k = 0
     For j = 1 To vis

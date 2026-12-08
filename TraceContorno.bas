@@ -33,6 +33,9 @@ Private Declare Sub Sleep Lib "kernel32" (ByVal dwMilliseconds As Long)
 #End If
 
 Private mPng As String, mTxt As String
+' 08/12 (crash do Corel 0xC0000409 nas paginas a escala): com SemPintar = True o Trace NUNCA deixa o Windows
+' pintar o ecra a meio do trabalho (sem DoEvents). O SangriaMiras liga-o enquanto faz os planos e os cortes.
+Public SemPintar As Boolean
 Private mBX As Double, mBY As Double, mBW As Double, mBH As Double
 ' 07/12 16:00 (Pedro): 0 = ENCOSTADO a imagem (tirado o recuo de 0,5 mm)
 Private mPngBl As Double   ' 23:10 Pedro: bleed com que o PNG foi exportado (imagem esticada)
@@ -72,7 +75,8 @@ Private Function EsperarTxt(ByVal f As String, ByVal seg As Double) As Boolean
         If Len(Dir(f)) > 0 Then
             If FileLen(f) > 0 Then EsperarTxt = True: Exit Function
         End If
-        DoEvents
+        ' 08/12: espera SEM DoEvents (o DoEvents deixava o Corel pintar as paginas enormes a escala e rebentava)
+        Sleep 50
         t = Timer: If t < t0 Then t = t + 86400
     Loop While t - t0 < seg
 End Function
@@ -487,7 +491,7 @@ Public Function CriarBleedImagem(ByVal src As Shape, ByVal bleed As Double, ByVa
     On Error Resume Next
     lyr.Import outPng
     If Err.Number <> 0 Then eImp = "Import: " & Err.Number & " " & Err.Description
-    DoEvents
+    If Not SemPintar Then DoEvents      ' 08/12: a meio dos planos nao deixa o Corel pintar
     Err.Clear
     Set bl = Nothing
     Set bl = ActiveShape

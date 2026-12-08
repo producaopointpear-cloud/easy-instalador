@@ -80,6 +80,7 @@ Private Declare PtrSafe Function PostMessageA Lib "user32" (ByVal hwnd As LongPt
 Private Declare PtrSafe Function SendMessageA Lib "user32" (ByVal hwnd As LongPtr, ByVal wMsg As Long, ByVal wParam As LongPtr, ByVal lParam As LongPtr) As LongPtr
 Private Declare PtrSafe Function ReleaseCapture Lib "user32" () As Long
 Private Declare PtrSafe Function SetForegroundWindowJ Lib "user32" Alias "SetForegroundWindow" (ByVal hwnd As LongPtr) As Long
+Private Declare PtrSafe Function RedrawWindowJ Lib "user32" Alias "RedrawWindow" (ByVal hwnd As LongPtr, ByVal lprcUpdate As LongPtr, ByVal hrgnUpdate As LongPtr, ByVal fuRedraw As Long) As Long
 Private Declare PtrSafe Function DwmMargemBP Lib "dwmapi" Alias "DwmExtendFrameIntoClientArea" (ByVal hwnd As LongPtr, pMarInset As MARGENS_BP) As Long
     #If Win64 Then
     Private Declare PtrSafe Function GetWindowLongPtrA Lib "user32" (ByVal hwnd As LongPtr, ByVal nIndex As Long) As LongPtr
@@ -113,6 +114,7 @@ Private Declare Function PostMessageA Lib "user32" (ByVal hwnd As Long, ByVal wM
 Private Declare Function SendMessageA Lib "user32" (ByVal hwnd As Long, ByVal wMsg As Long, ByVal wParam As Long, ByVal lParam As Long) As Long
 Private Declare Function ReleaseCapture Lib "user32" () As Long
 Private Declare Function SetForegroundWindowJ Lib "user32" Alias "SetForegroundWindow" (ByVal hwnd As Long) As Long
+Private Declare Function RedrawWindowJ Lib "user32" Alias "RedrawWindow" (ByVal hwnd As Long, ByVal lprcUpdate As Long, ByVal hrgnUpdate As Long, ByVal fuRedraw As Long) As Long
 Private Declare Function DwmMargemBP Lib "dwmapi" Alias "DwmExtendFrameIntoClientArea" (ByVal hwnd As Long, pMarInset As MARGENS_BP) As Long
 Private Declare Function GetClassLongBP Lib "user32" Alias "GetClassLongA" (ByVal hwnd As Long, ByVal nIndex As Long) As Long
 Private Declare Function SetClassLongBP Lib "user32" Alias "SetClassLongA" (ByVal hwnd As Long, ByVal nIndex As Long, ByVal dwNewLong As Long) As Long
@@ -175,6 +177,8 @@ Private mBlAp() As Double       ' bleed JA aplicado de verdade ao desenho (ao ed
 Private mFsx() As Double, mFsy() As Double   ' fator com que a imagem (so imagem) cresce com o bleed: o contorno tem de crescer igual
 Private mOrig As Collection
 Private mCortes() As String, mLeads() As Double, mDests() As String, mCores() As String
+Private mContPre() As Shape, mContPreOk As Boolean, mLyrPre As Layer, mContPreN As Long   ' 08/12 18:38: contornos calculados ANTES das paginas a escala
+Private mEcraParado As Boolean   ' 08/12: janela do Corel congelada (SemPintarTudo)
 Private mManterSang As Boolean   ' True = voltou ao menu OBRA: ao regressar mantem o que ja estava escrito
 Private mTemCache As Boolean, mcMat As String, mcCli As String, mcDesc As String, mcEnt As String, mcResp As String, mcObs As String   ' painel final: o que estava escrito ao carregar Anterior
 Private mSpecPdf As String      ' campos do PDF preenchivel da folha de obra (ver MutohPdfForm.ps1)
@@ -216,6 +220,8 @@ Private mMatPl() As Long, mMatComp() As Double, mMatLarg() As Double, mMatPrev()
 Private mPgN As Long, mPgObj() As Long, mPgRep() As Long, mPgW() As Double, mPgH() As Double, mPgPrev() As String, mPgMat() As String, mPgPl() As String
 Private mRots() As Boolean      ' True = objeto de rotulos: folha so dele, plano curto (50 cm, cresce ate 90) e repeticoes
 Private mCapO() As Double       ' comprimento maximo do plano de cada objeto (mm); 0 = o normal
+Private mSimIW() As Double      ' 08/12 20:40: rotulos - bleed que sai do corte (esq.+dir.) na simulacao das repeticoes
+Private mSimIH() As Double      ' (baixo+cima): a simulacao arruma pela medida do CORTE, como a planificacao
 Private mBleedSolto As ShapeRange   ' 01/12: fundos de bleed feitos para uma FORMA SOLTA (nao agrupada): tem de ir com ela
 Private mPecaObj() As Long, mContAtivo As Boolean   ' objeto de cada peca planificada; True so ao planificar com bleed
 ' Posicao de cada peca no PRINT (para o ficheiro de corte ficar com a mesma planificacao)
@@ -224,6 +230,10 @@ Private mPlPgW() As Double, mPlPgH() As Double, mPlPagina() As Page, mPlNPag As 
 Private mPlShp() As Shape
 Private Const ESCALA_NASCE As Boolean = True    ' 02/12: a pagina do print nasce a escala (False = como antes: tamanho real, escala so no PDF)
 Private mPlEsc() As Long, mPlIdx() As Long
+Private mLimG(0 To 30000) As Double   ' 08/12: comprimento maximo de plano por grupo (equilibrar: sem plano sozinho no fim)
+Private mSepCorte(0 To 999) As Boolean
+Private mPorObj(0 To 999) As Boolean   ' 08/12 14:04 (Pedro): material que precisa de mais de 1 plano -> cada objeto junto no seu plano   ' 08/12 (Pedro): material cujo plano passa os 8 m -> pecas com contorno num plano/PDF e as outras noutro
+Private Const MAX_NOME_PAG As Long = 30      ' 08/12: nomes de pagina compridos rebentam o Corel (VGCore 0xc0000409)
 Private Const ESCALA_NO_NOME As Boolean = False   ' 02/12: NAO por a escala no nome da pagina - com o nome comprido o Corel rebentava (VGCore 0xc0000409) ao abrir a janela SERVICOS          ' 01/12 21:30: escala com que cada pagina do plano NASCEU (1 = tamanho real; 4 = 1:4)
 Private mPrevAlvos As Collection, mPrevIdx As Long, mPrevModo As Long, mPrevN As Long
 Private Const PX_PREV_JANELA As Long = 420   ' preview da janela do bleed: menos pixeis = clicar nas setas responde mais depressa
@@ -231,7 +241,7 @@ Private Const PALETA_CUT As String = "MUTOH CutContour"   ' nome da paleta com a
 Private Const GUID_CUT As String = "{9d4c2b7e-1a3f-4c6d-8e2b-5f7a9c1d3e5b}"
 Private Const MAX_PLANO_GRAPH As Double = 500   ' GraphTech e Roland: plano com no maximo 500 mm de comprimento (Pedro 01/12 13:50)
 Private Const MAX_PLANO As Double = 600         ' rotulos: comprimento maximo do plano (mm); vao sempre no rolo de 1,00 m
-Private Const MAX_PLANO_LONGO As Double = 100000 ' tudo o resto (pecas > 50 cm): TODAS as pecas numa so pagina, tao comprida quanto preciso, e o PDF leva fator de escala acima de 5 m (Pedro 01/12 19:13 - NAO partir em planos de 5 m)
+Private Const MAX_PLANO_LONGO As Double = 8000  ' 08/12 (Pedro): print com no MAXIMO 8 m (antes 100000: o rolo de 19,8 m a 1:4 rebentava o Corel). Tudo o resto (pecas > 50 cm): TODAS as pecas numa so pagina, tao comprida quanto preciso, e o PDF leva fator de escala acima de 5 m (Pedro 01/12 19:13 - NAO partir em planos de 5 m)
 Private mBlkTop() As Double, mBlkBot() As Double, mBlkN As Long   ' limites de cada plano na pagina do rolo (mm, a contar do topo da pagina)
 Public PrevCanto As Boolean      ' a janela do objeto diz se o bleed escolhido e o "so esquerda e baixo" (para o preview)
 Public ConfirmarModo As Boolean   ' True: a janela verde serve para rever no Corel antes de criar os ficheiros
@@ -1217,6 +1227,7 @@ Private Sub Executar(ByVal modo As Long, ByVal planif As Boolean)
     On Error GoTo Falhou
     ActiveDocument.Unit = cdrMillimeter
     Optimization = True
+    SemPintarTudo True      ' 08/12 (crash 0xC0000409): o Trace nao deixa o Corel pintar a meio do trabalho
 
     ' Ao planificar, trabalha em cópias: os grupos originais ficam na página 1
     mDuplicados = planif
@@ -1261,18 +1272,28 @@ Private Sub Executar(ByVal modo As Long, ByVal planif As Boolean)
         Set pecas = comQtd
     End If
 
+    ' 08/12 18:38 (crash 0xC0000409 mesmo com o ecra congelado): o Corel rebenta quando calcula/exporta o contorno das
+    ' imagens DEPOIS de existirem as paginas enormes a escala. Agora os contornos sao todos calculados AQUI, antes de
+    ' planificar; o CortesNoRolo so os copia.
+    If planif Then PreCalcContornos
     If planif Then resumo = PlanificarPecas(pecas)
 
-    Optimization = False
+    ' 08/12 (crash VGCore 0xc0000409): com prints a escala o Corel NAO redesenha o ecra a meio do trabalho;
+    ' so volta a desenhar depois dos cortes no rolo
+    Dim semRedesenho As Boolean: semRedesenho = planif And TemEscala()
+    If Not semRedesenho Then Optimization = False
     ActiveDocument.Unit = unidadeAntiga
     ActiveDocument.EndCommandGroup
-    ActiveWindow.Refresh
-    Application.Refresh
+    If Not semRedesenho Then
+        ActiveWindow.Refresh
+        Application.Refresh
+    End If
     If planif Then
         Dim base As String: base = resumo
         Dim cortesFeitos As Boolean: cortesFeitos = mPlOk And Not (mOrig Is Nothing)
-        LogServico "passo: cortes no rolo"
+        LogServico "passo: cortes no rolo" & IIf(semRedesenho, " (sem redesenhar o ecra)", "")
         CortesNoRolo      ' cortes e miras Roland ja no rolo, para aparecerem no preview
+        If semRedesenho Then Optimization = False
         mNumero = ProximoNumero(False)
         LogServico "passo: preview do rolo"
         mPrev = GerarPreviewConteudo()
@@ -1288,6 +1309,17 @@ Private Sub Executar(ByVal modo As Long, ByVal planif As Boolean)
         LogServico "passo: escala " & mEscala
         InfoImpressao
         LogServico "passo: info impressao"
+        ' 08/12 19:04 (crash 0xC0000409 com a janela Conclusao a abrir, dump 7584): a pagina ativa era o ultimo plano, enorme
+        ' e a escala; ao mostrar a janela o Corel pintava essa pagina e rebentava. Agora, com a janela aberta, fica ativa a
+        ' pagina dos originais (pequena); depois de fechar volta ao plano, ja com o ecra congelado.
+        Dim pgFicha As Page
+        On Error Resume Next
+        Set pgFicha = ActiveDocument.ActivePage
+        ActiveDocument.Pages(1).Activate
+        ActiveWindow.ActiveView.ToFitPage
+        LogServico "pagina dos originais ativa durante a janela da ficha"
+        On Error GoTo Falhou
+        SemPintarTudo False     ' a janela da ficha (e o Trace la dentro) ja pode pintar
         PerguntarFolha
         If Not mFolhaOk Then
             ' cancelado: nenhum PDF, nao gasta numero e desfaz o que a macro fez no documento
@@ -1298,7 +1330,12 @@ Private Sub Executar(ByVal modo As Long, ByVal planif As Boolean)
             If mVoltarFolha Then mVoltarFolha = False: mRetomar = True: Executar modo, planif Else ApagarManuais
             Exit Sub
         End If
+        SemPintarTudo True       ' 08/12: cortes finais no rolo sem o Corel pintar a meio (crash 0xC0000409)
+        On Error Resume Next
+        If Not pgFicha Is Nothing Then pgFicha.Activate      ' volta a pagina que estava antes da janela da ficha
+        On Error GoTo Falhou
         CortesNoRolo
+        SemPintarTudo False
         If Not Rever Then
             ' nao aprovado: nenhum ficheiro final, nao gasta numero; desfaz o que a macro fez no documento e volta a janela do servico
             mPecasTxt = ""
@@ -1345,11 +1382,14 @@ Private Sub Executar(ByVal modo As Long, ByVal planif As Boolean)
     If Not mFP Is Nothing Then
         FimProgresso resumo
     ElseIf Len(resumo) > 0 Then
+        SemPintarTudo False
         MostrarConcluido resumo
     End If
+    SemPintarTudo False
     Exit Sub
 
 Falhou:
+    SemPintarTudo False
     FecharProgresso
     ApagarManuais
     Optimization = False
@@ -1893,6 +1933,7 @@ Private Sub CalcularRepeticoes(ByVal pecas As Collection)
     On Error GoTo Falha
     n = pecas.Count
     ReDim mQPl(1 To n): ReDim w(1 To n): ReDim h(1 To n): ReDim rl(1 To n): ReDim mRepetO(1 To n)
+    ReDim mSimIW(1 To n): ReDim mSimIH(1 To n)
     For i = 1 To n
         mQPl(i) = QtdDe(i)
         If mQPl(i) > qmax Then qmax = mQPl(i)
@@ -1922,6 +1963,10 @@ Private Sub CalcularRepeticoes(ByVal pecas As Collection)
             Else
                 w(i) = ww: h(i) = hh
             End If
+            ' 08/12 20:40 (Pedro, ficha 0301: plano das pizzas com 6+4, faltavam 2): a planificacao arruma os rotulos pela
+            ' medida do CORTE (o bleed vai para o espaco entre as pecas) - a simulacao tem de fazer igual, senao calcula
+            ' menos copias por plano (5 por fila em vez de 6) e a ultima fila fica incompleta
+            SimInsetsRot i, w(i), h(i)
         End If
     Next i
     ' cada objeto tem o SEU numero de repeticoes: o menor R tal que as copias desse objeto (quantidade / R) cabem num plano de MAX_PLANO mm
@@ -1983,12 +2028,12 @@ Private Function SimFilas(w() As Double, h() As Double, ByVal n As Long, ByVal u
                 Else
                     ok = False
                     For j = 1 To nF
-                        If fU(j) + AfastX() + w(tt) <= UtilDe(tt, util) + 0.001 Then fU(j) = fU(j) + AfastX() + w(tt): ok = True: Exit For
+                        If fU(j) + AfastX() + w(tt) <= UtilDe(tt, util) - SimIW(tt) + 0.001 Then fU(j) = fU(j) + AfastX() + w(tt): ok = True: Exit For
                     Next j
                     If Not ok Then
                         If nF = 0 Then
                             nP = nP + 1: nF = 1: fY(1) = 0
-                        ElseIf fY(nF) + fH(nF) + AfastY() + h(tt) > MaxPl(tt) + 0.001 Then
+                        ElseIf fY(nF) + fH(nF) + AfastY() + h(tt) > MaxPl(tt) - SimIH(tt) + 0.001 Then
                             nP = nP + 1: nF = 1: fY(1) = 0
                         Else
                             nF = nF + 1: fY(nF) = fY(nF - 1) + fH(nF - 1) + AfastY()
@@ -2001,6 +2046,32 @@ Private Function SimFilas(w() As Double, h() As Double, ByVal n As Long, ByVal u
     Next i
     nFilas = nF
     SimFilas = nP
+End Function
+
+' 08/12 20:40: rotulos - tira a w/h o bleed que sai do corte (igual a planificacao: insL/insR/insT/insB)
+Private Sub SimInsetsRot(ByVal i As Long, ByRef w As Double, ByRef h As Double)
+    Dim bA As Double, bB As Double
+    On Error Resume Next
+    mSimIW(i) = 0: mSimIH(i) = 0
+    If Not RotOn(i) Then Exit Sub
+    bA = mLista(i): bB = bA
+    If CantoDe(i) Then bB = SANGRIA_NORMAL
+    If CorteDe(i) = "C" And LeadDe(i) > 0 Then bA = bA - LeadDe(i): bB = bB - LeadDe(i)
+    If bA < 0 Then bA = 0
+    If bB < 0 Then bB = 0
+    If w - bA - bB > 1 And h - bA - bB > 1 Then
+        w = w - bA - bB: h = h - bA - bB
+        mSimIW(i) = bA + bB: mSimIH(i) = bA + bB
+        LogServico "repeticoes rotulos obj " & i & ": pela medida do corte " & Format(w, "0") & " x " & Format(h, "0") & " mm"
+    End If
+End Sub
+Private Function SimIW(ByVal i As Long) As Double
+    On Error Resume Next
+    SimIW = mSimIW(i)
+End Function
+Private Function SimIH(ByVal i As Long) As Double
+    On Error Resume Next
+    SimIH = mSimIH(i)
 End Function
 
 ' Enche os espacos que sobram nas filas do plano com mais copias (e preferivel imprimir a mais que deixar vazios)
@@ -2060,12 +2131,12 @@ Private Function PlanosSimulados(w() As Double, h() As Double, ByVal n As Long, 
                 Else
                     ok = False
                     For j = 1 To nF
-                        If fU(j) + AfastX() + w(t) <= UtilDe(t, util) + 0.001 Then fU(j) = fU(j) + AfastX() + w(t): ok = True: Exit For
+                        If fU(j) + AfastX() + w(t) <= UtilDe(t, util) - SimIW(t) + 0.001 Then fU(j) = fU(j) + AfastX() + w(t): ok = True: Exit For
                     Next j
                     If Not ok Then
                         If nF = 0 Then
                             nP = nP + 1: nF = 1: fY(1) = 0
-                        ElseIf fY(nF) + fH(nF) + AfastY() + h(t) > MaxPl(t) + 0.001 Then
+                        ElseIf fY(nF) + fH(nF) + AfastY() + h(t) > MaxPl(t) - SimIH(t) + 0.001 Then
                             nP = nP + 1: nF = 1: fY(1) = 0
                         Else
                             nF = nF + 1: fY(nF) = fY(nF - 1) + fH(nF - 1) + AfastY()
@@ -2110,7 +2181,41 @@ Private Function GrpDe(ByVal T As Long) As Long
         GrpDe = MatIdx(o) * 1000 + o
     Else
         GrpDe = MatIdx(o) * 1000
+        ' 08/12 (Pedro): se o plano do material passa os 8 m, as pecas com contorno vao para um plano (PDF) so delas
+        If ComContorno(o) Then If SepCorteMat(MatIdx(o)) Then GrpDe = GrpDe + 500
+        ' 08/12 14:04 (Pedro: "nao tem logica um plano separado dos outros"): quando o material nao cabe num plano,
+        ' as copias de cada objeto ficam juntas (cada objeto nos seus planos), nao repartidas pelos planos dos outros
+        If MatIdx(o) >= 0 And MatIdx(o) <= 999 Then If mPorObj(MatIdx(o)) And o < 500 Then GrpDe = GrpDe + o
     End If
+End Function
+
+Private Function ComContorno(ByVal o As Long) As Boolean
+    On Error Resume Next
+    ComContorno = (CorteDe(o) = "C")
+End Function
+
+Private Function SepCorteMat(ByVal mt As Long) As Boolean
+    On Error Resume Next
+    If mt >= 0 And mt <= 999 Then SepCorteMat = mSepCorte(mt)
+End Function
+
+' comprimento maximo do plano da peca T (com o equilibrio dos grupos grandes, se houver)
+Private Function LimPl(ByVal T As Long) As Double
+    Dim kk As Long
+    On Error Resume Next
+    LimPl = MaxPl(ObjDe(T))
+    If RotOn(ObjDe(T)) Or PlanoCurto(ObjDe(T)) Then Exit Function
+    kk = GrpDe(T)
+    If kk >= 0 And kk <= 30000 Then If mLimG(kk) > 0 And mLimG(kk) < LimPl Then LimPl = mLimG(kk)
+End Function
+
+' 0 = peca com contorno (vai primeiro no plano), 1 = as outras
+Private Function OrdCorte(ByVal T As Long) As Long
+    Dim o As Long
+    On Error Resume Next
+    o = ObjDe(T)
+    If RotOn(o) Or PlanoCurto(o) Then Exit Function
+    If Not ComContorno(o) Then OrdCorte = 1
 End Function
 
 ' Plano curto = objeto com comprimento maximo de plano (rotulos, Roland, GraphTech): tem planos so dele
@@ -2633,6 +2738,17 @@ Private Sub CortesNoRolo()
             If Not pg Is Nothing Then
                 Set lyr = pg.ActiveLayer
                 If CorteDe(i) = "C" And Not usado(i) Then
+                    If cont(i) Is Nothing And mContPreOk Then
+                        ' 08/12 18:38: contorno ja calculado antes das paginas a escala - so se copia (nada de Trace aqui)
+                        On Error Resume Next
+                        If i <= mContPreN Then
+                            If Not mContPre(i) Is Nothing Then
+                                Set cont(i) = mContPre(i).Duplicate
+                                cont(i).MoveToLayer lyr
+                                If Not cont(i) Is Nothing Then OfsContorno cont(i), mOrig(i), ofx(i), ofy(i), 1, 1
+                            End If
+                        End If
+                    End If
                     If cont(i) Is Nothing Then
                         ' Imagem so com bleed: o print leva a imagem esticada (+bleed em cada lado). O contorno e calculado nessa
                         ' imagem tal como vai impressa (copia temporaria com o mesmo tamanho) e recua o bleed, para ficar no sitio da
@@ -2699,6 +2815,15 @@ ProxR:
                     If ContOn(mPlObj(rr)) Then temContPrint = True
                 End If
             Next rr
+            ' 08/12 13:45 (Pedro): "podes imprimir todos seguidos, mas tem que ir todos com miras" - todos os prints levam
+            ' miras da Roland (so um plano apenas com pecas GraphTech fica sem elas, como antes)
+            If Not temPlot Then
+                For rr = 1 To mPlN
+                    If mPlPg(rr) = k Then
+                        If Not Entra(mPlObj(rr), "GRAPH") Then temPlot = True: Exit For
+                    End If
+                Next rr
+            End If
             If temPlot Then
                 mPlPagina(k).Activate
                 MirasEntrePlanos mPlPagina(k)
@@ -3350,6 +3475,14 @@ Private Function MaxPl(ByVal obj As Long) As Double
         If mCapO(obj) > 0 Then MaxPl = mCapO(obj)
     End If
     If Entra(obj, "GRAPH") Or Entra(obj, "PLOT") Then If MaxPl > MAX_PLANO_GRAPH Then MaxPl = MAX_PLANO_GRAPH   ' GraphTech e Roland: planos ate 500 mm de comprimento (Pedro 01/12 13:50)
+    ' 08/12 13:22 (Pedro): Roland com objeto maior que 500 mm: continua com miras, mas as copias vao TODAS juntas no mesmo
+    ' plano (ate 8 m), em vez de uma por plano para o RIP repetir
+    If Entra(obj, "PLOT") And Not Entra(obj, "GRAPH") And Not RotOn(obj) Then
+        Dim bx As Double, by As Double, bw As Double, bh As Double
+        bw = 0: bh = 0
+        mOrig(obj).GetBoundingBox bx, by, bw, bh, False
+        If bw > MAX_PLANO_GRAPH Or bh > MAX_PLANO_GRAPH Then MaxPl = MAX_PLANO_LONGO
+    End If
 End Function
 
 Private Function ContOn(ByVal i As Long) As Boolean
@@ -3384,6 +3517,64 @@ Private Sub DesenharContorno(ByVal pg As Page, ByVal l As Double, ByVal b As Dou
     s.Name = "CONTORNO PRINT"
 End Sub
 
+' 08/12 (Pedro): "desde que sejam todos a mesma escala". Se um print precisa de 1:2 (mais de 5 m), os outros do mesmo
+' trabalho tambem passam a 1:2: a pagina e cada objeto sao reduzidos a volta do canto de cima a esquerda da pagina.
+Private Sub MesmaEscala()
+    Dim i As Long, e As Long, f As Double, pg As Page, s As Shape, L As Layer, r As Long
+    Dim lx As Double, ty As Double, x As Double, y As Double, w As Double, h As Double, nx As Double, ny As Double
+    On Error Resume Next
+    If mPlNPag < 2 Then Exit Sub
+    e = 1
+    For i = 1 To mPlNPag
+        If mPlEsc(i) > e Then e = mPlEsc(i)
+    Next i
+    If e <= 1 Then Exit Sub
+    For i = 1 To mPlNPag
+        If mPlEsc(i) < e And mPlEsc(i) >= 1 Then
+            f = e / mPlEsc(i)
+            Set pg = Nothing: Set pg = ActiveDocument.Pages(mPlIdx(i))
+            If Not pg Is Nothing Then
+                lx = pg.LeftX: ty = pg.TopY
+                Dim xs() As Double, ys() As Double, ws() As Double, hs() As Double, sh() As Shape, ns As Long
+                ns = 0: ReDim sh(1 To 1)
+                For Each L In pg.Layers
+                    If Not L.IsSpecialLayer And Not L.Master Then
+                        For Each s In L.Shapes
+                            ns = ns + 1
+                            ReDim Preserve sh(1 To ns): ReDim Preserve xs(1 To ns): ReDim Preserve ys(1 To ns): ReDim Preserve ws(1 To ns): ReDim Preserve hs(1 To ns)
+                            Set sh(ns) = s
+                            s.GetBoundingBox xs(ns), ys(ns), ws(ns), hs(ns), False
+                            xs(ns) = xs(ns) - lx: ys(ns) = ty - (ys(ns) + hs(ns))     ' distancia ao canto de cima a esquerda
+                        Next s
+                    End If
+                Next L
+                pg.SetSize pg.SizeWidth / f, pg.SizeHeight / f
+                lx = pg.LeftX: ty = pg.TopY
+                For r = 1 To ns
+                    Set s = sh(r)
+                    s.GetBoundingBox x, y, w, h, False
+                    s.SetSizeEx x + w / 2, y + h / 2, ws(r) / f, hs(r) / f
+                    If s.Name = "CONTORNO PRINT" Then s.Outline.Width = s.Outline.Width / f
+                    s.GetBoundingBox x, y, w, h, False
+                    nx = lx + xs(r) / f: ny = ty - ys(r) / f
+                    s.Move nx - x, ny - (y + h)
+                Next r
+                LogServico "plano " & i & ": passou de 1:" & mPlEsc(i) & " para 1:" & e & " (todos os prints a mesma escala)"
+                mPlEsc(i) = e
+            End If
+        End If
+    Next i
+End Sub
+
+' ha algum print a escala (pagina reduzida)?
+Private Function TemEscala() As Boolean
+    Dim i As Long
+    On Error Resume Next
+    For i = 1 To mPlNPag
+        If mPlEsc(i) > 1 Then TemEscala = True: Exit Function
+    Next i
+End Function
+
 Private Function PlanificarPecas(ByVal pecas As Collection) As String
     Dim rolos(1 To 3) As Double, mg As Double
     mg = MargemPlan()
@@ -3410,6 +3601,7 @@ Private Function PlanificarPecas(ByVal pecas As Collection) As String
     ReDim insL(1 To n): ReDim insR(1 To n): ReDim insT(1 To n): ReDim insB(1 To n)
     mPlOk = False: mPlN = 0
     mPlNPag = 0
+    Erase mSepCorte: Erase mPorObj
     ReDim mPlPgW(1 To n + 1): ReDim mPlPgH(1 To n + 1): ReDim mPlPagina(1 To n + 1): ReDim mPlEsc(1 To n + 1): ReDim mPlIdx(1 To n + 1)
     If mContAtivo Then ReDim mPlPg(1 To n): ReDim mPlObj(1 To n): ReDim mPlCx(1 To n): ReDim mPlCy(1 To n): ReDim mPlRot(1 To n): ReDim mPlShp(1 To n)
 
@@ -3500,13 +3692,23 @@ Private Function PlanificarPecas(ByVal pecas As Collection) As String
             For i = 2 To m
                 T = idx(i): j = i - 1
                 Do While j >= 1
-                    If GrpDe(idx(j)) < GrpDe(T) Or (GrpDe(idx(j)) = GrpDe(T) And ph(idx(j)) >= ph(T)) Then Exit Do
+                    If GrpDe(idx(j)) < GrpDe(T) Then Exit Do
+                    If GrpDe(idx(j)) = GrpDe(T) Then
+                        ' 08/12 (Pedro): pecas com contorno juntas no principio do plano, nunca misturadas com as outras
+                        If OrdCorte(idx(j)) < OrdCorte(T) Then Exit Do
+                        If OrdCorte(idx(j)) = OrdCorte(T) And ph(idx(j)) >= ph(T) Then Exit Do
+                    End If
                     idx(j + 1) = idx(j): j = j - 1
                 Loop
                 idx(j + 1) = T
             Next i
 
             ' planos de no maximo MAX_PLANO mm de comprimento; peca maior que isso: uma so por plano
+            Dim ordAnt As Long, refazer As Boolean, gPl() As Long, gMix() As Long, gq As Long
+            Dim balFase As Long, balIt As Long, bAt(0 To 30000) As Boolean, bP(0 To 30000) As Long, bLo(0 To 30000) As Double, bHi(0 To 30000) As Double
+            Dim kMin(0 To 30000) As Long, kMax(0 To 30000) As Long, kk2 As Long, algB As Boolean
+            balFase = 0: balIt = 0: Erase mLimG: Erase bAt
+Arrumar:
             ReDim pl(1 To n): ReDim compPl(1 To n + 1)
             nPl = 0: planAtual = 0: nFilas = 0
             ReDim filaY(1 To m): ReDim filaH(1 To m): ReDim filaUsado(1 To m)
@@ -3520,7 +3722,12 @@ Private Function PlanificarPecas(ByVal pecas As Collection) As String
             For i = 1 To m
                 T = idx(i)
                 If pl(T) = 0 Then
-                    If GrpDe(T) <> objAnt Then nFilas = 0: objAnt = GrpDe(T)    ' cada objeto tem plano so dele (01/12 17:03)
+                    If GrpDe(T) <> objAnt Then nFilas = 0: objAnt = GrpDe(T): ordAnt = OrdCorte(T)    ' cada objeto tem plano so dele (01/12 17:03)
+                    If OrdCorte(T) <> ordAnt Then
+                        ' 08/12: acabaram as pecas com contorno - as outras comecam numa fila nova (nao se misturam)
+                        For j = 1 To nFilas: filaUsado(j) = util + 1000000#: Next j
+                        ordAnt = OrdCorte(T)
+                    End If
                     colocado = False
                     If nFilas > 0 Then
                         For j = 1 To nFilas
@@ -3537,7 +3744,7 @@ Private Function PlanificarPecas(ByVal pecas As Collection) As String
                         If nFilas = 0 Then
                             nPl = nPl + 1: planAtual = nPl
                             nFilas = 1: filaY(1) = 0
-                        ElseIf filaY(nFilas) + filaH(nFilas) + AfastY() + ph(T) > MaxPl(ObjDe(T)) - insT(T) - insB(T) + 0.001 Then
+                        ElseIf filaY(nFilas) + filaH(nFilas) + AfastY() + ph(T) > LimPl(T) - insT(T) - insB(T) + 0.001 Then
                             nPl = nPl + 1: planAtual = nPl
                             nFilas = 1: filaY(1) = 0
                         Else
@@ -3551,6 +3758,84 @@ Private Function PlanificarPecas(ByVal pecas As Collection) As String
                     pl(T) = planAtual
                 End If
             Next i
+            ' 08/12 (Pedro): material (pecas grandes) que nao coube num plano de 8 m e tem pecas com e sem contorno:
+            ' volta a arrumar com as de contorno num plano (PDF) e as outras noutro. Se coube, fica tudo junto.
+            refazer = False
+            ReDim gPl(0 To 999): ReDim gMix(0 To 999)
+            If balFase > 0 Then GoTo Equilibrar
+            For i = 1 To m
+                T = idx(i)
+                If OrdCorte(T) >= 0 And Not RotOn(ObjDe(T)) And Not PlanoCurto(ObjDe(T)) Then
+                    gq = MatIdx(ObjDe(T))
+                    If gq >= 0 And gq <= 999 And Not mPorObj(gq) Then
+                        If gPl(gq) = 0 Then gPl(gq) = pl(T) Else If gPl(gq) <> pl(T) Then gPl(gq) = -1
+                        gMix(gq) = gMix(gq) Or IIf(ComContorno(ObjDe(T)), 1, 2)
+                    End If
+                End If
+            Next i
+            For gq = 0 To 999
+                If gPl(gq) = -1 And gMix(gq) = 3 Then mSepCorte(gq) = True: refazer = True: LogServico "material " & gq & ": passa de 8 m - pecas com contorno num plano e as outras noutro"
+                If gPl(gq) = -1 And Not mPorObj(gq) Then mPorObj(gq) = True: refazer = True: LogServico "material " & gq & ": mais de 1 plano - cada objeto junto no seu plano"
+            Next gq
+            If refazer Then
+                ' volta a ordenar (o grupo das pecas com contorno mudou) e a arrumar
+                For i = 2 To m
+                    T = idx(i): j = i - 1
+                    Do While j >= 1
+                        If GrpDe(idx(j)) < GrpDe(T) Then Exit Do
+                        If GrpDe(idx(j)) = GrpDe(T) Then
+                            If OrdCorte(idx(j)) < OrdCorte(T) Then Exit Do
+                            If OrdCorte(idx(j)) = OrdCorte(T) And ph(idx(j)) >= ph(T) Then Exit Do
+                        End If
+                        idx(j + 1) = idx(j): j = j - 1
+                    Loop
+                    idx(j + 1) = T
+                Next i
+                GoTo Arrumar
+            End If
+Equilibrar:
+            ' 08/12 14:00 (Pedro: "um plano sozinho que pertence aos outros de cima"): quando as pecas grandes de um grupo
+            ' ocupam varios planos, reparte-as por igual (o menor comprimento que ainda da o mesmo numero de planos),
+            ' em vez de encher os primeiros ate 8 m e deixar uma peca sozinha no ultimo.
+            If balFase < 2 Then
+                Erase kMin: Erase kMax
+                For i = 1 To m
+                    T = idx(i)
+                    If Not RotOn(ObjDe(T)) And Not PlanoCurto(ObjDe(T)) Then
+                        kk2 = GrpDe(T)
+                        If kk2 >= 0 And kk2 <= 30000 Then
+                            If kMin(kk2) = 0 Or pl(T) < kMin(kk2) Then kMin(kk2) = pl(T)
+                            If pl(T) > kMax(kk2) Then kMax(kk2) = pl(T)
+                        End If
+                    End If
+                Next i
+                algB = False
+                If balFase = 0 Then
+                    For kk2 = 0 To 30000
+                        If kMin(kk2) > 0 And kMax(kk2) > kMin(kk2) Then
+                            bAt(kk2) = True: bP(kk2) = kMax(kk2) - kMin(kk2) + 1
+                            bLo(kk2) = 0: bHi(kk2) = MAX_PLANO_LONGO
+                            mLimG(kk2) = (bLo(kk2) + bHi(kk2)) / 2: algB = True
+                        End If
+                    Next kk2
+                    If algB Then balFase = 1: balIt = 0: GoTo Arrumar
+                Else
+                    For kk2 = 0 To 30000
+                        If bAt(kk2) Then
+                            If kMax(kk2) - kMin(kk2) + 1 <= bP(kk2) Then bHi(kk2) = mLimG(kk2) Else bLo(kk2) = mLimG(kk2)
+                            mLimG(kk2) = (bLo(kk2) + bHi(kk2)) / 2
+                        End If
+                    Next kk2
+                    balIt = balIt + 1
+                    If balIt >= 14 Then
+                        For kk2 = 0 To 30000
+                            If bAt(kk2) Then mLimG(kk2) = bHi(kk2): LogServico "grupo " & kk2 & ": " & bP(kk2) & " planos repartidos por igual (ate " & Format(bHi(kk2), "0") & " mm cada)"
+                        Next kk2
+                        balFase = 2
+                    End If
+                    GoTo Arrumar
+                End If
+            End If
             ' 06/12: rotulos arrumados pelo corte -> volta a caixa inteira (com o bleed) para o resto (pagina, mover a peca)
             For i = 1 To m
                 T = idx(i)
@@ -3670,8 +3955,14 @@ Private Function PlanificarPecas(ByVal pecas As Collection) As String
             If gPg >= 0 And gPg <= 24 Then seqM(gPg) = seqM(gPg) + 1
             nmPg = MatNomeI(gPg)
             If Len(nmPg) = 0 Then nmPg = "Rolo"
-            pg.Name = nmPg & " - " & Format(rolos(k) / 1000, "0.00") & " m" & _
-                      IIf(gPg >= 0 And gPg <= 24, IIf(cntM(gPg) > 1, " - plano " & seqM(gPg), ""), "")
+            ' 08/12 19:35: o nome da pagina TEM de ser curto. Os crashes 0xC0000409 (dumps 31800, 7584, 25572) tinham na pilha
+            ' "VINIL MONOMÉRICO + LAM. MATE - 1,00 m - plano 4" (47 letras): o Corel rebenta a desenhar o separador da pagina
+            ' (em baixo) com nomes compridos - igual ao de 02/12 com a ESCALA no nome. Maximo 30 letras: corta o material.
+            Dim sufPg As String
+            sufPg = " - " & Format(rolos(k) / 1000, "0.00") & " m" & _
+                    IIf(gPg >= 0 And gPg <= 24, IIf(cntM(gPg) > 1, " - pl " & seqM(gPg), ""), "")
+            If Len(nmPg) + Len(sufPg) > MAX_NOME_PAG Then nmPg = RTrim$(Left$(nmPg, MAX_NOME_PAG - Len(sufPg)))
+            pg.Name = nmPg & sufPg
             If escP > 1 And ESCALA_NO_NOME Then pg.Name = Left$(pg.Name & " - ESCALA 1:" & escP & " (imprimir a " & (escP * 100) & " pc)", 120)
             mPlIdx(iPag) = pg.Index
             On Error GoTo 0
@@ -3729,6 +4020,8 @@ Private Function PlanificarPecas(ByVal pecas As Collection) As String
                      m & " peça(s), " & nPlTot & " plano(s)"
         End If
     Next k
+
+    MesmaEscala      ' 08/12 (Pedro): todos os prints do trabalho a mesma escala
 
     If naoCabem > 0 Then
         resumo = resumo & vbCrLf & vbCrLf & naoCabem & _
@@ -4639,10 +4932,7 @@ Private Sub PerguntarFolha()
     If Not mTemCache And Not mEditar And Len(NovaCli) > 0 Then f.Restaurar NovaMat, NovaCli, NovaDesc, Trim$(NovaEnt & IIf(Len(NovaEnt) > 0 And Len(NovaHora) > 0, " " & NovaHora, "")), NovaResp, NovaObs   ' ja escrito na NOVA FICHA
     f.ImpObjetos = ImpObjetosTxt()       ' a impressao (vinil/laminacao) ja foi escolhida objeto a objeto
     LogServico "passo: a redesenhar o Corel"
-    On Error Resume Next
-    ActiveWindow.Refresh
-    DoEvents
-    On Error GoTo 0
+    ' 08/12 19:04: sem ActiveWindow.Refresh/DoEvents aqui - era o Corel a pintar as paginas enormes a escala (crash)
     LogServico "passo: a mostrar a janela"
     Do
         f.PedirVer = False
@@ -6616,9 +6906,53 @@ Private Function ManualObj(ByVal i As Long) As Boolean
     ManualObj = (Err.Number = 0)
 End Function
 
+' 08/12 18:38: calcula o contorno de corte de cada objeto com corte por contorno ANTES de criar as paginas a escala
+' (numa camada escondida e nao imprimivel da pagina dos originais). O CortesNoRolo usa estas curvas.
+Private Sub PreCalcContornos()
+    Dim i As Long, n As Long, nOk As Long
+    On Error Resume Next
+    LimparContPre
+    If mOrig Is Nothing Then Exit Sub
+    n = mOrig.Count
+    If n < 1 Then Exit Sub
+    ReDim mContPre(1 To n): mContPreN = n
+    For i = 1 To n
+        If CorteDe(i) = "C" And Not TemLinhaCorte(mOrig(i)) Then
+            If Entra(i, "CNC") Or Entra(i, "PLOT") Or Entra(i, "LASER") Or Entra(i, "GRAPH") Then
+                If mLyrPre Is Nothing Then
+                    Set mLyrPre = mOrig(i).Page.CreateLayer("EASY contornos (temp)")
+                End If
+                If Not mLyrPre Is Nothing Then
+                    Set mContPre(i) = ContornoReal(i, mOrig(i), LeadDe(i), mLyrPre, TraceTolDe(i))
+                    If Not mContPre(i) Is Nothing Then nOk = nOk + 1
+                End If
+            End If
+        End If
+    Next i
+    If Not mLyrPre Is Nothing Then mLyrPre.Printable = False: mLyrPre.Visible = False
+    mContPreOk = True
+    LogServico "contornos calculados antes das paginas a escala: " & nOk
+End Sub
+
+Private Sub LimparContPre()
+    Dim i As Long
+    On Error Resume Next
+    mContPreOk = False
+    If Not mLyrPre Is Nothing Then mLyrPre.Delete
+    Set mLyrPre = Nothing
+    If mContPreN > 0 Then
+        For i = 1 To mContPreN
+            Set mContPre(i) = Nothing
+        Next i
+        Erase mContPre
+    End If
+    mContPreN = 0
+End Sub
+
 Private Sub ApagarManuais()
     Dim i As Long
     On Error Resume Next
+    LimparContPre
     For i = LBound(mManShp) To UBound(mManShp)
         Set mManShp(i) = Nothing
     Next i
@@ -7215,6 +7549,30 @@ End Sub
 
 Private Sub BarraLog(ByVal s As String)
     ' (diagnostico desligado)
+End Sub
+
+' 08/12 15:01 (crash 0xC0000409 outra vez, mesmo sem DoEvents no Trace): o dump 7940 mostra o VBA a deixar o Windows
+' tratar mensagens e o Corel a PINTAR as janelas (CRLFRMWK WindowPainter) com as paginas enormes a escala. Agora, enquanto
+' faz os planos e os cortes, a janela do Corel fica CONGELADA (WM_SETREDRAW = 0): o Windows nao pinta nada nela nem nas
+' janelas de dentro (dockers, paginas). No fim volta a desenhar tudo uma vez.
+Private Sub SemPintarTudo(ByVal parar As Boolean)
+    Dim h As LongPtr
+    On Error Resume Next
+    TraceContorno.SemPintar = parar
+    h = Application.AppWindow.Handle
+    If h = 0 Then Exit Sub
+    If parar Then
+        If mEcraParado Then Exit Sub
+        SendMessageA h, &HB, 0, 0                 ' WM_SETREDRAW FALSE
+        mEcraParado = True
+        LogServico "ecra do Corel congelado (planos e cortes)"
+    Else
+        If Not mEcraParado Then Exit Sub
+        SendMessageA h, &HB, 1, 0                 ' WM_SETREDRAW TRUE
+        RedrawWindowJ h, 0, 0, &H485              ' RDW_INVALIDATE + RDW_ERASE + RDW_ALLCHILDREN + RDW_FRAME
+        mEcraParado = False
+        LogServico "ecra do Corel descongelado"
+    End If
 End Sub
 
 ' Poe o Corel a frente (e com o teclado): sem isto o SendKeys ia para a janela da macro e as teclas do Corel (F10, etc.) nao funcionavam
