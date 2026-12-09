@@ -56,7 +56,7 @@ $f.Add_FormClosing({ if ($script:estado -eq 'inicio') { Adiar; Reg 'fechada sem 
 
 $bDepois.Add_Click({ Adiar; Reg 'adiada 1 hora'; $script:estado = 'adiada'; $f.Close() })
 
-$estado = 'inicio'; $exe = $null; $t0 = $null; $proc = $null
+$estado = 'inicio'; $exe = $null; $t0 = $null; $proc = $null; $tentativa = 1
 $tm = New-Object Windows.Forms.Timer; $tm.Interval = 1000
 $tm.Add_Tick({
     switch ($script:estado) {
@@ -98,9 +98,29 @@ $tm.Add_Tick({
         }
         'instalar' {
             if (-not $script:proc -or $script:proc.HasExited) {
-                $script:estado = 'fim'
                 if ($script:proc) { Reg ('InstalarAuto terminou (codigo ' + $script:proc.ExitCode + ')') }
                 $ok = (Test-Path -LiteralPath $logI) -and ((Get-Item -LiteralPath $logI).LastWriteTime -ge $script:inicioInst) -and ((Get-Content -LiteralPath $logI -ErrorAction SilentlyContinue | Select-String 'EASY instalado') -ne $null)
+                # 09/12 22:53 (Pedro: "quando der erro que nao instalou, envias outra vez"): se falhou, fecha o Corel que o
+                # instalador abriu (no HP ficou preso: Error 4 / VBA sem projetos) e volta a instalar, ate 3 vezes seguidas.
+                # Se as 3 falharem fica C:\EASY\Dados\instalacao-falhou.txt e o controlador volta a mandar a janela (5 em 5 min).
+                if (-not $ok -and $script:tentativa -lt 3) {
+                    $script:tentativa++
+                    Reg ('falhou: a instalar outra vez (' + $script:tentativa + ' de 3)')
+                    try { Copy-Item -LiteralPath $logI -Destination ($logI + '.tentativa' + ($script:tentativa - 1)) -Force -ErrorAction SilentlyContinue } catch { }
+                    $txt.Text = "Não instalou à primeira.`nA instalar outra vez (" + $script:tentativa + " de 3).`nNão abra o CorelDRAW."
+                    Get-Process CorelDRW -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+                    Start-Sleep 5
+                    Remove-Item -LiteralPath $logI -Force -ErrorAction SilentlyContinue
+                    $script:inicioInst = Get-Date
+                    $scr = Join-Path $Local 'InstalarAuto.ps1'
+                    $script:proc = Start-Process powershell.exe -NoNewWindow -PassThru -RedirectStandardOutput $logI -RedirectStandardError ($logI + '.erros') -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $scr + '"')
+                    if (-not $script:proc) { Reg ('nao consegui correr ' + $scr) }
+                    return
+                }
+                $script:estado = 'fim'
+                $fFalhou = Join-Path $Dados 'instalacao-falhou.txt'
+                if ($ok) { Remove-Item -LiteralPath $fFalhou -Force -ErrorAction SilentlyContinue }
+                else { try { Set-Content -LiteralPath $fFalhou -Value ($vNova + '|' + (Get-Date -f 'yyyyMMddHHmm')) -Encoding ASCII } catch { } }
                 if ($script:exe -and -not (CorelComJanela)) { FecharFantasmas; Start-Sleep 2; Start-Process $script:exe }   # 05/12: um fantasma ja nao impede de reabrir
                 $abre = if ($script:exe) { 'O CorelDRAW está a abrir.' } else { '' }
                 if ($ok) { $txt.Text = "EASY PRINT atualizado$vTxt.`n$abre"; Reg 'instalado' }

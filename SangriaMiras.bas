@@ -2417,8 +2417,17 @@ End Function
 ' e mexido, a linha de corte fica onde esta, e os lados onde duas caixas se encostam tambem
 ' nao crescem: a juntura entre as cores fica no sitio e a silhueta toda (soldadura) cresce o bleed.
 Private Sub CrescerFundo(ByVal s As Shape, ByVal fundo As Shape, ByVal sang As Double)
-    Dim n As Long, fx As Double, fy As Double, fw As Double, fh As Double
+    Dim n As Long, fx As Double, fy As Double, fw As Double, fh As Double, gap As Double
     On Error Resume Next
+    ' 09/12 (Pedro): o objeto ja traz a SUA linha de corte e ela esta por fora do desenho -> o bleed conta a partir
+    ' dessa linha: o desenho cresce o que falta ate a linha + o bleed (senao o bleed ficava curto ou ate dentro do corte)
+    If sang > 0 Then
+        gap = FolgaCorte(s)
+        If gap > 0.05 Then
+            LogServico "bleed " & Format(sang, "0.#") & " mm a contar da linha de corte do ficheiro (esta " & Format(gap, "0.0#") & " mm por fora do desenho)"
+            sang = sang + gap
+        End If
+    End If
     n = CrescerExteriores(s, sang)   ' apaga os fundos antigos e faz os novos (pode ser chamado as vezes que for)
     If n > 0 Then Exit Sub
     If sang <= 0 Then Exit Sub
@@ -2671,6 +2680,38 @@ Private Function Sobrepoe(ByVal a1 As Double, ByVal s1 As Double, ByVal a2 As Do
     lo = a1: If a2 > lo Then lo = a2
     hi = a1 + s1: If a2 + s2 < hi Then hi = a2 + s2
     Sobrepoe = (hi - lo) > 0.2
+End Function
+
+' 09/12: quanto a linha de corte do proprio ficheiro passa para FORA do desenho (o maior dos 4 lados); 0 se nao tem
+Private Function FolgaCorte(ByVal s As Shape) As Double
+    Dim lc As Shape, lst As New Collection, c As Shape, i As Long
+    Dim cx As Double, cy As Double, cw As Double, ch As Double
+    Dim x As Double, y As Double, w As Double, h As Double
+    Dim ax0 As Double, ay0 As Double, ax1 As Double, ay1 As Double, g As Double, m As Double
+    On Error Resume Next
+    Set lc = MaiorLinhaCorte(s)
+    If lc Is Nothing Then Exit Function
+    RecolherCheias s, lst
+    If lst.Count = 0 Then Exit Function
+    For i = 1 To lst.Count
+        lst(i).GetBoundingBox x, y, w, h, False
+        If i = 1 Then
+            ax0 = x: ay0 = y: ax1 = x + w: ay1 = y + h
+        Else
+            If x < ax0 Then ax0 = x
+            If y < ay0 Then ay0 = y
+            If x + w > ax1 Then ax1 = x + w
+            If y + h > ay1 Then ay1 = y + h
+        End If
+    Next i
+    lc.GetBoundingBox cx, cy, cw, ch, False
+    m = 0
+    g = ax0 - cx: If g > m Then m = g
+    g = ay0 - cy: If g > m Then m = g
+    g = (cx + cw) - ax1: If g > m Then m = g
+    g = (cy + ch) - ay1: If g > m Then m = g
+    If m > 50 Then m = 0        ' linha muito longe do desenho: nao e o contorno da peca
+    FolgaCorte = m
 End Function
 
 Private Function MaiorLinhaCorte(ByVal g As Shape) As Shape
@@ -3319,7 +3360,16 @@ Public Function PreviewObjeto(ByVal sang As Double, ByVal corte As String, ByVal
         sr.AddRange mrP
     End If
     If temCorte Then
-        If corte = "C" Then
+        If corte = "C" And TemLinhaCorte(s) Then
+            ' 09/12 (Pedro): o ficheiro ja tem a sua linha de corte - o preview mostra ESSA (igual ao trabalho final)
+            Dim lcF As Shape
+            Set lcF = MaiorLinhaCorte(s)
+            If Not lcF Is Nothing Then
+                On Error Resume Next
+                Set lc = lyr.CreateCurve(lcF.DisplayCurve)
+                On Error GoTo Fim
+            End If
+        ElseIf corte = "C" Then
             ' a linha de corte so muda com o objeto e a distancia: guarda-a e reaproveita (o calculo demora uns segundos)
             Dim ck As String, man As Boolean
             ck = CStr(s.StaticID) & "|" & CStr(mPrevIdx) & "|" & CStr(lead) & "|" & CStr(IIf(PrevCanto, 0, sang))

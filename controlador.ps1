@@ -119,6 +119,16 @@ try {
     $vCorel = Versao $dados
     $difPasta = Diferentes $local
     $difCorel = Diferentes $dados
+    # 09/12 22:53 (Pedro: "quando der erro que nao instalou, envias outra vez"): o InstalarAuto copia os ficheiros para o Dados
+    # ANTES de instalar no Corel, por isso, quando falhava, isto dizia "o Corel tem a versao do GitHub" e nunca mais tentava.
+    # A janela de atualizar deixa C:\EASY\Dados\instalacao-falhou.txt quando falha: volta a mandar a atualizacao.
+    # (tambem pela ultima linha do atualizacao-pendente.log: "falhou", para os PCs que ainda tem a janela antiga)
+    $ultAP = ''; try { $ultAP = [string](Get-Content -LiteralPath (Join-Path $dados 'atualizacao-pendente.log') -Tail 1 -ErrorAction Stop) } catch { }
+    $falhouInst = (Test-Path -LiteralPath (Join-Path $dados 'instalacao-falhou.txt')) -or ($ultAP -match '\| falhou')
+    if ($falhouInst -and @($difCorel).Count -eq 0) {
+        $difCorel = @('a ultima instalacao no Corel falhou')
+        [void]$problemas.Add('A ultima instalacao no Corel falhou: volta a pedir para atualizar')
+    }
     if ($local -and $difPasta.Count -gt 0) { [void]$problemas.Add('Pasta do instalador diferente do GitHub: ' + ($difPasta -join ', ')) }
     $porInstalar = if ($difCorel.Count -gt 0) { 'sim: ' + ($difCorel -join ', ') + ' (pergunta para atualizar; ou instala-se sozinha com o Corel fechado)' } else { 'nao (o Corel tem a versao do GitHub)' }
 
