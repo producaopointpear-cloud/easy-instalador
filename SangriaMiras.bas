@@ -2826,12 +2826,16 @@ ProxR:
             End If
             If temPlot Then
                 mPlPagina(k).Activate
+                Dim wEt As Double, hEt As Double, eEt As Long
                 MirasEntrePlanos mPlPagina(k)
                 If mPlEsc(k) > 1 Then
                     MirasRolandEscala IIf(temContPrint, 9.5, 10), mPlEsc(k)   ' pagina a escala 1:N: miras tambem a 1:N
                 Else
                     MirasRoland.CriarMirasRoland IIf(temContPrint, 9.5, -1)     ' com retangulo de contorno: bolas a 10 mm do retangulo (a pagina tem +0,5 mm)
                 End If
+                eEt = 1: If mPlEsc(k) > 1 Then eEt = mPlEsc(k)
+                wEt = mPlPagina(k).SizeWidth * eEt: hEt = mPlPagina(k).SizeHeight * eEt   ' com a faixa das miras (o que gasta de vinil)
+                EtiquetaPlano k, wEt, hEt
                 ' a pagina do print cresce com as miras; a pagina de corte fica do tamanho original (mPlPgW/H, mPlCx/Cy nao mudam)
             Else
                 LogServico "plano " & k & ": sem miras Roland (nenhuma peca para a Roland neste plano)"
@@ -4740,10 +4744,10 @@ Private Sub PreviewFicha(ByVal lyr As Layer, ByVal L As Double, ByVal T As Doubl
     On Error Resume Next
     n = mPrevPagN
     If n < 2 Then
-        Colocar lyr, L, T, mPrev, 140, 163, 53, 40
+        Colocar lyr, L, T, mPrev, 140, 163, 53, 109
         Exit Sub
     End If
-    hh = 40 / n
+    hh = 109 / n
     For k = 1 To n
         If Len(mPrevPag(k)) > 0 Then Colocar lyr, L, T, mPrevPag(k), 140, 163 + (k - 1) * hh, 53, hh - 0.6
     Next k
@@ -5076,21 +5080,34 @@ Private Function DesenharPecasFicha(ByVal lyr As Layer, ByVal L As Double, ByVal
         i = idx(k)
         x = 17 + ((k - 1) Mod pcCols) * (pcCw + 2)
         y = 163 + ((k - 1) \ pcCols) * (pcCh + 2)
-        Retang lyr, L, T, x, y, pcCw, pcCh - 15.5, 255, 255, 255, 190, 190, 190
-        Colocar lyr, L, T, mFcThumb(i), x + 1, y + 1, pcCw - 2, pcCh - 17.5
-        If Len(mPlacas(i)) > 0 Then pl = mPlacas(i) Else pl = "sem placa"
-        c = mFcDim(i) & "   (bleed " & mLista(i) & " mm)" & vbCr & PlanosDe(i) & IIf(PlanosDe(i) = 1, " plano", " planos") & " (" & QPlano(i) & " por plano)" & vbCr & "Material: " & mFcMat & vbCr & "Placa: " & pl & "   Qtd: " & QtdDe(i)
-        If Len(mDescs(i)) > 0 Then c = c & vbCr & mDescs(i)
-        ' selo azul Point Pear com o numero de planos: 04/12 (Pedro) fora da imagem, ao lado do texto da peca
-        ' (dimensoes, bleed, planos, material, placa); o texto fica mais estreito para nao passar por baixo do selo
-        Dim sw As Double, shh As Double, sx2 As Double, sy2 As Double
-        sw = 8.5: shh = 6.5
-        TxtC lyr, L, T, x, y + pcCh - 14.5, pcCw - sw - 2, 14.5, c, pcFs, False, 30, 30, 30
+        ' 09/12 (Pedro): cartao com faixa "OBJETO N" em cima; por baixo da imagem a medida real e, a direita, um quadrado
+        ' azul pequeno com os planos, o tamanho do plano e a escala
+        Retang lyr, L, T, x, y, pcCw, pcCh, 255, 255, 255, 190, 190, 190
+        Retang lyr, L, T, x, y, pcCw, 4.5, 60, 60, 60, 60, 60, 60
+        c = "OBJETO " & i
+        If Len(mDescs(i)) > 0 Then c = c & "  -  " & mDescs(i)
+        TxtMeio lyr, L, T, x, y, pcCw, 4.5, c, 7, True, 255, 255, 255, True
+        Colocar lyr, L, T, mFcThumb(i), x + 1, y + 5.5, pcCw - 2, pcCh - 5.5 - 15.5
+        If Len(mPlacas(i)) > 0 Then pl = "Placa " & mPlacas(i) Else pl = "sem placa"
+        Dim sw As Double, shh As Double, sx2 As Double, sy2 As Double, tw2 As Double, ty2 As Double
+        Dim pgW As Double, pgH As Double, pgE As Long, nPl As Long
+        sw = 14: shh = 12
+        tw2 = pcCw - sw - 3
+        ty2 = y + pcCh - 15
+        TxtMeio lyr, L, T, x + 0.5, ty2, tw2, 2.2, "Medida real", 5, True, 110, 110, 110
+        TxtMeio lyr, L, T, x + 0.5, ty2 + 2, tw2, 3.4, mFcDim(i), 8, True, 30, 30, 30
+        TxtMeio lyr, L, T, x + 0.5, ty2 + 5.5, tw2, 2.9, "Qtd: " & QtdDe(i) & "   " & ChrW(183) & "   bleed " & FmtMmF(mLista(i)) & " mm", 6, False, 30, 30, 30
+        TxtMeio lyr, L, T, x + 0.5, ty2 + 8.4, tw2, 2.7, pl, 5.6, False, 30, 30, 30
+        TxtMeio lyr, L, T, x + 0.5, ty2 + 11.1, tw2, 2.7, mFcMat, 5.6, False, 30, 30, 30
+        nPl = PlanosDe(i)
+        PlanoRealDeObj i, pgW, pgH, pgE
         sx2 = x + pcCw - 1 - sw
-        sy2 = y + pcCh - 14.5 + (14.5 - shh) / 2
+        sy2 = y + pcCh - 1.2 - shh
         Retang lyr, L, T, sx2, sy2, sw, shh, 25, 35, 60, 25, 35, 60
-        TxtC lyr, L, T, sx2, sy2 + 0.3, sw, 4, CStr(PlanosDe(i)), 7, True, 255, 255, 255
-        TxtC lyr, L, T, sx2, sy2 + 4.2, sw, 2.2, IIf(PlanosDe(i) = 1, "plano", "planos"), 3.5, True, 255, 255, 255
+        TxtMeio lyr, L, T, sx2, sy2 + 0.4, sw, 4.4, nPl & IIf(nPl = 1, " plano", " planos"), 6.5, True, 255, 255, 255, True
+        If pgW > 0 Then TxtMeio lyr, L, T, sx2, sy2 + 4.6, sw, 3, Format(pgW / 1000, "0.00") & " x " & Format(pgH / 1000, "0.00") & " m", 4.6, True, 255, 255, 255, True
+        Retang lyr, L, T, sx2 + 1.5, sy2 + 8.1, sw - 3, 3, 242, 140, 0, 242, 140, 0
+        TxtMeio lyr, L, T, sx2 + 1.5, sy2 + 8.1, sw - 3, 3, "1:" & pgE, 5.5, True, 255, 255, 255, True
     Next k
     If m > 6 Then TxtC lyr, L, T, 17, 269, 114, 4, "... e mais " & (m - 6) & " pe" & ChrW(231) & "a(s) (ver PDF de impress" & ChrW(227) & "o)", 7, False, 90, 100, 120
     depois = lyr.Shapes.Count
@@ -5099,6 +5116,118 @@ Private Function DesenharPecasFicha(ByVal lyr As Layer, ByVal L As Double, ByVal
     Next j
     Set DesenharPecasFicha = col
 End Function
+
+' 09/12: tamanho REAL (mm, ja multiplicado pela escala) do plano onde esta o objeto i e a escala desse plano
+Private Sub PlanoRealDeObj(ByVal i As Long, ByRef w As Double, ByRef h As Double, ByRef e As Long)
+    Dim rr As Long, k As Long, pg As Page
+    On Error Resume Next
+    w = 0: h = 0: e = 1
+    For rr = 1 To mPlN
+        If mPlObj(rr) = i Then k = mPlPg(rr): Exit For
+    Next rr
+    If k < 1 Then Exit Sub
+    Set pg = mPlPagina(k)
+    If pg Is Nothing Then Exit Sub
+    e = EscalaNasc(pg): If e < 1 Then e = 1
+    w = pg.SizeWidth * e: h = pg.SizeHeight * e
+End Sub
+
+' largura do rolo (1,00 / 1,37 / 1,58 m) onde cabe uma pagina com esta largura real (mm)
+Private Function RoloDe(ByVal wReal As Double) As Double
+    RoloDe = ROLO_1
+    If wReal > ROLO_1 + 0.5 Then RoloDe = ROLO_2
+    If wReal > ROLO_2 + 0.5 Then RoloDe = ROLO_3
+End Function
+
+' mm sem casas a mais (0,000001 -> 0; 2,5 -> 2,5; 3 -> 3)
+Private Function FmtMmF(ByVal v As Double) As String
+    Dim t As String
+    t = Format(Round(v, 1), "0.0")
+    If Right$(t, 2) = ",0" Or Right$(t, 2) = ".0" Then t = Left$(t, Len(t) - 2)
+    FmtMmF = t
+End Function
+
+' 09/12 (Pedro): caixa ROLO da ficha - uma linha por plano: "Objeto 1: 1,00 x 5,97 m x 2 planos = 11,94 m2"
+Private Function LinhasRoloFicha(ByRef tot As Double) As String
+    Dim k As Long, rr As Long, objs As String, o As Long, pg As Page, e As Long, wR As Double, hR As Double
+    Dim rep As Long, m2 As Double, t As String, nO As Long, prim As Long
+    On Error Resume Next
+    tot = 0
+    For k = 1 To mPlNPag
+        Set pg = Nothing
+        Set pg = mPlPagina(k)
+        If Not pg Is Nothing Then
+            objs = "": nO = 0: prim = 0
+            For rr = 1 To mPlN
+                If mPlPg(rr) = k Then
+                    o = mPlObj(rr)
+                    If InStr(objs & ",", "," & o & ",") = 0 Then
+                        objs = objs & "," & o: nO = nO + 1
+                        If prim = 0 Then prim = o
+                    End If
+                End If
+            Next rr
+            If nO > 0 Then
+                e = EscalaNasc(pg): If e < 1 Then e = 1
+                wR = RoloDe(pg.SizeWidth * e): hR = pg.SizeHeight * e
+                rep = 1: If nO = 1 Then rep = PlanosDe(prim)
+                m2 = (wR / 1000) * (hR / 1000) * rep
+                tot = tot + m2
+                If Len(t) > 0 Then t = t & vbCr
+                t = t & IIf(nO = 1, "Objeto ", "Objetos ") & Replace(Mid$(objs, 2), ",", ", ") & ":  " & Format(wR / 1000, "0.00") & " x " & Format(hR / 1000, "0.00") & " m" & _
+                    IIf(rep > 1, " x " & rep & " planos", "") & " = " & Format(m2, "0.00") & " m" & ChrW(178)
+            End If
+        End If
+    Next k
+    LinhasRoloFicha = t
+End Function
+
+' 09/12 (Pedro): etiqueta pequena no principio de cada print (letras com ate 6 mm no vinil), na faixa das miras de cima,
+' depois da marca preta da Roland: objeto, medida real, tamanho do plano, escala e ficha
+Private Sub EtiquetaPlano(ByVal k As Long, ByVal wReal As Double, ByVal hReal As Double)
+    Dim pg As Page, e As Long, rr As Long, objs As String, o As Long, nO As Long, prim As Long, t As String
+    Dim s As Shape, x As Double, y As Double, w As Double, h As Double, tx As Double, ty As Double, tw As Double, th As Double
+    Dim x0 As Double, mxW As Double
+    On Error GoTo Falha
+    Set pg = mPlPagina(k)
+    e = 1: If mPlEsc(k) > 1 Then e = mPlEsc(k)
+    For rr = 1 To mPlN
+        If mPlPg(rr) = k Then
+            o = mPlObj(rr)
+            If InStr(objs & ",", "," & o & ",") = 0 Then
+                objs = objs & "," & o: nO = nO + 1
+                If prim = 0 Then prim = o
+            End If
+        End If
+    Next rr
+    If nO = 0 Then Exit Sub
+    If nO = 1 Then
+        mOrig(prim).GetBoundingBox x, y, w, h, False
+        t = "OBJETO " & prim & "  " & ChrW(183) & "  " & Format(w, "0") & " x " & Format(h, "0") & " mm"
+    Else
+        t = "OBJETOS " & Replace(Mid$(objs, 2), ",", ", ")
+    End If
+    t = t & "  " & ChrW(183) & "  plano " & Format(wReal / 1000, "0.00") & " x " & Format(hReal / 1000, "0.00") & " m  " & ChrW(183) & _
+        "  escala 1:" & e & IIf(e > 1, " (RIP a " & e * 100 & " %)", "")
+    If Len(mNumero) > 0 Then t = t & "  " & ChrW(183) & "  ficha " & mNumero
+    Set s = pg.ActiveLayer.CreateArtisticText(pg.LeftX, pg.TopY, t)
+    s.Text.Story.Font = "Arial"
+    s.Text.Story.Size = 20 / e                 ' Arial 20 pt = maiusculas com ~5 mm (nunca mais de 6 mm no vinil)
+    s.Text.Story.Fill.UniformColor.CMYKAssign 0, 0, 0, 85
+    s.Name = "EASY etiqueta"
+    s.GetBoundingBox tx, ty, tw, th, False
+    x0 = pg.LeftX + 45 / e                     ' depois da bola e da marca preta da Roland (ate ~36 mm)
+    mxW = pg.SizeWidth - 2 * (45 / e)
+    If tw > mxW And mxW > 0 Then
+        s.SetSize mxW, th * mxW / tw
+        s.GetBoundingBox tx, ty, tw, th, False
+    End If
+    s.Move x0 - tx, (pg.TopY - 6 / e) - (ty + th / 2)   ' a altura do centro das bolas de cima
+    LogServico "plano " & k & ": etiqueta " & t
+    Exit Sub
+Falha:
+    LogServico "plano " & k & ": etiqueta FALHOU " & Err.Description
+End Sub
 
 ' Ficha de obra para a pasta CNC LASER: igual (mesmo numero), so muda a palavra por baixo da data de entrada
 Private Sub FichaCncLaser(ByVal orig As Document, ByVal lyr As Layer, ByVal L As Double, ByVal T As Double, ByVal n As Long, _
@@ -5296,22 +5425,12 @@ Private Function FolhaDeObra(ByVal resumo As String) As String
 
     ' ---------- Folha de trabalho (caixa preta, rótulos a branco, valores em retângulos brancos) ----------
     ' bloco azul-escuro (como o cabecalho); rotulos a branco e valores em faixas brancas finas, texto centrado na altura
-    Retang lyr, L, T, 15, 35, 118, 34, 25, 35, 60, 25, 35, 60
-    TxtMeio lyr, L, T, 17, 35.6, 114, 5, "FOLHA DE TRABALHO", 9, True, 255, 255, 255
-    LinhaFolha lyr, L, T, 44, 46, 83, "CLIENTE", IIf(Len(cli) > 0, cli, "-"), 9, True
-    LinhaFolha lyr, L, T, 52, 46, 83, "DESCRIÇÃO", IIf(Len(descT) > 0, descT, "-"), 8.5, False
-    ' (data da ficha e entrega sairam daqui: estao no cabecalho)
-    LinhaFolha lyr, L, T, 60, 46, 83, "RESPONSÁVEL", IIf(Len(mResp) > 0, mResp, "-"), 7.5, False
-    ' ---------- Escala (com % para o RIP), rolo e medida real do trabalho ----------
-    Retang lyr, L, T, 138, 35, 57, 34, 25, 35, 60, 25, 35, 60
-    TxtC lyr, L, T, 140, 35.8, 53, 4, "ESCALA DO PDF", 7, True, 200, 210, 230
-    TxtC lyr, L, T, 140, 39.3, 26, 7.5, "1:" & mEscala, 18, True, 242, 140, 0
-    TxtMeio lyr, L, T, 166, 35.8, 27, 4, "PLANOS A IMPRIMIR", 6, True, 200, 210, 230, True
-    TxtMeio lyr, L, T, 166, 39.3, 27, 7.5, CStr(PlanosAImprimir()), 18, True, 255, 255, 255, True
-    TxtC lyr, L, T, 140, 46.6, 53, 4, "imprimir no RIP a " & (mEscala * 100) & " %", 8, True, 242, 140, 0
-    TxtC lyr, L, T, 140, 51.2, 53, 5.5, "ROLO " & Format(rolo1, "0.00") & " m", 12, True, 255, 255, 255
-    TxtC lyr, L, T, 140, 57.2, 53, 3.5, "MEDIDA REAL  X (largura) x Y (comprimento)", 6, True, 200, 210, 230
-    TxtC lyr, L, T, 140, 60, 53, 7.5, Format(xReal * 1000, "0") & " x " & Format(compTot * 1000, "0") & " mm", 15, True, 242, 140, 0
+    ' 09/12 (Pedro): a caixa da direita (escala, planos, rolo, medida real) saiu: isso esta agora em cada objeto
+    Retang lyr, L, T, 15, 35, 180, 34, 25, 35, 60, 25, 35, 60
+    TxtMeio lyr, L, T, 17, 35.6, 176, 5, "FOLHA DE TRABALHO", 9, True, 255, 255, 255, True
+    LinhaFolha lyr, L, T, 44, 46, 147, "CLIENTE", IIf(Len(cli) > 0, cli, "-"), 9, True
+    LinhaFolha lyr, L, T, 52, 46, 147, "DESCRI" & ChrW(199) & ChrW(195) & "O", IIf(Len(descT) > 0, descT, "-"), 8.5, False
+    LinhaFolha lyr, L, T, 60, 46, 147, "RESPONS" & ChrW(193) & "VEL", IIf(Len(mResp) > 0, mResp, "-"), 7.5, False
     ' ---------- Materiais (uma caixa por tipo) ----------
     ' m² de vinil e laminação (caixa Impressão) e de lonas/tecido/roll-ups (caixa ao lado)
     m2txt = "Vinil: " & IIf(InStr(mat, "Vinil") > 0, Format(tot, "0.00") & " m²", "-") & _
@@ -5346,69 +5465,27 @@ Private Function FolhaDeObra(ByVal resumo As String) As String
     ' ---------- Impressão ----------
     ' metade esquerda: o rolo (com a largura no titulo); metade direita: as placas
     Caixa lyr, L, T, 15, 123, 88, 28, 60, 60, 60, "ROLO  " & Format(rolo1, "0.00") & " m"
-    c = resumo
-    If InStr(c, vbCrLf) > 0 Then c = Mid$(c, InStr(c, vbCrLf) + 2)
-    c = Replace(Trim(c), vbCrLf, vbCr) & vbCr & rolTxt & vbCr & "PLANOS A IMPRIMIR: " & PlanosAImprimir() & vbCr & "Quantidade total de pecas: " & QtdTotal() & vbCr & "Aproveitamento: " & Format(mApr, "0") & " %"
-    TxtC lyr, L, T, 17, 131, 84, 19, c, 6.5, False, 30, 30, 30
+    ' 09/12 (Pedro): uma linha por objeto (rolo x comprimento x planos), depois o total e o aproveitamento
+    Dim totR As Double, nLin As Long, fsR As Double
+    c = LinhasRoloFicha(totR)
+    If Len(c) = 0 Then c = Replace(Trim(rolTxt), vbCr & vbCr, vbCr)
+    c = c & vbCr & "Total: " & Format(totR, "0.00") & " m" & ChrW(178) & "   " & ChrW(183) & "   " & ChrW(193) & "rea dos objetos: " & Format(areaP, "0.00") & " m" & ChrW(178) & "   " & ChrW(183) & "   Aproveitamento: " & Format(mApr, "0") & " %"
+    nLin = UBound(Split(c, vbCr)) + 1
+    fsR = 6.5: If nLin > 6 Then fsR = 6.5 * 6 / nLin
+    TxtC lyr, L, T, 17, 130.5, 84, 20, c, fsR, False, 30, 30, 30
     Caixa lyr, L, T, 107, 123, 88, 28, 60, 60, 60, "PLACAS"
     TxtC lyr, L, T, 109, 131, 84, 19, TextoPlacas(), 7.5, False, 30, 30, 30
 
     ' ---------- Peças (medida real, material e placa) ----------
-    Caixa lyr, L, T, 15, 155, 118, 119, 60, 60, 60, "PEÇAS  (medida real, sem bleed)"
+    Caixa lyr, L, T, 15, 155, 118, 119, 60, 60, 60, "OBJETOS  (medida real, sem bleed)"
     ' as pecas ocupam a janela toda: 1 peca = janela inteira; 2 = uma por cima da outra; 3-4 = 2x2; 5-6 = 2x3
     Set mPcShp = DesenharPecasFicha(lyr, L, T, n, False)
 
     ' ---------- Preview do rolo ----------
-    Caixa lyr, L, T, 138, 155, 57, 50, 25, 35, 60, "PREVIEW"
+    ' 09/12 (Pedro): a caixa das AREAS saiu (as areas estao no EasyPrint); o PREVIEW fica com a altura toda
+    Caixa lyr, L, T, 138, 155, 57, 119, 25, 35, 60, "PREVIEW"
     PreviewFicha lyr, L, T
-    ' ---------- AREAS: nome, caixinha de marcar e data (o PDF fica preenchivel: ao marcar, aparece a data) ----------
-    ' So aparecem as areas que este servico pede: MUTOH sempre; CNC, LASER e PLOT se houver corte para la.
-    ' (UV, DTF e XEROX ainda nao tem trabalho no plugin: ficam escondidas.) Titulo ÁREAS centrado na faixa.
-    Caixa lyr, L, T, 138, 207, 57, 67, 25, 35, 60, ""
-    TxtMeio lyr, L, T, 138, 207.6, 57, 5, ChrW(193) & "REAS", 8.5, True, 255, 255, 255, True
-    Dim fsN As Variant, fsJ As Long, fsY As Double, fsS As Shape, fsK As Long, fsI As Long, fsPasso As Double
-    Dim fsUsa(0 To 6) As Boolean
-    fsN = Array("MUTOH", "UV", "DTF", "CNC", "LASER", "CUT", "XEROX", "PRONTO PARA ENTREGA")
-    fsUsa(0) = True
-    If Not mOrig Is Nothing Then
-        For fsI = 1 To mOrig.Count
-            If Entra(fsI, "CNC") Then fsUsa(3) = True
-            If Entra(fsI, "LASER") Then fsUsa(4) = True
-            If Entra(fsI, "PLOT") Or Entra(fsI, "GRAPH") Then fsUsa(5) = True
-        Next fsI
-    End If
-    For fsJ = 0 To 6
-        If fsUsa(fsJ) Then fsK = fsK + 1
-    Next fsJ
     mSpecPdf = ""
-    ' linhas a partir do topo da caixa (215 mm); cabem ate 252 mm
-    fsPasso = 6.4
-    If fsK > 1 And (fsK - 1) * fsPasso + 4.6 > 30.5 Then fsPasso = (30.5 - 4.6) / (fsK - 1)
-    fsY = 215
-    For fsJ = 0 To 6
-        If fsUsa(fsJ) Then
-            TxtMeio lyr, L, T, 140, fsY, 27, 4.6, CStr(fsN(fsJ)), 8, True, 30, 30, 30
-            Set fsS = Retang(lyr, L, T, 168, fsY, 4.6, 4.6, 255, 255, 255, 30, 30, 30)
-            fsS.Name = "AREA_" & fsJ + 1
-            Set fsS = Retang(lyr, L, T, 175, fsY, 18, 4.6, 255, 255, 255, 150, 150, 150)
-            mSpecPdf = mSpecPdf & "C|A" & (fsJ + 1) & "|168|" & Format(fsY, "0.0") & "|4.6|4.6;D|A" & (fsJ + 1) & "|175|" & Format(fsY, "0.0") & "|18|4.6;"
-            fsY = fsY + fsPasso
-        End If
-    Next fsJ
-    ' ACABAMENTO: em todos os servicos, logo acima da linha do PRONTO PARA ENTREGA
-    TxtMeio lyr, L, T, 140, 246.8, 27, 4.6, "ACABAMENTO", 8, True, 30, 30, 30
-    Set fsS = Retang(lyr, L, T, 168, 246.8, 4.6, 4.6, 255, 255, 255, 30, 30, 30)
-    fsS.Name = "AREA_9"
-    Set fsS = Retang(lyr, L, T, 175, 246.8, 18, 4.6, 255, 255, 255, 150, 150, 150)
-    mSpecPdf = mSpecPdf & "C|A9|168|246.8|4.6|4.6;D|A9|175|246.8|18|4.6;"
-    ' PRONTO PARA ENTREGA: a frase de um lado ao outro; por baixo, o quadrado e a data (centrados)
-    Retang lyr, L, T, 140, 253, 53, 0.4, 25, 35, 60, 25, 35, 60
-    TxtMeio lyr, L, T, 140, 255, 53, 7, CStr(fsN(7)), 13, True, 25, 35, 60, True
-    Set fsS = Retang(lyr, L, T, 148, 263.5, 7, 7, 255, 255, 255, 30, 30, 30)
-    fsS.Name = "AREA_8"
-    Set fsS = Retang(lyr, L, T, 157, 263.5, 28, 7, 255, 255, 255, 150, 150, 150)
-    mSpecPdf = mSpecPdf & "C|A8|148.0|263.5|7|7;D|A8|157.0|263.5|28|7;"
-    mSpecPdf = Replace(mSpecPdf, ",", ".")
     ' ---------- Observações ----------
     Caixa lyr, L, T, 15, 278, 180, 16, 90, 100, 120, "OBSERVAÇÕES"
     TxtC lyr, L, T, 17, 285, 176, 8.5, obs, 8, False, 30, 30, 30
