@@ -220,11 +220,22 @@ try {
     }
 
     # erros da sincronizacao
-    if ($ErroSinc) { [void]$problemas.Add('Sincronizacao: ' + $ErroSinc) }
-    $sinc = Ultimas (Join-Path $dados 'sincronizar.log') 6
+    # 12/12: o erro desta volta tambem fica no sincronizar.log; conta em baixo com a regra das 2 voltas
+    $sinc = @(Ultimas (Join-Path $dados 'sincronizar.log') 6)
+    # 11/12 (Pedro: "GRAPHICPRODUCER vermelho"): so conta o que veio DEPOIS da ultima volta que correu bem
+    # (antes um PAROU ja resolvido ficava 30 min a vermelho)
+    for ($i = $sinc.Count - 1; $i -ge 0; $i--) {
+        if ($sinc[$i] -match 'Enviado para o GitHub|Recebido do GitHub|GitHub atualizado|Ja estava igual') {
+            if ($i -ge $sinc.Count - 1) { $sinc = @() } else { $sinc = @($sinc[($i + 1)..($sinc.Count - 1)]) }
+            break
+        }
+    }
     # (sem a hora, para o mesmo aviso repetido de 5 em 5 min nao contar como novidade)
     # 02/12: \bAviso\b (palavra inteira) - "Avisos do EasyPrint atualizados e reiniciados" nao e problema
-    foreach ($l in $sinc) { if ($l -match 'ERRO|PAROU|\bAviso\b|Sem ligacao') { [void]$problemas.Add('Sincronizacao: ' + ($l -replace '^\[[^\]]*\]\s*', '')) } }
+    # 12/12 (Pedro: "nao houve alteracao e esta vermelho"): uma falha so (internet que caiu um minuto, outro PC a enviar
+    # no mesmo instante) ja nao poe vermelho; so conta se falhou pelo menos 2 vezes seguidas (~5 min) sem uma volta boa.
+    $errSinc = @($sinc | Where-Object { $_ -match 'ERRO|PAROU|\bAviso\b|Sem ligacao' } | ForEach-Object { $_ -replace '^\[[^\]]*\]\s*', '' })
+    if ($errSinc.Count -ge 2) { foreach ($l in ($errSinc | Select-Object -Unique)) { [void]$problemas.Add('Sincronizacao: ' + $l) } }
 
     # ---------- 2b) COREL QUE ABORTOU (registo de erros do Windows, ultimas 24 h) ----------
     $quedas = @()

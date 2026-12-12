@@ -5,6 +5,10 @@
 #    -Modo ClienteWeb    : PC fora da empresa (casa, outra empresa). Instala o Tailscale. So recebe.
 #    -Modo Administrador : PC onde se altera o EASY: envia as alteracoes para todos (como GRAPHICPRODUCER e PRODUCAO).
 #                          Liga-se pela rede da empresa ou, se nao a encontrar, pelo Tailscale.
+#    -Modo Tudo          : "Setup EASY PRINT.bat" (11/12/2026). Janela EASY: "Client" ou "Admin". Client segue como -Modo Client;
+#                          Admin segue como -Modo Administrador.
+#    -ChaveTs <chave>    : chave do Tailscale da empresa (so vem no .bat da pagina, NUNCA no GitHub). Com ela, o "Via Web"
+#                          liga sozinho a PRODUCAO, sem login: o PC entra como tag:easy-cliente (so ve a porta 3000 da PRODUCAO).
 #    -Modo Client        : "Setup EASY PRINT Client.bat" (03/12/2026). Janela EASY com 2 opcoes: "Via Rede" ou "Via Web".
 #                          Via Rede: se encontrar a PRODUCAO na rede -> ClienteRede (PC da empresa, com GitHub);
 #                                    se nao a encontrar (cliente de outra empresa) -> Externo so com o EASY, sem contas.
@@ -20,8 +24,8 @@
 #  Pode correr-se outra vez sem estragar nada (so acrescenta o que faltar).
 #  Feito a 02/12/2026 (Claude) a pedido do Pedro, para substituir INSTALAR EASY / INSTALAR TUDO EASY / LIGAR ESTE PC.
 # ============================================================================================
-param([ValidateSet('ClienteRede', 'ClienteWeb', 'Administrador', 'Externo', 'Client')][string]$Modo = 'ClienteRede', [switch]$Web, [switch]$SemWeb)
-$VERSAO_SETUP = '1.3 (03/12/2026)'   # sobe quando os .bat ou este Setup mudam de forma importante
+param([ValidateSet('ClienteRede', 'ClienteWeb', 'Administrador', 'Externo', 'Client', 'Tudo')][string]$Modo = 'ClienteRede', [switch]$Web, [switch]$SemWeb, [string]$ChaveTs = '')
+$VERSAO_SETUP = '1.8 (12/12/2026)'   # sobe quando os .bat ou este Setup mudam de forma importante
 $ErrorActionPreference = 'Continue'
 try { $host.UI.RawUI.WindowTitle = "EASY PRINT Setup - $Modo" } catch { }
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
@@ -29,6 +33,9 @@ try { $host.UI.RawUI.WindowTitle = "EASY PRINT Setup - $Modo" } catch { }
 $REPO_URL = 'https://github.com/producaopointpear-cloud/plugin-servicos-coreldraw.git'
 $PUB_ZIP = 'https://github.com/producaopointpear-cloud/easy-instalador/archive/refs/heads/main.zip'
 $IP_TS = '100.69.173.78'                                  # PRODUCAO pelo Tailscale
+$IP_PRODUCAO = '192.168.1.5'                              # CAMINHO DEFINITIVO da PRODUCAO (decisao do Pedro 10/12)
+$SENHA_ADMIN = '44BED312271F8AE330BE0E049504BDE9546162859D64BE7929295F03CBFBD427'   # impressao (SHA256) da palavra-passe do Admin, nao a palavra-passe
+$caminhoFixo = $false                                     # Client "Via Rede": o caminho da PRODUCAO fica sempre configurado
 $LAN = @('192.168.1.5', '192.168.1.8', 'PRODUCAO')        # PRODUCAO na rede da empresa
 $raiz = 'C:\EASY'; $repo = Join-Path $raiz 'GitHub'; $dados = Join-Path $raiz 'Dados'
 $nomeInst = 'Instalador Servi' + [char]0x00E7 + 'os'; $trab = Join-Path $raiz $nomeInst
@@ -52,8 +59,36 @@ function Atalho($pasta, $nome, $alvo, $argumentos = '', $icone = '', $estilo = 1
 
 Write-Host ''
 Write-Host ('  EASY PRINT  -  Setup ' + $VERSAO_SETUP) -ForegroundColor Black -BackgroundColor Yellow
-Write-Host ("  Modo: " + @{ ClienteRede = 'CLIENTE - rede da empresa'; ClienteWeb = 'CLIENTE - fora da empresa (Tailscale)'; Administrador = 'ADMINISTRADOR (envia alteracoes)'; Client = 'CLIENT (escolher Rede ou Web)'; Externo = 'CLIENTE EXTERNO (outra empresa)' }[$Modo])
+Write-Host ("  Modo: " + @{ ClienteRede = 'CLIENTE - rede da empresa'; ClienteWeb = 'CLIENTE - fora da empresa (Tailscale)'; Administrador = 'ADMINISTRADOR (envia alteracoes)'; Client = 'CLIENT (escolher Rede ou Web)'; Tudo = 'escolher Client ou Admin'; Externo = 'CLIENTE EXTERNO (outra empresa)' }[$Modo])
 Write-Host ("  PC: " + $env:COMPUTERNAME + "   Utilizador: " + $env:USERNAME)
+
+# ---------- Tudo: escolher "Client" ou "Admin" (janela EASY) ----------
+if ($Modo -eq 'Tudo') {
+    $script:tipo = ''
+    $je = @((Join-Path $PSScriptRoot 'JanelaEasy.ps1'), ('C:\EASY\Instalador Servi' + [char]0x00E7 + 'os\JanelaEasy.ps1')) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+    if ($je) {
+        try {
+            . $je
+            $j = NovaJanelaEasy -Titulo 'Setup EASY PRINT' -Largura 480 -Altura 250
+            $j.Texto.Text = "Que instala" + [char]0x00E7 + [char]0x00E3 + "o quer fazer neste PC?`n`nClient: PC que s" + [char]0x00F3 + " recebe o EASY e as atualiza" + [char]0x00E7 + [char]0x00F5 + "es.`n`nAdmin: PC onde se altera o EASY e se envia para todos (precisa da conta GitHub da empresa)."
+            $b1 = BotaoEasy $j 'Client' 60 160
+            $b2 = BotaoEasy $j 'Admin' 260 160
+            $b1.Add_Click({ $script:tipo = 'client'; $this.FindForm().Close() })
+            $b2.Add_Click({ $script:tipo = 'admin'; $this.FindForm().Close() })
+            [void]$j.Form.ShowDialog()
+        } catch { Aviso ('Janela: ' + $_.Exception.Message) }
+    } else {
+        Write-Host ''
+        Write-Host '  1 = Client (so recebe o EASY)'
+        Write-Host '  2 = Admin (altera o EASY e envia para todos)'
+        $r = Read-Host '  Escreva 1 ou 2 e carregue em Enter'
+        $script:tipo = if ($r -eq '2') { 'admin' } elseif ($r -eq '1') { 'client' } else { '' }
+    }
+    if (-not $script:tipo) { Write-Host '  Instalacao cancelada.' -ForegroundColor Yellow; exit 0 }
+    if ($script:tipo -eq 'admin') { $Modo = 'Administrador'; Write-Host '  Escolha: Admin' }
+    else { $Modo = 'Client'; Write-Host '  Escolha: Client' }
+    try { $host.UI.RawUI.WindowTitle = "EASY PRINT Setup - $Modo" } catch { }
+}
 
 # ---------- Client: escolher "Via Rede" ou "Via Web" (janela EASY) ----------
 if ($Modo -eq 'Client') {
@@ -63,7 +98,7 @@ if ($Modo -eq 'Client') {
         try {
             . $je
             $j = NovaJanelaEasy -Titulo 'Setup EASY PRINT Client' -Largura 480 -Altura 250
-            $j.Texto.Text = "Como liga este PC ao EASY PRINT?`n`nVia Rede: o PC est" + [char]0x00E1 + " na rede da empresa (ou n" + [char]0x00E3 + "o precisa de liga" + [char]0x00E7 + [char]0x00E3 + "o: s" + [char]0x00F3 + " o EASY).`n`nVia Web: o PC est" + [char]0x00E1 + " fora da empresa e liga pela internet (instala o Tailscale)."
+            $j.Texto.Text = "Como liga este PC ao EASY PRINT?`n`nVia Rede: liga " + [char]0x00E0 + " PRODUCAO pela rede da empresa (caminho " + $IP_PRODUCAO + " j" + [char]0x00E1 + " configurado).`n`nVia Web: o PC est" + [char]0x00E1 + " fora da empresa e liga pela internet (instala o Tailscale" + $(if ($ChaveTs) { " j" + [char]0x00E1 + " configurado, sem pedir conta)." } else { ")." })
             $b1 = BotaoEasy $j 'Via Rede' 60 160
             $b2 = BotaoEasy $j 'Via Web' 260 160
             $b1.Add_Click({ $script:via = 'rede'; $this.FindForm().Close() })
@@ -78,11 +113,13 @@ if ($Modo -eq 'Client') {
         $script:via = if ($r -eq '2') { 'web' } elseif ($r -eq '1') { 'rede' } else { '' }
     }
     if (-not $script:via) { Write-Host '  Instalacao cancelada.' -ForegroundColor Yellow; exit 0 }
-    if ($script:via -eq 'web') { $Modo = 'Externo'; $Web = $true; Write-Host '  Escolha: Via Web' }
+    if ($script:via -ne 'web') { $caminhoFixo = $true }
+    if ($script:via -eq 'web' -and $ChaveTs) { $Modo = 'ClienteWeb'; Write-Host '  Escolha: Via Web (cliente completo, como os PCs da empresa)' }
+    elseif ($script:via -eq 'web') { $Modo = 'Externo'; $Web = $true; Write-Host '  Escolha: Via Web' }
     else {
-        $achou = $false; foreach ($h in $LAN) { if (Porta $h 3000) { $achou = $true; break } }
+        $achou = $false; foreach ($h in @($IP_PRODUCAO) + $LAN) { if (Porta $h 3000) { $achou = $true; break } }
         if ($achou) { $Modo = 'ClienteRede'; Write-Host '  Escolha: Via Rede (PRODUCAO encontrada: PC da empresa)' }
-        else { $Modo = 'Externo'; $SemWeb = $true; Write-Host '  Escolha: Via Rede (sem PRODUCAO na rede: instala so o EASY, sem contas)' }
+        else { $Modo = 'Externo'; $SemWeb = $true; Write-Host ('  Escolha: Via Rede (a PRODUCAO nao respondeu agora: instala o EASY sem contas e deixa o caminho ' + $IP_PRODUCAO + ' configurado)') }
     }
 }
 
@@ -120,6 +157,41 @@ if ($Modo -eq 'Externo') {
     Write-Host ('  Escolha: ' + $(if ($externoWeb) { 'EASY + Web' } else { 'So o EASY' }))
 }
 
+# ---------- Admin: palavra-passe (11/12/2026, pedido do Pedro) ----------
+if ($Modo -eq 'Administrador') {
+    function ImpressaoSenha([string]$t) { $h = [Security.Cryptography.SHA256]::Create(); (($h.ComputeHash([Text.Encoding]::UTF8.GetBytes($t)) | ForEach-Object { $_.ToString('X2') }) -join '') }
+    $okSenha = $false
+    $je = @((Join-Path $PSScriptRoot 'JanelaEasy.ps1'), ('C:\EASY\Instalador Servi' + [char]0x00E7 + 'os\JanelaEasy.ps1')) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+    for ($tent = 1; $tent -le 3 -and -not $okSenha; $tent++) {
+        $script:senhaDada = $null
+        if ($je) {
+            try {
+                . $je
+                $j = NovaJanelaEasy -Titulo 'Setup EASY PRINT - Admin' -Largura 420 -Altura 230
+                $j.Texto.Dock = 'Top'; $j.Texto.Height = 60
+                $j.Texto.Text = $(if ($tent -gt 1) { "Palavra-passe errada. Tente outra vez." } else { "Escreva a palavra-passe de administrador." })
+                $cx = New-Object Windows.Forms.TextBox; $cx.UseSystemPasswordChar = $true; $cx.Font = New-Object Drawing.Font('Segoe UI', 11)
+                $cx.Width = $j.Caixa.Width - 40; $cx.Location = New-Object Drawing.Point(20, 66); $j.Caixa.Controls.Add($cx); $cx.BringToFront()
+                $bo = BotaoEasy $j 'Entrar' 70 130
+                $bc = BotaoEasy $j 'Cancelar' 220 130
+                $bo.Add_Click({ $script:senhaDada = $cx.Text; $this.FindForm().Close() })
+                $bc.Add_Click({ $this.FindForm().Close() })
+                $j.Form.AcceptButton = $bo
+                $j.Form.Add_Shown({ $cx.Focus() })
+                [void]$j.Form.ShowDialog()
+            } catch { Aviso ('Janela: ' + $_.Exception.Message) }
+        } else {
+            $ss = Read-Host '  Palavra-passe de administrador' -AsSecureString
+            $script:senhaDada = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($ss))
+        }
+        if ($null -eq $script:senhaDada) { break }
+        $okSenha = ((ImpressaoSenha $script:senhaDada) -eq $SENHA_ADMIN)
+        if (-not $okSenha) { Aviso 'Palavra-passe errada.' }
+    }
+    if (-not $okSenha) { Write-Host '  Sem a palavra-passe de administrador nao se instala o Admin.' -ForegroundColor Yellow; exit 1 }
+    Passo 'Palavra-passe de administrador certa.'
+}
+
 # ---------- 0) CorelDRAW fechado ----------
 if (Get-Process CorelDRW -ErrorAction SilentlyContinue) {
     Aviso 'O CorelDRAW esta aberto. Para o EASY ficar logo instalado no Corel, grave o trabalho e feche o CorelDRAW.'
@@ -139,6 +211,16 @@ elseif ($Modo -eq 'Externo') {
         $ts = @("$env:ProgramFiles\Tailscale\tailscale.exe", "${env:ProgramFiles(x86)}\Tailscale\tailscale.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
     }
     if ($ts) {
+        if (-not (Porta $IP_TS 3000) -and $ChaveTs) {
+            # chave da empresa: liga sozinho, sem login (PC fica como tag:easy-cliente -> so a porta 3000 da PRODUCAO)
+            Passo 'A ligar o Tailscale ja configurado para a PRODUCAO (sem pedir conta)...'
+            $k = $ChaveTs.Trim()
+            if ($k -like 'tskey-client-*' -and $k -notlike '*`?*') { $k += '?ephemeral=false&preauthorized=true' }
+            $nomeTs = 'easy-' + (($env:COMPUTERNAME.ToLower()) -replace '[^a-z0-9-]', '-')
+            & $ts up --reset --unattended --auth-key=$k --advertise-tags=tag:easy-cliente --hostname=$nomeTs 2>&1 | ForEach-Object { if ($_ -notmatch 'tskey') { Passo ('  ' + $_) } }
+            for ($i = 0; $i -lt 30 -and -not (Porta $IP_TS 3000); $i++) { Start-Sleep 2 }
+            if (-not (Porta $IP_TS 3000)) { Aviso 'O Tailscale configurado nao chegou a PRODUCAO (a chave pode estar fora de prazo). Vai pedir login.' }
+        }
         if (-not (Porta $IP_TS 3000)) {
             Passo 'A ligar o Tailscale. Vai abrir uma pagina no navegador: entre ou crie uma conta (gratis, com o seu email Google ou Microsoft).'
             Start-Process $ts -ArgumentList 'up' -WindowStyle Hidden
@@ -158,7 +240,7 @@ elseif ($Modo -ne 'ClienteWeb') {
     if ($host_) { Passo "PRODUCAO encontrada na rede da empresa: $host_" }
     elseif ($Modo -eq 'ClienteRede') { Aviso 'Nao encontrei a PRODUCAO na rede. Confirme que a PRODUCAO esta ligada e na mesma rede (ou use o Setup Cliente Web).' }
 }
-if (-not $host_ -and $Modo -ne 'ClienteRede') {
+if (-not $host_ -and $Modo -ne 'ClienteRede' -and $Modo -ne 'Externo') {
     $ts = @("$env:ProgramFiles\Tailscale\tailscale.exe", "${env:ProgramFiles(x86)}\Tailscale\tailscale.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
     if (-not $ts) {
         Passo 'A instalar o Tailscale (1 a 2 minutos)...'
@@ -166,6 +248,14 @@ if (-not $host_ -and $Modo -ne 'ClienteRede') {
         $ts = @("$env:ProgramFiles\Tailscale\tailscale.exe", "${env:ProgramFiles(x86)}\Tailscale\tailscale.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
     }
     if ($ts) {
+        if (-not (Porta $IP_TS 3000) -and $ChaveTs) {
+            Passo 'A ligar o Tailscale ja configurado para a PRODUCAO (sem pedir conta)...'
+            $k = $ChaveTs.Trim()
+            if ($k -like 'tskey-client-*' -and $k -notlike '*`?*') { $k += '?ephemeral=false&preauthorized=true' }
+            $nomeTs = 'easy-' + (($env:COMPUTERNAME.ToLower()) -replace '[^a-z0-9-]', '-')
+            & $ts up --reset --unattended --auth-key=$k --advertise-tags=tag:easy-cliente --hostname=$nomeTs 2>&1 | ForEach-Object { if ($_ -notmatch 'tskey') { Passo ('  ' + $_) } }
+            for ($i = 0; $i -lt 30 -and -not (Porta $IP_TS 3000); $i++) { Start-Sleep 2 }
+        }
         if (-not (Porta $IP_TS 3000)) {
             Passo 'A ligar o Tailscale. Se abrir uma pagina no navegador, entre na conta Tailscale da empresa.'
             Start-Process $ts -ArgumentList 'up' -WindowStyle Hidden
@@ -180,11 +270,22 @@ if ($host_) {
     Set-Content -LiteralPath (Join-Path $dados 'easyprint.txt') -Value $srv -Encoding ASCII
     $res['Servidor EasyPrint'] = "OK ($srv)"
     $pastaP = "\\$host_\PRODUCAO"
-    if ($Modo -eq 'Externo' -and -not (Test-Path -LiteralPath $pastaP)) { }   # cliente de fora sem acesso a pasta: sem atalho
-    elseif (Test-Path -LiteralPath $pastaP) {
+    # 12/12: os clientes pela internet tambem tem a pasta PRODUCAO (ler e escrever), como um cliente normal
+    if (Test-Path -LiteralPath $pastaP) {
         Atalho $desk 'PRODUCAO (pasta dos trabalhos)' 'explorer.exe' ('"' + $pastaP + '"') "$env:SystemRoot\System32\imageres.dll,137"
         $res['Pasta PRODUCAO'] = "OK ($pastaP - atalho no Ambiente de Trabalho)"
-    } else { $res['Pasta PRODUCAO'] = "FALTA: nao consegui abrir $pastaP (permissoes da partilha?)" }
+    } else {
+        # cria o atalho na mesma e abre a pasta: se a PRODUCAO pedir utilizador e palavra-passe, o Windows pergunta e lembra-se
+        Atalho $desk 'PRODUCAO (pasta dos trabalhos)' 'explorer.exe' ('"' + $pastaP + '"') "$env:SystemRoot\System32\imageres.dll,137"
+        Start-Process explorer.exe -ArgumentList ('"' + $pastaP + '"')
+        $res['Pasta PRODUCAO'] = "VER: atalho criado para $pastaP - se o Windows pedir, entre com o utilizador da PRODUCAO e marque 'Memorizar'"
+    }
+} elseif ($caminhoFixo) {
+    # Via Rede sem resposta agora: o caminho da PRODUCAO fica configurado e liga sozinho quando o PC estiver na rede da empresa
+    $srv = "http://${IP_PRODUCAO}:3000"; $pastaP = "\\$IP_PRODUCAO\PRODUCAO"
+    Set-Content -LiteralPath (Join-Path $dados 'easyprint.txt') -Value $srv -Encoding ASCII
+    Atalho $desk 'PRODUCAO (pasta dos trabalhos)' 'explorer.exe' ('"' + $pastaP + '"') "$env:SystemRoot\System32\imageres.dll,137"
+    $res['Caminho da PRODUCAO'] = "OK (configurado: $IP_PRODUCAO - liga quando o PC estiver na rede da empresa)"
 } elseif ($Modo -eq 'Externo' -and -not $externoWeb) { $res['Ligacao a empresa'] = 'OK (sem ligacao: so o EASY)' }
 elseif ($Modo -eq 'Externo') { $res['Servidor EasyPrint'] = 'FALTA: a empresa ainda tem de dar acesso (enviar o email do Tailscale)' }
 else { $res['Servidor EasyPrint'] = 'FALTA: PRODUCAO nao encontrada'; $res['Pasta PRODUCAO'] = 'FALTA' }
