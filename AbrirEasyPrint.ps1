@@ -2,8 +2,9 @@
 # Mesma ordem do plugin do Corel: PRODUCAO na rede do escritorio, PRODUCAO pelo Tailscale (casa), GRAPHICPRODUCER, este PC.
 param([switch]$Painel, [switch]$Arranque)   # -Arranque: no arranque do Windows espera ate ~2 min pela rede
 # 02/12: a PRODUCAO mudou de IP (192.168.1.8 -> 192.168.1.5). Primeiro o endereco de C:\EASY\Dados\easyprint.txt (se existir).
-$servidores = @('http://192.168.1.8:3000', 'http://192.168.1.5:3000', 'http://100.69.173.78:3000', 'http://GRAPHICPRODUCER:3000', 'http://localhost:3000')
-try { $ep = (Get-Content -LiteralPath 'C:\EASY\Dados\easyprint.txt' -TotalCount 1 -ErrorAction Stop).Trim().TrimEnd('/'); if ($ep -match '^https?://') { $servidores = @($ep) + ($servidores | Where-Object { $_ -ne $ep }) } } catch { }
+# 12/12: o 192.168.1.8 (endereco antigo) saiu: respondia la um painel antigo. A PRODUCAO tem agora o 192.168.1.5 fixo.
+$servidores = @('http://192.168.1.5:3000', 'http://100.69.173.78:3000', 'http://GRAPHICPRODUCER:3000', 'http://localhost:3000')
+try { $ep = (Get-Content -LiteralPath 'C:\EASY\Dados\easyprint.txt' -TotalCount 1 -ErrorAction Stop).Trim().TrimEnd('/'); if ($ep -match '^https?://' -and $ep -notmatch '192\.168\.1\.8') { $servidores = @($ep) + ($servidores | Where-Object { $_ -ne $ep }) } } catch { }
 
 function Responde($u) {
     try {

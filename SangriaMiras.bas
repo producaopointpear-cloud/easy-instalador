@@ -208,6 +208,7 @@ Private Const PASTA_TS As String = "\\100.69.173.78\PRODUCAO"      ' a mesma pas
 Private mCncLaserCli As String
 Private mCorelNovo As String   ' caminho do desenho .cdr guardado em PRODUCAO\CLIENTES\letra (vai na ficha para a edicao o encontrar)
 Private mMatSel As String, mObsSel As String, mResp As String
+Private mPnl() As String      ' 12/12: painelizacao de cada objeto ("" = inteiro; ver Painelizar)
 Private mTraceT() As Double   ' tolerancia do Trace (mm) por objeto; 0 = padrao
 Private mManShp() As Shape, mManDx() As Double, mManDy() As Double   ' contorno editado a mao (Trace) por objeto, guardado numa camada escondida
 Private mContP() As Boolean, mContD() As Double   ' contorno do PRINT por objeto: ligado e distancia (mm)
@@ -1247,6 +1248,7 @@ Private Sub Executar(ByVal modo As Long, ByVal planif As Boolean)
         Set pecas = alvos
     Else
         Set pecas = AplicarSangriaEMiras(alvos, modo)
+        If planif Then Set pecas = PainelizarPecas(pecas)     ' 12/12: objetos > 1,55 m divididos em paineis (depois do bleed)
     End If
 
     ' Quantidade: faz as copias de cada peca (com bleed e miras) antes de planificar
@@ -1546,7 +1548,7 @@ Reiniciar:
         nAnt = UBound(mLista)
         On Error GoTo 0
         If Not (mManterSang And nAnt = n) Then
-            ReDim mLista(1 To n): ReDim mPlacas(1 To n): ReDim mDescs(1 To n): ReDim mQtd(1 To n): ReDim mCortes(1 To n): ReDim mLeads(1 To n): ReDim mDests(1 To n): ReDim mCores(1 To n): ReDim mSemM(1 To n): ReDim mContP(1 To n): ReDim mContD(1 To n): ReDim mTraceT(1 To n): ReDim mManShp(1 To n): ReDim mManDx(1 To n): ReDim mManDy(1 To n): ReDim mRots(1 To n): ReDim mCapO(1 To n): ReDim mPrevObj(1 To n): ReDim mVin(1 To n): ReDim mLam(1 To n): ReDim mBlAp(1 To n): ReDim mCanto(1 To n)
+            ReDim mLista(1 To n): ReDim mPlacas(1 To n): ReDim mDescs(1 To n): ReDim mQtd(1 To n): ReDim mCortes(1 To n): ReDim mLeads(1 To n): ReDim mDests(1 To n): ReDim mCores(1 To n): ReDim mSemM(1 To n): ReDim mContP(1 To n): ReDim mContD(1 To n): ReDim mTraceT(1 To n): ReDim mManShp(1 To n): ReDim mManDx(1 To n): ReDim mManDy(1 To n): ReDim mRots(1 To n): ReDim mCapO(1 To n): ReDim mPrevObj(1 To n): ReDim mVin(1 To n): ReDim mLam(1 To n): ReDim mBlAp(1 To n): ReDim mCanto(1 To n): ReDim mPnl(1 To n)
         End If
     End If
     mManterSang = False
@@ -1571,7 +1573,7 @@ Reiniciar:
 
         If fixarBleed And fixarPlaca And fixarQtd Then
             ' as duas opcoes "usar nos restantes" ligadas: nao pergunta mais, passa ao final
-            mContP(i) = False: mContD(i) = 0: GuardarTrace i, 0: mSemM(i) = ultSem: mLista(i) = ultima: mCanto(i) = ultCanto: mPlacas(i) = "": mDescs(i) = "": mQtd(i) = IIf(fixarQtd, ultQtd, 1)
+            PorPnl i, "": mContP(i) = False: mContD(i) = 0: GuardarTrace i, 0: mSemM(i) = ultSem: mLista(i) = ultima: mCanto(i) = ultCanto: mPlacas(i) = "": mDescs(i) = "": mQtd(i) = IIf(fixarQtd, ultQtd, 1)
             PorImp i, ultVin, ultLam
         Else
             Set f = New frmSangria
@@ -1583,6 +1585,7 @@ Reiniciar:
                 f.Restaurar mLista(i), mPlacas(i), mDescs(i), mQtd(i), mCortes(i), mLeads(i), mDests(i), mCores(i), mRots(i), CantoDe(i)
                 f.Extras mSemM(i), mAfX, mAfY
                 f.ExtrasContorno mContP(i), mContD(i): f.ExtrasTrace TraceTolDe(i)
+                f.ExtrasPainel PnlDe(i)
             Else
                 f.Extras ultSem, mAfX, mAfY
                 If Len(mPedPasta) > 0 Then PedPreencherObjeto f, i, n     ' pedido: placa, cor, quantidade, corte e maquina
@@ -1676,6 +1679,7 @@ Reiniciar:
                 mRots(i) = f.Rotulos
                 mSemM(i) = f.SemMiras Or mRots(i): mAfX = f.AfastX: mAfY = f.AfastY   ' rotulos: plano sem miras
                 If f.Sangria <> 0 Then mLista(i) = f.Sangria: mCanto(i) = f.BleedCanto: mPlacas(i) = f.placa: mDescs(i) = f.Descricao: mQtd(i) = f.Quantidade: mCortes(i) = f.Corte: mLeads(i) = f.Lead: mDests(i) = f.Destino: mCores(i) = f.Cor: mContP(i) = f.ContPrint: mContD(i) = f.ContDist: GuardarTrace i, f.TraceTol
+                PorPnl i, f.PainelCfg
                 Unload f
                 If i = 1 Then
                     mManterSang = True
@@ -1696,6 +1700,7 @@ Reiniciar:
             PorImp i, f.Vinil, f.Laminacao: ultVin = f.Vinil: ultLam = f.Laminacao
             mSemM(i) = f.SemMiras Or mRots(i): ultSem = f.SemMiras: mAfX = f.AfastX: mAfY = f.AfastY
             mLista(i) = f.Sangria: mCanto(i) = f.BleedCanto: mPlacas(i) = f.placa: mDescs(i) = f.Descricao: mQtd(i) = f.Quantidade: mCortes(i) = f.Corte: mLeads(i) = f.Lead: mDests(i) = f.Destino: mCores(i) = f.Cor: mContP(i) = f.ContPrint: mContD(i) = f.ContDist: GuardarTrace i, f.TraceTol
+            PorPnl i, f.PainelCfg
             ultima = f.Sangria: ultCanto = f.BleedCanto: ultPlaca = f.placa: ultDesc = f.Descricao: If Not fixarQtd Then ultQtd = f.Quantidade: If Not f.RestoQtd Then ultQtd = 1   ' ja fixa: mantem a quantidade (antes voltava a 1 no objeto seguinte)
             If f.RestoBleed Then fixarBleed = True
             If f.RestoPlaca Then fixarPlaca = True
@@ -6293,7 +6298,7 @@ Public Sub EditarFichaAntiga()
 PosAlvos:
     If n = 0 Then EditorLayout.EasyMsg "N" & ChrW(227) & "o encontrei objetos na p" & ChrW(225) & "gina 1 do desenho.", vbExclamation, TITULO: Exit Sub
     If nk <> n Then EditorLayout.EasyMsg "A ficha tinha " & nk & " pe" & ChrW(231) & "a(s), mas n" & ChrW(227) & "o consegui identific" & ChrW(225) & "-las pelas medidas no desenho." & vbCrLf & "Vou abrir os " & n & " objetos da p" & ChrW(225) & "gina 1; confirme nas janelas.", vbInformation, TITULO
-    ReDim mLista(1 To n): ReDim mPlacas(1 To n): ReDim mDescs(1 To n): ReDim mQtd(1 To n): ReDim mCortes(1 To n): ReDim mLeads(1 To n): ReDim mDests(1 To n): ReDim mCores(1 To n): ReDim mSemM(1 To n): ReDim mContP(1 To n): ReDim mContD(1 To n): ReDim mTraceT(1 To n): ReDim mManShp(1 To n): ReDim mManDx(1 To n): ReDim mManDy(1 To n): ReDim mRots(1 To n): ReDim mCapO(1 To n): ReDim mPrevObj(1 To n): ReDim mVin(1 To n): ReDim mLam(1 To n): ReDim mBlAp(1 To n): ReDim mCanto(1 To n)
+    ReDim mLista(1 To n): ReDim mPlacas(1 To n): ReDim mDescs(1 To n): ReDim mQtd(1 To n): ReDim mCortes(1 To n): ReDim mLeads(1 To n): ReDim mDests(1 To n): ReDim mCores(1 To n): ReDim mSemM(1 To n): ReDim mContP(1 To n): ReDim mContD(1 To n): ReDim mTraceT(1 To n): ReDim mManShp(1 To n): ReDim mManDx(1 To n): ReDim mManDy(1 To n): ReDim mRots(1 To n): ReDim mCapO(1 To n): ReDim mPrevObj(1 To n): ReDim mVin(1 To n): ReDim mLam(1 To n): ReDim mBlAp(1 To n): ReDim mCanto(1 To n): ReDim mPnl(1 To n)
     For i = 1 To n
         If i <= nk Then
             o = "obj" & i & "."
@@ -8143,3 +8148,192 @@ Public Sub CantosEasy(ByVal h As LongPtr, ByVal ww As Long, ByVal hh As Long)
     rg = CreateRoundRectRgn(0, 0, ww + 1, hh + 1, 48, 48)              ' cantos redondos sempre
     If rg <> 0 Then SetWindowRgn h, rg, 1
 End Sub
+
+' ===================== PAINELIZACAO (12/12, Pedro) =====================
+' A janela Objeto guarda em PainelCfg (por objeto: mPnl) como dividir o objeto em paineis. Depois do bleed (para o
+' bleed ficar so nas bordas de fora) cada objeto com paineis e cortado em PowerClips com sobreposicao, com as marcas
+' escolhidas, e os paineis ficam uns por baixo dos outros num so grupo (assim cabem na largura do rolo).
+' cfg = "cols|rows|sob|max|pw|ph|rodar|marcas|guia|linhas|guiaM|num|grande|cor|mascara|modo"
+
+Private Function PnlDe(ByVal i As Long) As String
+    On Error Resume Next
+    PnlDe = ""
+    PnlDe = mPnl(i)
+End Function
+
+Private Sub PorPnl(ByVal i As Long, ByVal cfg As String)
+    Dim n As Long
+    On Error Resume Next
+    n = 0: n = UBound(mPnl)
+    If n < i Then
+        If n = 0 Then ReDim mPnl(1 To i) Else ReDim Preserve mPnl(1 To i)
+    End If
+    mPnl(i) = cfg
+End Sub
+
+' "pos:tamanho;pos:tamanho;..." de uma medida dividida em n paineis com sobreposicao (tam > 0 = paineis desse tamanho)
+Public Function PnzFaixas(ByVal total As Double, ByVal n As Long, ByVal sob As Double, ByVal tam As Double) As String
+    Dim i As Long, pos As Double, ln As Double, r As String
+    If n < 1 Then n = 1
+    If tam > sob And tam > 0 Then
+        n = -Int(-(total - sob) / (tam - sob)): If n < 1 Then n = 1
+        If n > 30 Then n = 30
+        For i = 1 To n
+            pos = (i - 1) * (tam - sob): ln = tam
+            If i = n Then ln = total - pos
+            r = r & IIf(i > 1, ";", "") & PnzNum(pos) & ":" & PnzNum(ln)
+        Next i
+    Else
+        ln = (total + (n - 1) * sob) / n
+        For i = 1 To n
+            pos = (i - 1) * (ln - sob)
+            r = r & IIf(i > 1, ";", "") & PnzNum(pos) & ":" & PnzNum(ln)
+        Next i
+    End If
+    PnzFaixas = r
+End Function
+
+Private Function PnzNum(ByVal v As Double) As String
+    PnzNum = Replace(CStr(Round(v, 3)), ",", ".")
+End Function
+
+Private Function PainelizarPecas(ByVal pecas As Collection) As Collection
+    Dim res As New Collection, ip As Long, cfg As String, nv As Shape
+    For ip = 1 To pecas.Count
+        cfg = PnlDe(ip)
+        Set nv = Nothing
+        If Len(cfg) > 0 Then Set nv = Painelizar(pecas(ip), cfg, ip)
+        If nv Is Nothing Then res.Add pecas(ip) Else res.Add nv
+    Next ip
+    Set PainelizarPecas = res
+End Function
+
+Private Sub PnzCorLinha(ByVal sh As Shape, ByVal cor As String, ByVal larg As Double)
+    On Error Resume Next
+    sh.Outline.SetProperties larg
+    Select Case LCase$(cor)
+        Case "magenta": sh.Outline.Color.CMYKAssign 0, 100, 0, 0
+        Case "cyan": sh.Outline.Color.CMYKAssign 100, 0, 0, 0
+        Case "registo": sh.Outline.Color.RegistrationAssign
+        Case Else: sh.Outline.Color.CMYKAssign 0, 0, 0, 100
+    End Select
+End Sub
+
+Private Function Painelizar(ByVal s As Shape, ByVal cfg As String, ByVal idx As Long) As Shape
+    Dim p() As String, cols As Long, rows As Long, sob As Double, mx As Double, pw As Double, ph As Double
+    Dim rodar As Boolean, marcas As Boolean, guia As Boolean, linhas As Boolean, guiaM As Boolean, numerar As Boolean
+    Dim mk As Double, cor As String, mask As String, fx() As String, fy() As String, a() As String, b() As String
+    Dim x As Double, y As Double, w As Double, h As Double, lyr As Layer
+    Dim r As Long, c As Long, k As Long, n As Long, x0 As Double, x1 As Double, yT As Double, yB As Double
+    Dim caixaP As Shape, dup As Shape, ln As Shape, tx As Shape, grp As New ShapeRange, todos As New ShapeRange
+    Dim pg As Shape, gx As Double, gy As Double, gw As Double, gh As Double, curTop As Double, gap As Double
+    Const O As Double = 2
+    On Error GoTo Falhou
+    p = Split(cfg, "|")
+    If UBound(p) < 15 Then Exit Function
+    cols = Val(p(0)): rows = Val(p(1)): sob = Val(p(2)): mx = Val(p(3)): pw = Val(p(4)): ph = Val(p(5))
+    rodar = (p(6) = "1"): marcas = (p(7) = "1"): guia = (p(8) = "1"): linhas = (p(9) = "1"): guiaM = (p(10) = "1"): numerar = (p(11) = "1")
+    If p(12) = "1" Then mk = 10 Else mk = 5
+    cor = p(13): mask = p(14)
+    If mx <= 0 Then mx = 1520
+    s.GetBoundingBox x, y, w, h, False
+    fx = Split(PnzFaixas(w, cols, sob, pw), ";")
+    fy = Split(PnzFaixas(h, rows, sob, ph), ";")
+    cols = UBound(fx) + 1: rows = UBound(fy) + 1
+    n = cols * rows
+    If n <= 1 Then Exit Function
+    If Len(mask) <> n Then mask = String$(n, "1")
+    Set lyr = s.Layer
+    gap = 20 + IIf(marcas Or guiaM, O + mk, 0) * 2 + IIf(numerar, 12, 0)
+    curTop = y + h
+    k = 0
+    For r = 1 To rows
+        For c = 1 To cols
+            k = k + 1
+            If Mid$(mask, k, 1) = "1" Then
+                a = Split(fx(c - 1), ":"): b = Split(fy(r - 1), ":")
+                x0 = x + Val(a(0)): x1 = x0 + Val(a(1))
+                yT = y + h - Val(b(0)): yB = yT - Val(b(1))
+                Set grp = New ShapeRange
+                Set caixaP = lyr.CreateRectangle2(x0, yB, x1 - x0, yT - yB)
+                caixaP.Fill.ApplyNoFill: caixaP.Outline.SetNoOutline
+                Set dup = s.Duplicate(0, 0)
+                dup.AddToPowerClip caixaP, cdrFalse
+                caixaP.Name = "Painel F" & r & "-C" & c
+                If rodar And (k Mod 2 = 0) Then caixaP.Rotate 180
+                grp.Add caixaP
+                If linhas Then
+                    Set ln = lyr.CreateRectangle2(x0, yB, x1 - x0, yT - yB): ln.Fill.ApplyNoFill: PnzCorLinha ln, cor, 0.1: grp.Add ln
+                End If
+                If marcas Then
+                    Set ln = lyr.CreateLineSegment(x0 - O - mk, yT, x0 - O, yT): PnzCorLinha ln, cor, 0.25: grp.Add ln
+                    Set ln = lyr.CreateLineSegment(x0, yT + O, x0, yT + O + mk): PnzCorLinha ln, cor, 0.25: grp.Add ln
+                    Set ln = lyr.CreateLineSegment(x1 + O, yT, x1 + O + mk, yT): PnzCorLinha ln, cor, 0.25: grp.Add ln
+                    Set ln = lyr.CreateLineSegment(x1, yT + O, x1, yT + O + mk): PnzCorLinha ln, cor, 0.25: grp.Add ln
+                    Set ln = lyr.CreateLineSegment(x0 - O - mk, yB, x0 - O, yB): PnzCorLinha ln, cor, 0.25: grp.Add ln
+                    Set ln = lyr.CreateLineSegment(x0, yB - O, x0, yB - O - mk): PnzCorLinha ln, cor, 0.25: grp.Add ln
+                    Set ln = lyr.CreateLineSegment(x1 + O, yB, x1 + O + mk, yB): PnzCorLinha ln, cor, 0.25: grp.Add ln
+                    Set ln = lyr.CreateLineSegment(x1, yB - O, x1, yB - O - mk): PnzCorLinha ln, cor, 0.25: grp.Add ln
+                End If
+                ' guia de sobreposicao: linha fina dentro do painel onde acaba a parte que fica por baixo do vizinho
+                If guia And sob > 0 Then
+                    If c > 1 Then Set ln = lyr.CreateLineSegment(x0 + sob, yB, x0 + sob, yT): PnzCorLinha ln, cor, 0.1: grp.Add ln
+                    If c < cols Then Set ln = lyr.CreateLineSegment(x1 - sob, yB, x1 - sob, yT): PnzCorLinha ln, cor, 0.1: grp.Add ln
+                    If r > 1 Then Set ln = lyr.CreateLineSegment(x0, yT - sob, x1, yT - sob): PnzCorLinha ln, cor, 0.1: grp.Add ln
+                    If r < rows Then Set ln = lyr.CreateLineSegment(x0, yB + sob, x1, yB + sob): PnzCorLinha ln, cor, 0.1: grp.Add ln
+                End If
+                ' guia de marcas de sobreposicao: tracos por fora do painel na linha da sobreposicao
+                If guiaM And sob > 0 Then
+                    If c > 1 Then
+                        Set ln = lyr.CreateLineSegment(x0 + sob, yT + O, x0 + sob, yT + O + mk): PnzCorLinha ln, cor, 0.25: grp.Add ln
+                        Set ln = lyr.CreateLineSegment(x0 + sob, yB - O, x0 + sob, yB - O - mk): PnzCorLinha ln, cor, 0.25: grp.Add ln
+                    End If
+                    If c < cols Then
+                        Set ln = lyr.CreateLineSegment(x1 - sob, yT + O, x1 - sob, yT + O + mk): PnzCorLinha ln, cor, 0.25: grp.Add ln
+                        Set ln = lyr.CreateLineSegment(x1 - sob, yB - O, x1 - sob, yB - O - mk): PnzCorLinha ln, cor, 0.25: grp.Add ln
+                    End If
+                    If r > 1 Then
+                        Set ln = lyr.CreateLineSegment(x0 - O, yT - sob, x0 - O - mk, yT - sob): PnzCorLinha ln, cor, 0.25: grp.Add ln
+                        Set ln = lyr.CreateLineSegment(x1 + O, yT - sob, x1 + O + mk, yT - sob): PnzCorLinha ln, cor, 0.25: grp.Add ln
+                    End If
+                    If r < rows Then
+                        Set ln = lyr.CreateLineSegment(x0 - O, yB + sob, x0 - O - mk, yB + sob): PnzCorLinha ln, cor, 0.25: grp.Add ln
+                        Set ln = lyr.CreateLineSegment(x1 + O, yB + sob, x1 + O + mk, yB + sob): PnzCorLinha ln, cor, 0.25: grp.Add ln
+                    End If
+                End If
+                If numerar Then
+                    Set tx = lyr.CreateArtisticText(x0 + O + mk, yB - O - 8, "F" & r & "-C" & c, , , "Arial", IIf(mk >= 10, 24, 14))
+                    On Error Resume Next
+                    tx.Fill.UniformColor.CMYKAssign 0, 0, 0, 100
+                    If LCase$(cor) = "magenta" Then tx.Fill.UniformColor.CMYKAssign 0, 100, 0, 0
+                    If LCase$(cor) = "cyan" Then tx.Fill.UniformColor.CMYKAssign 100, 0, 0, 0
+                    On Error GoTo Falhou
+                    tx.GetBoundingBox gx, gy, gw, gh, False
+                    tx.Move 0, (yB - O - 2) - (gy + gh)
+                    grp.Add tx
+                End If
+                Set pg = grp.Group
+                pg.Name = "Painel F" & r & "-C" & c
+                ' painel mais largo que o rolo mas que cabe deitado: roda 90 graus
+                pg.GetBoundingBox gx, gy, gw, gh, False
+                If (x1 - x0) > mx + 1 And (yT - yB) <= mx + 1 Then pg.Rotate 90: pg.GetBoundingBox gx, gy, gw, gh, False
+                ' uns por baixo dos outros, alinhados a esquerda do objeto
+                pg.Move x - gx, curTop - (gy + gh)
+                curTop = curTop - gh - gap
+                todos.Add pg
+            End If
+        Next c
+    Next r
+    If todos.Count = 0 Then Exit Function
+    s.Delete
+    Set Painelizar = todos.Group
+    Painelizar.Name = "Paineis objeto " & idx
+    LogServico "painelizacao: objeto " & idx & " dividido em " & todos.Count & " painel(eis) (" & cols & " col x " & rows & " filas, sobreposicao " & sob & " mm)"
+    Exit Function
+Falhou:
+    LogServico "painelizacao: objeto " & idx & " FALHOU (" & Err.Number & " " & Err.Description & ") - fica inteiro"
+    On Error Resume Next
+    If todos.Count > 0 Then todos.Delete
+    If grp.Count > 0 Then grp.Delete
+    Set Painelizar = Nothing
+End Function

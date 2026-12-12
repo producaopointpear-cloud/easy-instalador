@@ -4,8 +4,9 @@
 param([string]$Utilizador = $env:USERNAME, [string]$Pin = "")
 $ErrorActionPreference = "SilentlyContinue"
 # 02/12: a PRODUCAO mudou de IP (192.168.1.8 -> 192.168.1.5). Primeiro o endereco de C:\EASY\Dados\easyprint.txt (se existir).
-$servidores = @('http://192.168.1.8:3000', 'http://192.168.1.5:3000', 'http://100.69.173.78:3000', 'http://GRAPHICPRODUCER:3000', 'http://localhost:3000')
-try { $ep = (Get-Content -LiteralPath 'C:\EASY\Dados\easyprint.txt' -TotalCount 1 -ErrorAction Stop).Trim().TrimEnd('/'); if ($ep -match '^https?://') { $servidores = @($ep) + ($servidores | Where-Object { $_ -ne $ep }) } } catch { }
+# 12/12: o 192.168.1.8 (endereco antigo) saiu: respondia la um painel antigo. A PRODUCAO tem agora o 192.168.1.5 fixo.
+$servidores = @('http://192.168.1.5:3000', 'http://100.69.173.78:3000', 'http://GRAPHICPRODUCER:3000', 'http://localhost:3000')
+try { $ep = (Get-Content -LiteralPath 'C:\EASY\Dados\easyprint.txt' -TotalCount 1 -ErrorAction Stop).Trim().TrimEnd('/'); if ($ep -match '^https?://' -and $ep -notmatch '192\.168\.1\.8') { $servidores = @($ep) + ($servidores | Where-Object { $_ -ne $ep }) } } catch { }
 # 05/12 18:05: uma versao nova fecha a copia antiga que esteja a correr (antes ficava a antiga ate reiniciar o PC)
 $eu = $MyInvocation.MyCommand.Path
 # 05/12 18:25: registo para se ver se os avisos estao a correr (avisos.log ao lado deste ficheiro)
@@ -37,7 +38,7 @@ function Ler($srv, $caminho) {
   $w.DownloadString($srv + $caminho)
 }
 # 05/12 18:05 (Pedro): aviso tambem quando chega um PEDIDO do telemovel (pastas P-xxx / T-xxx em PRODUCAO\PEDIDOS)
-$pastasPed = @('C:\PRODUCAO\PEDIDOS', '\\PRODUCAO\PRODUCAO\PEDIDOS', '\\192.168.1.5\PRODUCAO\PEDIDOS', '\\192.168.1.8\PRODUCAO\PEDIDOS', '\\100.69.173.78\PRODUCAO\PEDIDOS')
+$pastasPed = @('C:\PRODUCAO\PEDIDOS', '\\PRODUCAO\PRODUCAO\PEDIDOS', '\\192.168.1.5\PRODUCAO\PEDIDOS', '\\100.69.173.78\PRODUCAO\PEDIDOS')
 $pedVistos = $null; $pedEnviados = @{}; $pedRaiz = $null; $pedHora = [datetime]::MinValue
 # 18:27 (Pedro: "nao recebi nenhuma notificacao"): a notificacao do Windows pode estar escondida (definicoes de
 # notificacoes / nao incomodar). Para os pedidos aparece TAMBEM uma janelinha do EASY no canto de baixo, ao pe do
