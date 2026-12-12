@@ -135,6 +135,7 @@ End Type
 #If VBA7 Then
 Private Declare PtrSafe Function PeekMessageMR Lib "user32" Alias "PeekMessageA" (lpMsg As MSG_MR, ByVal hwnd As LongPtr, ByVal wMsgFilterMin As Long, ByVal wMsgFilterMax As Long, ByVal wRemoveMsg As Long) As Long
 Private Declare PtrSafe Sub SleepMR Lib "kernel32" Alias "Sleep" (ByVal dwMilliseconds As Long)
+Private Declare PtrSafe Function GetCursorPosPZ Lib "user32" Alias "GetCursorPos" (lpPoint As PONTO_MR) As Long
 ' para a janela ficar invisivel enquanto se arruma (nao se ver o desenho antigo, alto, com "Objeto" a esquerda)
 Private Declare PtrSafe Function FindWindowOV Lib "user32" Alias "FindWindowA" (ByVal lpClassName As String, ByVal lpWindowName As String) As LongPtr
 Private Declare PtrSafe Function GetWindowLongOV Lib "user32" Alias "GetWindowLongPtrA" (ByVal hwnd As LongPtr, ByVal nIndex As Long) As LongPtr
@@ -147,6 +148,7 @@ Private Declare Function SetWindowLongOV Lib "user32" Alias "SetWindowLongA" (By
 Private Declare Function SetLayeredOV Lib "user32" Alias "SetLayeredWindowAttributes" (ByVal hwnd As Long, ByVal crKey As Long, ByVal bAlpha As Byte, ByVal dwFlags As Long) As Long
 Private Declare Function PeekMessageMR Lib "user32" Alias "PeekMessageA" (lpMsg As MSG_MR, ByVal hwnd As Long, ByVal wMsgFilterMin As Long, ByVal wMsgFilterMax As Long, ByVal wRemoveMsg As Long) As Long
 Private Declare Sub SleepMR Lib "kernel32" Alias "Sleep" (ByVal dwMilliseconds As Long)
+Private Declare Function GetCursorPosPZ Lib "user32" Alias "GetCursorPos" (lpPoint As PONTO_MR) As Long
 #End If
 Private mZAberta As Boolean
 Private mHwndOV As LongPtr          ' janela do Windows desta janela (para a esconder/mostrar enquanto se arruma)
@@ -248,6 +250,8 @@ Private pnzFr As MSForms.Frame
 Private WithEvents pbPainel As MSForms.Label
 Private WithEvents pzOptA As MSForms.OptionButton
 Private WithEvents pzOptP As MSForms.OptionButton
+Private WithEvents pzAlto As MSForms.OptionButton   ' 12/12 02:06: paineis ao alto (cortes verticais) ou deitados
+Private WithEvents pzDeit As MSForms.OptionButton
 Private WithEvents pzRows As MSForms.TextBox
 Private WithEvents pzCols As MSForms.TextBox
 Private WithEvents pzMax As MSForms.TextBox
@@ -256,6 +260,7 @@ Private WithEvents pzPw As MSForms.TextBox
 Private WithEvents pzPh As MSForms.TextBox
 Private WithEvents pzRodar As MSForms.CheckBox
 Private WithEvents pzSob As MSForms.TextBox
+Private pzBlSob As MSForms.TextBox      ' 12/12 02:40: bleed no lado da sobreposicao (0 a 3 mm)
 Private pzMarcas As MSForms.CheckBox, pzGuia As MSForms.CheckBox, pzLinhas As MSForms.CheckBox, pzGuiaM As MSForms.CheckBox, pzNum As MSForms.CheckBox
 Private pzGrande As MSForms.OptionButton, pzPeq As MSForms.OptionButton
 Private pzCor As MSForms.ComboBox
@@ -263,9 +268,33 @@ Private WithEvents pzLst As MSForms.ListBox
 Private WithEvents pzOk As MSForms.Label
 Private WithEvents pzCanc As MSForms.Label
 Private pzImg As MSForms.Image
+Private mPzA(1 To 16) As Object, mPzB(1 To 16) As MSForms.Label, mPzN As Long   ' 12/12: quadrados grandes do menu dos paineis
+Private WithEvents pzQ1 As MSForms.Label
+Private WithEvents pzQ2 As MSForms.Label
+Private WithEvents pzQ3 As MSForms.Label
+Private WithEvents pzQ4 As MSForms.Label
+Private WithEvents pzQ5 As MSForms.Label
+Private WithEvents pzQ6 As MSForms.Label
+Private WithEvents pzQ7 As MSForms.Label
+Private WithEvents pzQ8 As MSForms.Label
+Private WithEvents pzQ9 As MSForms.Label
+Private WithEvents pzQ10 As MSForms.Label
+Private WithEvents pzQ11 As MSForms.Label
+Private WithEvents pzQ12 As MSForms.Label
+Private WithEvents pzQ13 As MSForms.Label
+Private WithEvents pzQ14 As MSForms.Label
+Private WithEvents pzQ15 As MSForms.Label
+Private WithEvents pzQ16 As MSForms.Label
+Private WithEvents pzZoomB As MSForms.Label
+Private WithEvents pzZoomX As MSForms.Label
+Private WithEvents pzZoomMais As MSForms.Label
+Private WithEvents pzZoomMenos As MSForms.Label
+Private WithEvents pzZc As MSForms.Frame       ' 12/12 02:40: arrastar com o rato (pan) no zoom
+Private mPzArr As Boolean, mPzP0 As PONTO_MR, mPzSL As Single, mPzST As Single
+Private pzZoomL As MSForms.Label, mPzZ As Single   ' 12/12 02:36: zoom de aproximar mesmo
 Private pzTitPrev As MSForms.Label, pzTitLst As MSForms.Label, pzAviso As MSForms.Label
 Private Const PNZ_LIMITE As Double = 1550   ' mm: acima disto (largura ou altura) aparece o botao Painelizacao
-Private Const PNZ_MAX As Double = 1520      ' mm: largura maxima de cada painel por defeito (rolo 1,58 m - margens - marcas)
+Private Const PNZ_MAX As Double = 1500      ' mm: largura maxima de cada painel por defeito (rolo 1,58 m - margens - marcas)
 
 'Caixa pequena de mm a direita de ALVEOLAR / ACRILICO / MADEIRA (com "mm" a seguir)
 Private Function CaixaMm(ByVal nome As String, ByVal nomeLbl As String, ByVal T As Single) As MSForms.TextBox
@@ -1108,7 +1137,7 @@ Private Sub CaixasGrandes()
     mCxFeito = True
     n = mNCx
     For Each c In Me.Controls
-        If TypeName(c) = "CheckBox" Or TypeName(c) = "OptionButton" Then
+        If (TypeName(c) = "CheckBox" Or TypeName(c) = "OptionButton") And Left$(c.Name, 2) <> "pz" Then
             If Not JaTemCaixa(c) And n < UBound(mAlvo) Then
                 n = n + 1
                 Set mAlvo(n) = c
@@ -3684,7 +3713,7 @@ Private Sub PainelRedondo(ByVal cd As Object)
     w = bxr.Width: h = bxr.Height
     ' Rotulos desce meio botao; o Painelizacao fica por cima
     bxr.Top = yc + 2: chkRot.Top = chkRot.Top + (yc + 2 - (yc - h / 2))
-    L0 = bxr.Left: T0 = yc - 2 - h
+    L0 = bxr.Left: T0 = yc - 10 - h      ' 12/12 02:01 (Pedro): um bocadinho mais para cima
     Set im = CtlN("pil_pnz")
     If im Is Nothing Then
         f = ImagemRedonda(w, h, 0, 0, 0, 0, h / 2, &HFBFBFB, &HC7FF&, &HC7FF&)
@@ -3692,6 +3721,7 @@ Private Sub PainelRedondo(ByVal cd As Object)
         Set im = NovaImagem("pil_pnz", L0, T0, w, h, f)
         If im Is Nothing Then Exit Sub
     End If
+    PnzPosEditor L0, T0       ' 12/12 02:14 (Pedro): o que ele mexer no editor (Ctrl+E) fica gravado
     im.Left = L0: im.Top = T0: im.Width = w: im.Height = h
     If pbPainel Is Nothing Then Set pbPainel = Me.Controls.Add("Forms.Label.1", "pit_pnz", True)
     With pbPainel
@@ -3702,8 +3732,59 @@ Private Sub PainelRedondo(ByVal cd As Object)
         .ControlTipText = "Objeto maior que 1,55 m: dividir em pain" & ChrW(233) & "is"
     End With
     PnzLegenda
+    ' 12/12 02:13: a posicao guardada no editor punha o botao no cartao da Impressao (outra escala) - fica so a do codigo
     im.ZOrder 0: pbPainel.ZOrder 0
 End Sub
+
+' O editor (Ctrl+E) grava posicoes ABSOLUTAS (layout.ini), mas o cartao do Bleed muda de sitio conforme o objeto
+' (tamanho do preview) - por isso a posicao gravada punha o botao no cartao da Impressao. Aqui a mudanca feita no
+' editor passa a ser um DESVIO em relacao ao sitio do codigo: C:\EASY\Dados\pnz_pos.txt = "dx|dy|gL|gT|defL|defT"
+' (gL/gT = ultima posicao do editor ja contada; defL/defT = onde o botao ficou da ultima vez que a janela abriu).
+Private Sub PnzPosEditor(ByRef L0 As Single, ByRef T0 As Single)
+    Dim fic As String, lay As String, f As Integer, ln As String, q() As String, v() As String
+    Dim gL As Single, gT As Single, temG As Boolean, dx As Single, dy As Single, oL As Single, oT As Single, dL As Single, dT As Single
+    On Error Resume Next
+    fic = "C:\EASY\Dados\pnz_pos.txt"
+    lay = "C:\EASY\Dados\layout.ini"
+    If Len(Dir(lay)) = 0 Then lay = Environ("USERPROFILE") & "\OneDrive\Claude Point Pear\layout.ini"
+    If Len(Dir(lay)) > 0 Then
+        f = FreeFile
+        Open lay For Input As #f
+        Do While Not EOF(f)
+            Line Input #f, ln
+            q = Split(ln, "|")
+            If UBound(q) >= 6 Then
+                If q(0) = "G" And q(1) = "frmSangria" And q(2) = "pil_pnz" Then gL = Val(q(3)): gT = Val(q(4)): temG = True
+            End If
+        Loop
+        Close #f
+    End If
+    oL = -99999: oT = -99999: dL = -99999: dT = -99999
+    If Len(Dir(fic)) > 0 Then
+        f = FreeFile
+        Open fic For Input As #f
+        Line Input #f, ln
+        Close #f
+        v = Split(ln, "|")
+        If UBound(v) >= 5 Then dx = Val(v(0)): dy = Val(v(1)): oL = Val(v(2)): oT = Val(v(3)): dL = Val(v(4)): dT = Val(v(5))
+    End If
+    If temG Then
+        If Abs(gL - oL) > 0.5 Or Abs(gT - oT) > 0.5 Then
+            ' mexido no editor desde a ultima vez: o desvio conta a partir do sitio do codigo dessa vez
+            If dL > -99999 Then dx = dx + (gL - dL): dy = dy + (gT - dT)
+            oL = gL: oT = gT
+        End If
+    End If
+    f = FreeFile
+    Open fic For Output As #f
+    Print #f, PnzNumTxt(dx) & "|" & PnzNumTxt(dy) & "|" & PnzNumTxt(oL) & "|" & PnzNumTxt(oT) & "|" & PnzNumTxt(L0 + dx) & "|" & PnzNumTxt(T0 + dy)
+    Close #f
+    L0 = L0 + dx: T0 = T0 + dy
+End Sub
+
+Private Function PnzNumTxt(ByVal v As Double) As String
+    PnzNumTxt = Replace(CStr(Round(v, 2)), ",", ".")
+End Function
 
 Private Sub pbPainel_Click()
     PnzAbrir
@@ -3814,38 +3895,39 @@ Private Sub PnzAbrir()
     If temCfg Then p = Split(PainelCfg, "|")
     M = 16: LW = FW * 0.42: If LW > 420 Then LW = 420
     RX = M + LW + 14: RW = FW - RX - M
-    rh = (FH - 2 * M - 14 - 60 - 2 * 52) / 17: If rh > 30 Then rh = 30
+    rh = (FH - 2 * M - 14 - 60 - 2 * 52) / 15: If rh > 30 Then rh = 30
     If rh < 22 Then rh = 22
     c1 = M + 18: c2 = c1 + 150
 
-    ' ---- PAINEIS ----
-    hC1 = 46 + 8 * rh + 8
+    ' ---- PAINEIS ----  (12/12 02:37, Pedro: as duas maneiras mais claras, cada uma com a sua caixa na mesma linha)
+    hC1 = 46 + 4 * rh + 8
     PzCartao "pzK1", M, M, LW, hC1
     PzTitulo "pzT1", "PAIN" & ChrW(201) & "IS", M + LW / 2, M + 10
     y = M + 46 + rh / 2
-    Set pzOptA = PzOpt("pzOptA", "Autom" & ChrW(225) & "tico (pela largura do rolo)", c1, y, LW - 40, True, "pzModo"): y = y + rh
-    Set pzOptP = PzOpt("pzOptP", "Personalizado (filas e colunas)", c1, y, LW - 40, False, "pzModo"): y = y + rh
-    PzEtq "pzE1", "Largura m" & ChrW(225) & "x. painel", c1, y, 145
-    Set pzMax = PzTxt("pzMax", c2, y, 70, CStr(PNZ_MAX)): PzEtq "pzE1b", "mm", c2 + 76, y, 30: y = y + rh
-    PzEtq "pzE2", "Filas", c1, y, 145
-    Set pzRows = PzTxt("pzRows", c2, y, 50, "1")
-    PzEtq "pzE2b", "Colunas", c2 + 64, y, 70
-    Set pzCols = PzTxt("pzCols", c2 + 134, y, 50, "1"): y = y + rh
-    Set pzIgual = PzChk("pzIgual", "Tamanho uniforme do painel", c1, y, LW - 40, False): y = y + rh
-    PzEtq "pzE3", "Largura", c1, y, 70
-    Set pzPw = PzTxt("pzPw", c1 + 70, y, 60, ""): PzEtq "pzE3b", "mm", c1 + 134, y, 30
-    PzEtq "pzE4", "Altura", c1 + 175, y, 55
-    Set pzPh = PzTxt("pzPh", c1 + 232, y, 60, ""): PzEtq "pzE4b", "mm", c1 + 296, y, 30: y = y + rh
+    Set pzOptA = PzOpt("pzOptA", "Medida do painel", c1, y, 160, True, "pzModo")
+    Set pzMax = PzTxt("pzMax", c2 + 20, y, 70, CStr(PNZ_MAX)): PzEtq "pzE1b", "mm  (todos iguais)", c2 + 96, y, 150: y = y + rh
+    Set pzOptP = PzOpt("pzOptP", "Dividir em", c1, y, 160, False, "pzModo")
+    Set pzCols = PzTxt("pzCols", c2 + 20, y, 70, "1"): PzEtq "pzE2b", "pain" & ChrW(233) & "is iguais", c2 + 96, y, 150: y = y + rh
+    Set pzRows = PzTxt("pzRows", c2 + 20, y, 70, "1"): pzRows.Visible = False      ' a quantidade vai sempre em pzCols
+    PzEtq "pzE0", "Pain" & ChrW(233) & "is", c1, y, 145
+    Set pzAlto = PzOpt("pzAlto", "Ao alto", c2 + 20, y, 95, True, "pzSent")
+    Set pzDeit = PzOpt("pzDeit", "Deitados", c2 + 125, y, 110, False, "pzSent"): y = y + rh
+    Set pzIgual = PzChk("pzIgual", "", c1, y, 10, False): pzIgual.Visible = False
+    Set pzPw = PzTxt("pzPw", c1, y, 10, ""): pzPw.Visible = False
+    Set pzPh = PzTxt("pzPh", c1, y, 10, ""): pzPh.Visible = False
     Set pzRodar = PzChk("pzRodar", "Rodar 180" & ChrW(176) & " pain" & ChrW(233) & "is alternados", c1, y, LW - 40, False)
 
     ' ---- SOBREPOSICAO E MARCAS ----
     y = M + hC1 + 14
-    hC2 = 46 + 9 * rh + 8
+    hC2 = 46 + 10 * rh + 8
     PzCartao "pzK2", M, y, LW, hC2
     PzTitulo "pzT2", "SOBREPOSI" & ChrW(199) & ChrW(195) & "O E MARCAS", M + LW / 2, y + 10
     y = y + 46 + rh / 2
     PzEtq "pzE5", "Sobreposi" & ChrW(231) & ChrW(227) & "o", c1, y, 145
     Set pzSob = PzTxt("pzSob", c2, y, 70, "20"): PzEtq "pzE5b", "mm", c2 + 76, y, 30: y = y + rh
+    ' 12/12 02:40 (Pedro): o bleed da janela Objeto fica a volta toda MENOS na sobreposicao; ai no maximo 3 mm
+    PzEtq "pzE5c", "Bleed na sobrep.", c1, y, 145
+    Set pzBlSob = PzTxt("pzBlSob", c2, y, 70, "0"): PzEtq "pzE5d", "mm  (m" & ChrW(225) & "x. 3)", c2 + 76, y, 120: y = y + rh
     Set pzMarcas = PzChk("pzMarcas", "Marcas de corte", c1, y, LW - 40, True): y = y + rh
     Set pzGuia = PzChk("pzGuia", "Guia de sobreposi" & ChrW(231) & ChrW(227) & "o", c1, y, LW - 40, True): y = y + rh
     Set pzLinhas = PzChk("pzLinhas", "Linhas de acabamento", c1, y, LW - 40, False): y = y + rh
@@ -3873,21 +3955,30 @@ Private Sub PnzAbrir()
     pzImg.BorderStyle = 0: pzImg.BackStyle = 0: pzImg.PictureSizeMode = 1
     If Len(mPnzPrev) > 0 Then pzImg.Picture = LoadPicture(mPnzPrev)
     pzImg.Tag = RX + 24 & "|" & M + 50 & "|" & RW - 44 & "|" & hP - 76
+    Set pzZoomB = PzBotao("pzZoomB", "Zoom", RX + RW - 20 - 90, M + 10, 90, 30, &H0&, &HC7FF&)   ' 12/12: ver as miras
     Set pzAviso = PzEtq("pzAviso", "", RX + 20, M + hP - 14, RW - 36)
-    pzAviso.TextAlign = fmTextAlignCenter: pzAviso.Font.Size = TAM_LETRA - 1.5: pzAviso.ForeColor = &H555555
+    pzAviso.TextAlign = fmTextAlignCenter: pzAviso.Font.Size = TAM_LETRA - 0.5: pzAviso.ForeColor = &H1A1A1A
+    pzAviso.WordWrap = True: pzAviso.Height = 40: pzAviso.Top = M + hP - 46
 
     ' ---- LISTA ----
     PzCartao "pzK4", RX, M + hP + 14, RW, hL
     Set pzTitLst = PzTitulo("pzT4", "LISTA DE PAIN" & ChrW(201) & "IS", RX + RW / 2, M + hP + 24)
     Set pzLst = pnzFr.Controls.Add("Forms.ListBox.1", "pzLst", True)
     With pzLst
-        .Left = RX + 18: .Top = M + hP + 14 + 48: .Width = RW - 32: .Height = hL - 62
+        .Left = RX + 18: .Top = M + hP + 14 + 48 + 22: .Width = RW - 32: .Height = hL - 62 - 22
         .Font.Name = "Segoe UI": .Font.Size = TAM_LETRA + 0.5
         .ColumnCount = 4: .ColumnHeads = False
         .ColumnWidths = CStr(Int(.Width * 0.2)) & ";" & CStr(Int(.Width * 0.25)) & ";" & CStr(Int(.Width * 0.35)) & ";" & CStr(Int(.Width * 0.15))
         .BorderStyle = 1: .BorderColor = &HC8C8C8: .SpecialEffect = 0
         .ControlTipText = "Clique num painel para o imprimir ou n" & ChrW(227) & "o"
     End With
+    ' 12/12 02:17 (Pedro): titulos das colunas (1330 e a LARGURA, 1497 a ALTURA)
+    Dim lbH As MSForms.Label, xH As Single
+    xH = pzLst.Left + 4
+    Set lbH = PzEtq("pzH1", "Imprimir", xH, pzLst.Top - 11, pzLst.Width * 0.2, True): xH = xH + Int(pzLst.Width * 0.2)
+    Set lbH = PzEtq("pzH2", "Painel", xH, pzLst.Top - 11, pzLst.Width * 0.25, True): xH = xH + Int(pzLst.Width * 0.25)
+    Set lbH = PzEtq("pzH3", "Largura x Altura (mm)", xH, pzLst.Top - 11, pzLst.Width * 0.35, True): xH = xH + Int(pzLst.Width * 0.35)
+    Set lbH = PzEtq("pzH4", "Rodar", xH, pzLst.Top - 11, pzLst.Width * 0.15, True)
 
     ' ---- BOTOES ----
     Set pzCanc = PzBotao("pzCanc", "Cancelar", FW - M - 2 * 150 - 10, yB + 4, 150, 40, &H0&, &HC7FF&)
@@ -3898,16 +3989,20 @@ Private Sub PnzAbrir()
         pzCols.Text = p(0): pzRows.Text = p(1): pzSob.Text = p(2): pzMax.Text = p(3)
         If Val(p(4)) > 0 Then pzPw.Text = p(4)
         If Val(p(5)) > 0 Then pzPh.Text = p(5)
-        pzIgual.Value = (Val(p(4)) > 0 Or Val(p(5)) > 0)
+        pzIgual.Value = False
         pzRodar.Value = (p(6) = "1"): pzMarcas.Value = (p(7) = "1"): pzGuia.Value = (p(8) = "1")
         pzLinhas.Value = (p(9) = "1"): pzGuiaM.Value = (p(10) = "1"): pzNum.Value = (p(11) = "1")
         pzGrande.Value = (p(12) = "1"): pzPeq.Value = (p(12) <> "1")
         pzCor.Value = p(13)
         mPnzMask = p(14)
         pzOptP.Value = (p(15) = "P"): pzOptA.Value = (p(15) <> "P")
+        If UBound(p) >= 16 Then pzDeit.Value = (p(16) = "H"): pzAlto.Value = (p(16) <> "H")
+        If UBound(p) >= 16 Then If p(16) = "H" Then pzCols.Text = p(1)
+        If UBound(p) >= 17 Then pzBlSob.Text = p(17)
     Else
         mPnzMask = ""
     End If
+    PzCaixas      ' 12/12 02:20: quadrados grandes como os do Bleed
     mPnzBusy = False
     PnzRecalc
 End Sub
@@ -3923,21 +4018,20 @@ Private Sub PnzCalc(ByRef cols As Long, ByRef rows As Long, ByRef fx As String, 
     If pw > 0 And pw <= sob Then pw = 0
     If ph > 0 And ph <= sob Then ph = 0
     If pzOptP.Value Then
-        cols = Val(pzCols.Text): rows = Val(pzRows.Text)
+        If pzDeit.Value Then rows = Val(pzCols.Text): cols = 1 Else cols = Val(pzCols.Text): rows = 1
     ElseIf pw > 0 Or ph > 0 Then
         cols = 1: rows = 1
     Else
-        ' automatico: corta no lado que da menos paineis, para cada painel caber no rolo
-        Dim nW As Long, nH As Long
-        nW = 1: nH = 1
-        If w > mx Then nW = -Int(-(w - sob) / (mx - sob))
-        If h > mx Then nH = -Int(-(h - sob) / (mx - sob))
-        If w <= mx Or h <= mx Then
-            cols = 1: rows = 1
-        ElseIf nW <= nH Then
-            cols = nW: rows = 1
+        ' automatico (Pedro 12/12 02:06): ao alto = paineis em pe, cortes ao longo da largura; deitados = cortes ao
+        ' longo da altura. Quantos paineis cabem com a largura maxima e todos com a MESMA medida.
+        ' Ex.: parede 14000 x 1400, ao alto, max. 1300, sob. 20 -> 11 paineis de 1291 x 1400.
+        cols = 1: rows = 1
+        ' 12/12 02:36 (Pedro): "disse 1300 e nao aparece isso" - escolhe o numero de paineis cuja medida (todos iguais)
+        ' fica MAIS PERTO da medida que ele escreveu (antes: nunca acima, e dava 1068 em vez de 1330 para 5260 mm)
+        If pzDeit.Value Then
+            rows = PnzMelhorN(h, mx, sob)
         Else
-            cols = 1: rows = nH
+            cols = PnzMelhorN(w, mx, sob)
         End If
     End If
     If cols < 1 Then cols = 1
@@ -3953,13 +4047,13 @@ Private Sub PnzRecalc()
     Dim cols As Long, rows As Long, fx As String, fy As String, ax() As String, ay() As String
     Dim w As Double, h As Double, k As Double, L As Single, T As Single, aw As Single, ah As Single, iw As Single, ih As Single
     Dim r As Long, c As Long, n As Long, i As Long, lb As MSForms.Label, a() As String, b() As String, nm As String
-    Dim rod As String, imp As String
+    Dim rod As String, impr As String
     If mPnzBusy Or pnzFr Is Nothing Then Exit Sub
     On Error Resume Next
     mPnzBusy = True
     PnzCalc cols, rows, fx, fy
-    If pzOptA.Value Then pzCols.Text = CStr(cols): pzRows.Text = CStr(rows)
-    pzCols.Enabled = pzOptP.Value: pzRows.Enabled = pzOptP.Value
+    If pzOptA.Value Then pzCols.Text = CStr(IIf(pzDeit.Value, rows, cols)): pzRows.Text = CStr(rows)
+    pzCols.ForeColor = IIf(pzOptP.Value, &H1A1A1A, &H909090): pzMax.ForeColor = IIf(pzOptA.Value, &H1A1A1A, &H909090)
     pzPw.Enabled = pzIgual.Value: pzPh.Enabled = pzIgual.Value
     ax = Split(fx, ";"): ay = Split(fy, ";")
     n = cols * rows
@@ -3968,12 +4062,16 @@ Private Sub PnzRecalc()
     PnzMedida w, h
     a = Split(pzImg.Tag, "|")
     L = Val(a(0)): T = Val(a(1)): aw = Val(a(2)): ah = Val(a(3))
-    If w > 0 And h > 0 Then k = aw / w: If h * k > ah Then k = ah / h
+    k = 0
+    If w > 0 And h > 0 Then
+        k = aw / w
+        If h * k > ah Then k = ah / h
+    End If
     iw = w * k: ih = h * k
     pzImg.Left = L + (aw - iw) / 2: pzImg.Top = T + (ah - ih) / 2: pzImg.Width = iw: pzImg.Height = ih
     For i = pnzFr.Controls.Count - 1 To 0 Step -1
         nm = pnzFr.Controls(i).Name
-        If Left$(nm, 3) = "pzP" Then pnzFr.Controls.Remove nm
+        If Left$(nm, 5) = "pzRet" Then pnzFr.Controls.Remove nm
     Next i
     pzLst.Clear
     i = 0
@@ -3981,7 +4079,7 @@ Private Sub PnzRecalc()
         For c = 1 To cols
             i = i + 1
             a = Split(ax(c - 1), ":"): b = Split(ay(r - 1), ":")
-            Set lb = pnzFr.Controls.Add("Forms.Label.1", "pzP" & i, True)
+            Set lb = pnzFr.Controls.Add("Forms.Label.1", "pzRet" & i, True)
             lb.BackStyle = 0: lb.BorderStyle = 1: lb.BorderColor = &H7E00E6
             lb.Left = pzImg.Left + Val(a(0)) * k: lb.Width = Val(a(1)) * k
             lb.Top = pzImg.Top + Val(b(0)) * k: lb.Height = Val(b(1)) * k
@@ -3989,9 +4087,9 @@ Private Sub PnzRecalc()
             lb.Font.Name = "Segoe UI": lb.Font.Bold = True: lb.Font.Size = TAM_LETRA + 0.5
             If Mid$(mPnzMask, i, 1) = "0" Then lb.ForeColor = &HA0A0A0: lb.BorderColor = &HA0A0A0 Else lb.ForeColor = &H0&
             lb.ZOrder 0
-            If Mid$(mPnzMask, i, 1) = "1" Then imp = "Sim" Else imp = "N" & ChrW(227) & "o"
+            If Mid$(mPnzMask, i, 1) = "1" Then impr = "Sim" Else impr = "N" & ChrW(227) & "o"
             If pzRodar.Value And (i Mod 2 = 0) Then rod = "Sim" Else rod = "N" & ChrW(227) & "o"
-            pzLst.AddItem imp
+            pzLst.AddItem impr
             pzLst.List(pzLst.ListCount - 1, 1) = "F" & r & "-C" & c
             pzLst.List(pzLst.ListCount - 1, 2) = Format(Val(a(1)), "0") & " x " & Format(Val(b(1)), "0")
             pzLst.List(pzLst.ListCount - 1, 3) = rod
@@ -3999,21 +4097,67 @@ Private Sub PnzRecalc()
     Next r
     mPnzN = n
     pzTitLst.Caption = "LISTA DE PAIN" & ChrW(201) & "IS (" & n & ")"
+    a = Split(ax(0), ":"): b = Split(ay(0), ":")
     If n = 1 Then
-        pzAviso.Caption = "Cabe no rolo sem pain" & ChrW(233) & "is. Escolha Personalizado para dividir."
+        pzAviso.Caption = "Cabe na largura m" & ChrW(225) & "xima sem pain" & ChrW(233) & "is."
     Else
-        pzAviso.Caption = "Magenta = painel. Sobreposi" & ChrW(231) & ChrW(227) & "o de " & pzSob.Text & " mm entre pain" & ChrW(233) & "is."
+        pzAviso.Caption = IIf(pzDeit.Value, "Deitados: ", "Ao alto: ") & n & " pain" & ChrW(233) & "is de " & _
+            Format(Val(a(1)), "0") & " x " & Format(Val(b(1)), "0") & " mm (sobreposi" & ChrW(231) & ChrW(227) & "o " & pzSob.Text & " mm)" & _
+            vbCrLf & PnzSugestoes(IIf(pzDeit.Value, h, w), IIf(pzDeit.Value, rows, cols), Val(Replace(pzSob.Text, ",", ".")))
     End If
+    PzSyncCx
     mPnzBusy = False
 End Sub
 
+' 12/12 02:27 (Pedro): aconselhar outras medidas iguais (um painel a menos / a mais), para ele escolher
+Private Function PnzSugestoes(ByVal total As Double, ByVal n As Long, ByVal sob As Double) As String
+    Dim t As String, nn As Long
+    For nn = n - 1 To n + 1 Step 2
+        If nn >= 2 Then t = t & IIf(Len(t) > 0, "   " & ChrW(183) & "   ", "") & nn & " de " & Format((total + (nn - 1) * sob) / nn, "0") & " mm"
+    Next nn
+    If Len(t) > 0 Then PnzSugestoes = "Outras medidas iguais: " & t
+End Function
+
+' numero de paineis iguais com a medida mais perto da pedida (sem passar de 1520 mm: rolo de 1,58 m com miras)
+Private Function PnzMelhorN(ByVal total As Double, ByVal alvo As Double, ByVal sob As Double) As Long
+    Dim n As Long, best As Long, d As Double, bd As Double, wd As Double
+    best = 1: bd = 1E+30
+    For n = 1 To 40
+        wd = (total + (n - 1) * sob) / n
+        If wd <= 1520 Or n = 40 Then
+            d = Abs(wd - alvo)
+            If d < bd Then bd = d: best = n
+        End If
+    Next n
+    PnzMelhorN = best
+End Function
+
+Private Function PnzBlSobVal() As String
+    Dim v As Double
+    On Error Resume Next
+    v = Val(Replace(pzBlSob.Text, ",", "."))
+    If v < 0 Then v = 0
+    If v > 3 Then v = 3
+    PnzBlSobVal = Replace(CStr(v), ",", ".")
+End Function
+
 Private Sub pzOptA_Click(): PnzRecalc: End Sub
 Private Sub pzOptP_Click(): PnzRecalc: End Sub
-Private Sub pzRows_Change(): If pzOptP.Value Then PnzRecalc
+Private Sub pzAlto_Click(): PnzRecalc: End Sub
+Private Sub pzDeit_Click(): PnzRecalc: End Sub
+' 12/12 02:36 (Pedro): escrever a medida passa logo para "Pela medida"; escrever colunas/filas passa para "Dividir"
+Private Sub pzRows_Change()
+    If mPnzBusy Then Exit Sub
+    If Not pzOptP.Value Then pzOptP.Value = True Else PnzRecalc
 End Sub
-Private Sub pzCols_Change(): If pzOptP.Value Then PnzRecalc
+Private Sub pzCols_Change()
+    If mPnzBusy Then Exit Sub
+    If Not pzOptP.Value Then pzOptP.Value = True Else PnzRecalc
 End Sub
-Private Sub pzMax_Change(): PnzRecalc: End Sub
+Private Sub pzMax_Change()
+    If mPnzBusy Then Exit Sub
+    If Not pzOptA.Value Then pzOptA.Value = True Else PnzRecalc
+End Sub
 Private Sub pzSob_Change(): PnzRecalc: End Sub
 Private Sub pzIgual_Click(): PnzRecalc: End Sub
 Private Sub pzPw_Change(): PnzRecalc: End Sub
@@ -4047,7 +4191,7 @@ Private Sub pzOk_Click()
         cfg = cols & "|" & rows & "|" & Val(Replace(pzSob.Text, ",", ".")) & "|" & Val(Replace(pzMax.Text, ",", ".")) & "|" & pw & "|" & ph & "|" & _
               IIf(pzRodar.Value, "1", "0") & "|" & IIf(pzMarcas.Value, "1", "0") & "|" & IIf(pzGuia.Value, "1", "0") & "|" & _
               IIf(pzLinhas.Value, "1", "0") & "|" & IIf(pzGuiaM.Value, "1", "0") & "|" & IIf(pzNum.Value, "1", "0") & "|" & _
-              IIf(pzGrande.Value, "1", "0") & "|" & pzCor.Value & "|" & mPnzMask & "|" & IIf(pzOptP.Value, "P", "A")
+              IIf(pzGrande.Value, "1", "0") & "|" & pzCor.Value & "|" & mPnzMask & "|" & IIf(pzOptP.Value, "P", "A") & "|" & IIf(pzDeit.Value, "H", "V") & "|" & PnzBlSobVal()
         PainelCfg = cfg
     End If
     PnzFechar
@@ -4057,10 +4201,307 @@ End Sub
 Private Sub PnzFechar()
     Dim im As Object
     On Error Resume Next
-    Set pzOptA = Nothing: Set pzOptP = Nothing: Set pzRows = Nothing: Set pzCols = Nothing: Set pzMax = Nothing
+    Set pzOptA = Nothing: Set pzOptP = Nothing: Set pzAlto = Nothing: Set pzDeit = Nothing: Set pzRows = Nothing: Set pzCols = Nothing: Set pzMax = Nothing
     Set pzIgual = Nothing: Set pzPw = Nothing: Set pzPh = Nothing: Set pzRodar = Nothing: Set pzSob = Nothing
-    Set pzLst = Nothing: Set pzOk = Nothing: Set pzCanc = Nothing: Set pzImg = Nothing
+    Set pzBlSob = Nothing
+    Set pzLst = Nothing: Set pzOk = Nothing: Set pzCanc = Nothing: Set pzImg = Nothing: Set pzZoomB = Nothing: Set pzZoomX = Nothing: Set pzZc = Nothing
+    Dim iq As Long
+    For iq = 1 To 16: Set mPzA(iq) = Nothing: Set mPzB(iq) = Nothing: Next iq
+    mPzN = 0
+    Set pzQ1 = Nothing: Set pzQ2 = Nothing: Set pzQ3 = Nothing: Set pzQ4 = Nothing: Set pzQ5 = Nothing: Set pzQ6 = Nothing: Set pzQ7 = Nothing: Set pzQ8 = Nothing
+    Set pzQ9 = Nothing: Set pzQ10 = Nothing: Set pzQ11 = Nothing: Set pzQ12 = Nothing: Set pzQ13 = Nothing: Set pzQ14 = Nothing: Set pzQ15 = Nothing: Set pzQ16 = Nothing
     Me.Controls.Remove "pnzFr"
     Set pnzFr = Nothing
     Set im = CtlN("tit_barra"): If Not im Is Nothing Then im.Caption = "Objeto"
 End Sub
+
+' ---------- 12/12 02:20 (Pedro): quadrados grandes iguais aos do Bleed, no menu dos paineis ----------
+Private Sub PzCaixas()
+    Const S As Single = 20
+    Dim c As Object, bx As MSForms.Label, ct As MSForms.Label, n As Long
+    On Error Resume Next
+    mPzN = 0
+    For Each c In pnzFr.Controls
+        If (TypeName(c) = "CheckBox" Or TypeName(c) = "OptionButton") And c.Visible Then
+            If n < 16 Then
+                n = n + 1
+                Set mPzA(n) = c
+                c.Caption = "     " & LTrim$(c.Caption)
+                Set bx = pnzFr.Controls.Add("Forms.Label.1", "pzQb" & n, True)
+                bx.Left = c.Left: bx.Top = c.Top + (c.Height - S) / 2: bx.Width = S: bx.Height = S
+                bx.BackStyle = 1: bx.BackColor = &HFFFFFF
+                bx.BorderStyle = 1: bx.BorderColor = &H808080: bx.SpecialEffect = 0
+                bx.Font.Name = "Segoe UI Symbol": bx.Font.Size = 14: bx.TextAlign = 2: bx.Caption = ""
+                Set mPzB(n) = bx
+                Set ct = pnzFr.Controls.Add("Forms.Label.1", "pzQc" & n, True)
+                ct.Left = c.Left: ct.Top = c.Top: ct.Width = c.Width: ct.Height = c.Height
+                ct.BackStyle = 0: ct.BorderStyle = 0: ct.Caption = ""
+                bx.ZOrder 0: ct.ZOrder 0
+                Select Case n
+                Case 1: Set pzQ1 = ct
+                Case 2: Set pzQ2 = ct
+                Case 3: Set pzQ3 = ct
+                Case 4: Set pzQ4 = ct
+                Case 5: Set pzQ5 = ct
+                Case 6: Set pzQ6 = ct
+                Case 7: Set pzQ7 = ct
+                Case 8: Set pzQ8 = ct
+                Case 9: Set pzQ9 = ct
+                Case 10: Set pzQ10 = ct
+                Case 11: Set pzQ11 = ct
+                Case 12: Set pzQ12 = ct
+                Case 13: Set pzQ13 = ct
+                Case 14: Set pzQ14 = ct
+                Case 15: Set pzQ15 = ct
+                Case 16: Set pzQ16 = ct
+                End Select
+            End If
+        End If
+    Next c
+    mPzN = n
+    PzSyncCx
+End Sub
+
+Private Sub PzSyncCx()
+    Dim i As Long, a As Object, cap As String
+    On Error Resume Next
+    For i = 1 To mPzN
+        Set a = mPzA(i)
+        If a.Value Then
+            If TypeName(a) = "OptionButton" Then cap = ChrW(&H25CF) Else cap = ChrW(&H2713)
+        Else
+            cap = ""
+        End If
+        If mPzB(i).Caption <> cap Then mPzB(i).Caption = cap
+        If a.Enabled Then mPzB(i).ForeColor = &H1A1A1A: mPzB(i).BackColor = &HFFFFFF Else mPzB(i).ForeColor = &HA0A0A0: mPzB(i).BackColor = &HE8E8E8
+    Next i
+End Sub
+
+Private Sub PzClicar(ByVal i As Long)
+    Dim a As Object
+    On Error Resume Next
+    Set a = mPzA(i)
+    If a Is Nothing Then Exit Sub
+    If Not a.Enabled Then Exit Sub
+    If TypeName(a) = "OptionButton" Then a.Value = True Else a.Value = Not a.Value
+    PnzRecalc
+    PzSyncCx
+End Sub
+
+Private Sub pzQ1_Click(): PzClicar 1: End Sub
+Private Sub pzQ2_Click(): PzClicar 2: End Sub
+Private Sub pzQ3_Click(): PzClicar 3: End Sub
+Private Sub pzQ4_Click(): PzClicar 4: End Sub
+Private Sub pzQ5_Click(): PzClicar 5: End Sub
+Private Sub pzQ6_Click(): PzClicar 6: End Sub
+Private Sub pzQ7_Click(): PzClicar 7: End Sub
+Private Sub pzQ8_Click(): PzClicar 8: End Sub
+Private Sub pzQ9_Click(): PzClicar 9: End Sub
+Private Sub pzQ10_Click(): PzClicar 10: End Sub
+Private Sub pzQ11_Click(): PzClicar 11: End Sub
+Private Sub pzQ12_Click(): PzClicar 12: End Sub
+Private Sub pzQ13_Click(): PzClicar 13: End Sub
+Private Sub pzQ14_Click(): PzClicar 14: End Sub
+Private Sub pzQ15_Click(): PzClicar 15: End Sub
+Private Sub pzQ16_Click(): PzClicar 16: End Sub
+
+' ---------- 12/12 02:20 (Pedro): ZOOM do preview - paineis separados, com as miras, como vao sair ----------
+Private Sub pzZoomB_Click()
+    PzZoomAbrir
+End Sub
+
+Private Sub pzZoomX_Click()
+    On Error Resume Next
+    Set pzZoomX = Nothing: Set pzZoomMais = Nothing: Set pzZoomMenos = Nothing: Set pzZoomL = Nothing: Set pzZc = Nothing
+    pnzFr.Controls.Remove "pzZf"
+End Sub
+
+Private Function PzLinha(ByVal zf As Object, ByVal L As Single, ByVal T As Single, ByVal w As Single, ByVal h As Single, ByVal cor As Long) As MSForms.Label
+    Dim lb As MSForms.Label
+    Set lb = zf.Controls.Add("Forms.Label.1")
+    lb.Caption = "": lb.BorderStyle = 0: lb.BackStyle = 1: lb.BackColor = cor: lb.Enabled = False
+    If w < 0.75 Then w = 0.75
+    If h < 0.75 Then h = 0.75
+    lb.Left = L: lb.Top = T: lb.Width = w: lb.Height = h
+    Set PzLinha = lb
+End Function
+
+Private Sub PzZoomAbrir()
+    Dim zf As MSForms.Frame, FW As Single, FH As Single, im As MSForms.Image, lb As MSForms.Label
+    On Error Resume Next
+    If pnzFr Is Nothing Then Exit Sub
+    pnzFr.Controls.Remove "pzZf"
+    mPzZ = 1
+    FW = pnzFr.InsideWidth: FH = pnzFr.InsideHeight
+    Set zf = pnzFr.Controls.Add("Forms.Frame.1", "pzZf", True)
+    zf.Caption = "": zf.BorderStyle = 0: zf.SpecialEffect = 0: zf.BackColor = &HE4E4E4
+    zf.Left = 0: zf.Top = 0: zf.Width = FW: zf.Height = FH
+    zf.ZOrder 0
+    Set im = zf.Controls.Add("Forms.Image.1", "pzZk", True)
+    im.BorderStyle = 0: im.BackStyle = 0: im.PictureSizeMode = 1
+    im.Left = 16: im.Top = 16: im.Width = FW - 32: im.Height = FH - 32
+    im.Picture = LoadPicture(ImagemRedonda(FW - 32, FH - 32, 0, 0, 4, 4, 9, &HE4E4E4, &HFBFBFB, &HFBFBFB))
+    Set lb = zf.Controls.Add("Forms.Label.1", "pzZt", True)
+    lb.BackStyle = 0: lb.Font.Name = "Segoe UI": lb.Font.Size = TAM_LETRA + 0.5
+    lb.Left = 36: lb.Width = FW - 36 - 3 * 170: lb.Height = 22: lb.Top = FH - 16 - 40
+    Set pzZoomL = lb
+    Set pzZoomMenos = PzBotaoEm(zf, "pzZm", ChrW(8722) & "  Afastar", FW - 36 - 3 * 150 - 20, FH - 16 - 52, 150, 40, &H0&, &HC7FF&)
+    Set pzZoomMais = PzBotaoEm(zf, "pzZp", "+  Aproximar", FW - 36 - 2 * 150 - 10, FH - 16 - 52, 150, 40, &H0&, &HC7FF&)
+    Set pzZoomX = PzBotaoEm(zf, "pzZx", "Voltar", FW - 36 - 150, FH - 16 - 52, 150, 40, &HC7FF&, &H0&)
+    PzZoomDesenhar
+End Sub
+
+' arrastar a imagem com o rato (pan): a posicao do rato no ecra, convertida em pontos da janela
+Private Sub pzZc_MouseDown(ByVal Button As Integer, ByVal Shift As Integer, ByVal X As Single, ByVal Y As Single)
+    On Error Resume Next
+    If Button <> 1 Then Exit Sub
+    GetCursorPosPZ mPzP0
+    mPzSL = pzZc.ScrollLeft: mPzST = pzZc.ScrollTop
+    mPzArr = True
+End Sub
+
+Private Sub pzZc_MouseMove(ByVal Button As Integer, ByVal Shift As Integer, ByVal X As Single, ByVal Y As Single)
+    Dim pt As PONTO_MR, f As Single
+    On Error Resume Next
+    If Not mPzArr Or Button <> 1 Then Exit Sub
+    GetCursorPosPZ pt
+    f = 0.75 / (Me.Zoom / 100): If f <= 0 Then f = 0.75
+    pzZc.ScrollLeft = mPzSL - (pt.x - mPzP0.x) * f
+    pzZc.ScrollTop = mPzST - (pt.y - mPzP0.y) * f
+End Sub
+
+Private Sub pzZc_MouseUp(ByVal Button As Integer, ByVal Shift As Integer, ByVal X As Single, ByVal Y As Single)
+    mPzArr = False
+End Sub
+
+Private Sub pzZoomMais_Click()
+    If mPzZ < 16 Then mPzZ = mPzZ * 2: PzZoomDesenhar
+End Sub
+
+Private Sub pzZoomMenos_Click()
+    If mPzZ > 1 Then mPzZ = mPzZ / 2: PzZoomDesenhar
+End Sub
+
+' desenha os paineis separados (como vao sair) dentro de uma caixa com barras de deslocar; mPzZ = aproximacao
+Private Sub PzZoomDesenhar()
+    Dim zf As Object, zc As MSForms.Frame, FW As Single, FH As Single, cols As Long, rows As Long, fx As String, fy As String
+    Dim ax() As String, ay() As String, a() As String, b() As String, w As Double, h As Double, sob As Double
+    Dim mk As Double, O As Double, totW As Double, totH As Double, k As Double, aw As Single, ah As Single
+    Dim x0 As Single, y0 As Single, r As Long, c As Long, i As Long, px As Single, py As Single, pw As Single, ph As Single
+    Dim fr As MSForms.Frame, im As MSForms.Image, lb As MSForms.Label, cor As Long, m As Single, ox As Single, oy As Single
+    Dim colX() As Double, rowY() As Double, gap As Double
+    On Error Resume Next
+    Set zf = pnzFr.Controls("pzZf")
+    If zf Is Nothing Then Exit Sub
+    zf.Controls.Remove "pzZc"
+    PnzCalc cols, rows, fx, fy
+    ax = Split(fx, ";"): ay = Split(fy, ";")
+    PnzMedida w, h
+    sob = Val(Replace(pzSob.Text, ",", "."))
+    If pzGrande.Value Then mk = 15 Else mk = 8
+    O = 2
+    m = 0: If pzMarcas.Value Or pzGuiaM.Value Then m = O + mk
+    gap = 30
+    Select Case LCase$(pzCor.Value)
+        Case "magenta": cor = &HFF00FF
+        Case "cyan": cor = &HFFFF00
+        Case Else: cor = &H0&
+    End Select
+    FW = zf.InsideWidth: FH = zf.InsideHeight
+    aw = FW - 72: ah = FH - 36 - 80
+    Set zc = zf.Controls.Add("Forms.Frame.1", "pzZc", True)
+    zc.Caption = "": zc.BorderStyle = 0: zc.SpecialEffect = 0: zc.BackColor = &HFBFBFB
+    zc.Left = 36: zc.Top = 30: zc.Width = aw: zc.Height = ah
+    zc.MousePointer = fmMousePointerSizeAll
+    Set pzZc = zc
+    ReDim colX(1 To cols): ReDim rowY(1 To rows)
+    totW = 0
+    For c = 1 To cols
+        a = Split(ax(c - 1), ":")
+        colX(c) = totW + m
+        totW = totW + Val(a(1)) + 2 * m + IIf(c < cols, gap, 0)
+    Next c
+    totH = 0
+    For r = 1 To rows
+        b = Split(ay(r - 1), ":")
+        rowY(r) = totH + m
+        totH = totH + Val(b(1)) + 2 * m + IIf(pzNum.Value, 30, 0) + IIf(r < rows, gap, 0)
+    Next r
+    If totW <= 0 Or totH <= 0 Then Exit Sub
+    k = (aw - 40) / totW: If totH * k > ah - 40 Then k = (ah - 40) / totH
+    k = k * mPzZ
+    If mPzZ > 1 Then
+        zc.ScrollBars = fmScrollBarsBoth
+        zc.ScrollWidth = totW * k + 40: zc.ScrollHeight = totH * k + 40
+        ox = 20: oy = 20
+    Else
+        zc.ScrollBars = fmScrollBarsNone
+        ox = (aw - totW * k) / 2: oy = (ah - totH * k) / 2
+    End If
+    i = 0
+    For r = 1 To rows
+        For c = 1 To cols
+            i = i + 1
+            a = Split(ax(c - 1), ":"): b = Split(ay(r - 1), ":")
+            px = Val(a(0)): py = Val(b(0)): pw = Val(a(1)): ph = Val(b(1))
+            x0 = ox + colX(c) * k: y0 = oy + rowY(r) * k
+            If Mid$(mPnzMask, i, 1) <> "0" Then
+                Set fr = zc.Controls.Add("Forms.Frame.1", "pzZp" & i, True)
+                fr.Caption = "": fr.BorderStyle = 0: fr.SpecialEffect = 0: fr.BackColor = &HFFFFFF
+                fr.Left = x0: fr.Top = y0: fr.Width = pw * k: fr.Height = ph * k
+                fr.Enabled = False         ' o rato passa para a caixa de baixo (arrastar)
+                Set im = fr.Controls.Add("Forms.Image.1", "pzZi" & i, True)
+                im.BorderStyle = 0: im.BackStyle = 0: im.PictureSizeMode = 1
+                im.Picture = LoadPicture(mPnzPrev)
+                im.Left = -px * k: im.Top = -py * k: im.Width = w * k: im.Height = h * k
+                If pzLinhas.Value Then
+                    PzLinha zc, x0, y0, pw * k, 1, cor: PzLinha zc, x0, y0 + ph * k - 1, pw * k, 1, cor
+                    PzLinha zc, x0, y0, 1, ph * k, cor: PzLinha zc, x0 + pw * k - 1, y0, 1, ph * k, cor
+                End If
+                If pzMarcas.Value Then
+                    PzLinha zc, x0 - (O + mk) * k, y0, mk * k, 1, cor
+                    PzLinha zc, x0 + (pw + O) * k, y0, mk * k, 1, cor
+                    PzLinha zc, x0 - (O + mk) * k, y0 + ph * k, mk * k, 1, cor
+                    PzLinha zc, x0 + (pw + O) * k, y0 + ph * k, mk * k, 1, cor
+                    PzLinha zc, x0, y0 - (O + mk) * k, 1, mk * k, cor
+                    PzLinha zc, x0 + pw * k, y0 - (O + mk) * k, 1, mk * k, cor
+                    PzLinha zc, x0, y0 + (ph + O) * k, 1, mk * k, cor
+                    PzLinha zc, x0 + pw * k, y0 + (ph + O) * k, 1, mk * k, cor
+                End If
+                If pzGuia.Value And sob > 0 Then
+                    If c > 1 Then PzLinha zc, x0 + sob * k, y0, 1, ph * k, &H7E00E6
+                    If c < cols Then PzLinha zc, x0 + (pw - sob) * k, y0, 1, ph * k, &H7E00E6
+                    If r > 1 Then PzLinha zc, x0, y0 + sob * k, pw * k, 1, &H7E00E6
+                    If r < rows Then PzLinha zc, x0, y0 + (ph - sob) * k, pw * k, 1, &H7E00E6
+                End If
+                If pzGuiaM.Value And sob > 0 Then
+                    If c > 1 Then PzLinha zc, x0 + sob * k, y0 - (O + mk) * k, 1, mk * k, cor: PzLinha zc, x0 + sob * k, y0 + (ph + O) * k, 1, mk * k, cor
+                    If c < cols Then PzLinha zc, x0 + (pw - sob) * k, y0 - (O + mk) * k, 1, mk * k, cor: PzLinha zc, x0 + (pw - sob) * k, y0 + (ph + O) * k, 1, mk * k, cor
+                End If
+                If pzNum.Value Then
+                    Set lb = zc.Controls.Add("Forms.Label.1")
+                    lb.BackStyle = 0: lb.Caption = "F" & r & "-C" & c & "   " & Format(pw, "0") & " x " & Format(ph, "0") & " mm"
+                    lb.Font.Name = "Segoe UI": lb.Font.Size = TAM_LETRA - 1.5: lb.Font.Bold = True: lb.ForeColor = &H1A1A1A
+                    lb.Left = x0: lb.Width = 220: lb.Height = 16
+                    lb.Top = y0 + (ph + m) * k + 2
+                End If
+            End If
+        Next c
+    Next r
+    If Not pzZoomL Is Nothing Then pzZoomL.Caption = "Pain" & ChrW(233) & "is como v" & ChrW(227) & "o sair  " & ChrW(183) & "  miras de " & Format(mk, "0") & " mm  " & ChrW(183) & "  zoom " & mPzZ & "x  " & ChrW(183) & "  arraste com o rato para mover"
+End Sub
+
+Private Function PzBotaoEm(ByVal ct As Object, ByVal nome As String, ByVal cap As String, ByVal L As Single, ByVal T As Single, ByVal w As Single, ByVal h As Single, ByVal fundo As Long, ByVal letra As Long) As MSForms.Label
+    Dim f As String, im As MSForms.Image, lb As MSForms.Label
+    On Error Resume Next
+    f = ImagemRedonda(w, h, 0, 0, 0, 0, 12, &HFBFBFB, fundo, fundo)
+    Set im = ct.Controls.Add("Forms.Image.1", "pil_" & nome, True)
+    im.Left = L: im.Top = T: im.Width = w: im.Height = h
+    im.BorderStyle = 0: im.BackStyle = 0: im.PictureSizeMode = 1
+    If Len(f) > 0 Then im.Picture = LoadPicture(f)
+    Set lb = ct.Controls.Add("Forms.Label.1", nome, True)
+    lb.Caption = cap: lb.BackStyle = 0: lb.TextAlign = fmTextAlignCenter
+    lb.Font.Name = "Segoe UI": lb.Font.Size = TAM_LETRA + 1.5: lb.Font.Bold = True: lb.ForeColor = letra
+    lb.Left = L: lb.Width = w: lb.Height = lb.Font.Size * 1.45: lb.Top = T + h / 2 - lb.Font.Size * 0.74
+    Set PzBotaoEm = lb
+End Function

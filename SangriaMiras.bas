@@ -8222,6 +8222,7 @@ End Sub
 Private Function Painelizar(ByVal s As Shape, ByVal cfg As String, ByVal idx As Long) As Shape
     Dim p() As String, cols As Long, rows As Long, sob As Double, mx As Double, pw As Double, ph As Double
     Dim rodar As Boolean, marcas As Boolean, guia As Boolean, linhas As Boolean, guiaM As Boolean, numerar As Boolean
+    Dim blS As Double, cxL As Double, cxR As Double, cyT As Double, cyB As Double
     Dim mk As Double, cor As String, mask As String, fx() As String, fy() As String, a() As String, b() As String
     Dim x As Double, y As Double, w As Double, h As Double, lyr As Layer
     Dim r As Long, c As Long, k As Long, n As Long, x0 As Double, x1 As Double, yT As Double, yB As Double
@@ -8233,8 +8234,11 @@ Private Function Painelizar(ByVal s As Shape, ByVal cfg As String, ByVal idx As 
     If UBound(p) < 15 Then Exit Function
     cols = Val(p(0)): rows = Val(p(1)): sob = Val(p(2)): mx = Val(p(3)): pw = Val(p(4)): ph = Val(p(5))
     rodar = (p(6) = "1"): marcas = (p(7) = "1"): guia = (p(8) = "1"): linhas = (p(9) = "1"): guiaM = (p(10) = "1"): numerar = (p(11) = "1")
-    If p(12) = "1" Then mk = 10 Else mk = 5
+    If p(12) = "1" Then mk = 15 Else mk = 8       ' 12/12 02:20 (Pedro): grandes 15 mm, pequenas 8 mm
     cor = p(13): mask = p(14)
+    blS = 0: If UBound(p) >= 17 Then blS = Val(p(17))      ' 12/12 02:40: bleed no lado da sobreposicao (max 3 mm)
+    If blS < 0 Then blS = 0
+    If blS > 3 Then blS = 3
     If mx <= 0 Then mx = 1520
     s.GetBoundingBox x, y, w, h, False
     fx = Split(PnzFaixas(w, cols, sob, pw), ";")
@@ -8255,7 +8259,13 @@ Private Function Painelizar(ByVal s As Shape, ByVal cfg As String, ByVal idx As 
                 x0 = x + Val(a(0)): x1 = x0 + Val(a(1))
                 yT = y + h - Val(b(0)): yB = yT - Val(b(1))
                 Set grp = New ShapeRange
-                Set caixaP = lyr.CreateRectangle2(x0, yB, x1 - x0, yT - yB)
+                ' o recorte leva o bleed da sobreposicao (so nos lados que encostam a outro painel); miras/guias ficam no corte
+                cxL = x0: cxR = x1: cyT = yT: cyB = yB
+                If c > 1 Then cxL = x0 - blS
+                If c < cols Then cxR = x1 + blS
+                If r > 1 Then cyT = yT + blS
+                If r < rows Then cyB = yB - blS
+                Set caixaP = lyr.CreateRectangle2(cxL, cyB, cxR - cxL, cyT - cyB)
                 caixaP.Fill.ApplyNoFill: caixaP.Outline.SetNoOutline
                 Set dup = s.Duplicate(0, 0)
                 dup.AddToPowerClip caixaP, cdrFalse
@@ -8302,7 +8312,7 @@ Private Function Painelizar(ByVal s As Shape, ByVal cfg As String, ByVal idx As 
                     End If
                 End If
                 If numerar Then
-                    Set tx = lyr.CreateArtisticText(x0 + O + mk, yB - O - 8, "F" & r & "-C" & c, , , "Arial", IIf(mk >= 10, 24, 14))
+                    Set tx = lyr.CreateArtisticText(x0 + O + mk, yB - O - 8, "F" & r & "-C" & c, , , "Arial", IIf(mk >= 15, 28, 18))
                     On Error Resume Next
                     tx.Fill.UniformColor.CMYKAssign 0, 0, 0, 100
                     If LCase$(cor) = "magenta" Then tx.Fill.UniformColor.CMYKAssign 0, 100, 0, 0
